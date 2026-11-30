@@ -1,0 +1,41 @@
+# Local development infrastructure: PostgreSQL (with pgvector) and Mailpit.
+# Start: docker compose up -d   |   Stop: docker compose down
+# See docs/DEVELOPMENT.md for the full guide.
+name: helpdesk
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg17
+    restart: unless-stopped
+    environment:
+      # Defaults let the stack start even without a .env file.
+      POSTGRES_DB: ${DB_NAME:-helpdesk}
+      POSTGRES_USER: ${DB_USERNAME:-helpdesk}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-helpdesk}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      # $$ escapes $ so the variables are read inside the container, not by compose.
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  mailpit:
+    image: axllent/mailpit:v1.34.0
+    restart: unless-stopped
+    ports:
+      - "1025:1025" # SMTP: the backend sends mail here
+      - "8025:8025" # Web UI: read the caught emails in a browser
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 5s
+
+volumes:
+  pgdata:

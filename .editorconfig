@@ -1,0 +1,23 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{java,py}]
+indent_size = 4
+
+[*.{ts,tsx,js,jsx,mjs,cjs,json,yml,yaml,html,css}]
+indent_size = 2
+
+# Trailing double spaces are a line break in Markdown.
+[*.md]
+trim_trailing_whitespace = false
+
+# Windows scripts use CRLF (see .gitattributes).
+[*.{cmd,bat,ps1}]
+end_of_line = crlf

@@ -1,0 +1,70 @@
+# ---------------------------------------------------------------
+# Secrets: never commit real environment files.
+# .env.example (safe placeholders) is the one exception.
+# ---------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# ---------------------------------------------------------------
+# Java / Maven (backend/)
+# .mvn/wrapper/maven-wrapper.jar is intentionally NOT ignored.
+# ---------------------------------------------------------------
+target/
+*.class
+*.log
+hs_err_pid*
+replay_pid*
+
+# ---------------------------------------------------------------
+# Python (ai-service/)
+# ---------------------------------------------------------------
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# ---------------------------------------------------------------
+# Node (frontend/)
+# ---------------------------------------------------------------
+node_modules/
+dist/
+coverage/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+.vite/
+
+# ---------------------------------------------------------------
+# IDEs (a shared .vscode/extensions.json is allowed)
+# ---------------------------------------------------------------
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+.vscode/*
+!.vscode/extensions.json
+.classpath
+.project
+.settings/
+.factorypath
+
+# ---------------------------------------------------------------
+# OS files
+# ---------------------------------------------------------------
+.DS_Store
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+
+# ---------------------------------------------------------------
+# Logs
+# ---------------------------------------------------------------
+logs/

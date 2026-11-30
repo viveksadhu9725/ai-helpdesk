@@ -73,6 +73,18 @@ flowchart LR
 
 The Spring Boot backend owns all business rules and the whole database schema. The Python AI service is internal and stateless. When the AI assistant acts for a user, it calls the backend with that user's own token, so Java enforces every permission.
 
+## Run locally (dev infrastructure)
+
+You need Docker Desktop. From the repository root:
+
+```powershell
+Copy-Item .env.example .env   # optional: the defaults work without it
+docker compose up -d          # PostgreSQL 17 + pgvector on :5432, Mailpit on :1025 / :8025
+docker compose ps             # wait until both show (healthy)
+```
+
+Caught emails show up at http://localhost:8025. Stop with `docker compose down` (data is kept). The full guide, including how to reset the database and fix common problems, is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+
 ## Roadmap
 
 Work is split into [milestones](https://github.com/viveksadhu9725/ai-helpdesk/milestones), each made of small tasks (H-001 … H-040):

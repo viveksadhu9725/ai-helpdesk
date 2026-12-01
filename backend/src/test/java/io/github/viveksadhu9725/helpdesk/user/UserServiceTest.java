@@ -49,7 +49,8 @@ class UserServiceTest {
 
 	private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
 
-	private final UserService service = new UserService(users, encoder, new PasswordPolicy(), refreshTokens);
+	private final UserService service = new UserService(users, encoder, new PasswordPolicy(), refreshTokens,
+			new AdminAccess(users));
 
 	private User actor;
 

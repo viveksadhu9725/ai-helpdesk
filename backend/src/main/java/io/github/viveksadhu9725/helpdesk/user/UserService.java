@@ -32,9 +32,8 @@ import io.github.viveksadhu9725.helpdesk.user.dto.UserResponse;
  * {@link UserController}); the rules that keep the system usable are enforced here.
  *
  * <p>Every method also checks in the database that the caller ({@code actorId}) is still an active
- * admin. Their access token says ADMIN, but it may have been issued before another admin demoted
- * or deactivated them, and it stays valid for up to 15 minutes. Without this check a deactivated
- * admin could reactivate themselves, or create a new admin account, inside that window.
+ * admin (see {@link AdminAccess}). Without this check a deactivated admin could reactivate
+ * themselves, or create a new admin account, with an access token issued before the change.
  */
 @Service
 public class UserService {
@@ -48,7 +47,7 @@ public class UserService {
 	static final String CANNOT_CHANGE_SELF = "You can't change your own role or deactivate your own account. "
 			+ "Ask another admin to do it.";
 
-	static final String NO_LONGER_ADMIN = "Your admin access has ended. Please sign in again.";
+	static final String NO_LONGER_ADMIN = AdminAccess.NO_LONGER_ADMIN;
 
 	/** Name of the unique constraint on {@code users.email} (migration V2). */
 	private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
@@ -63,12 +62,15 @@ public class UserService {
 
 	private final RefreshTokenService refreshTokens;
 
+	private final AdminAccess adminAccess;
+
 	public UserService(UserRepository users, PasswordEncoder passwordEncoder, PasswordPolicy passwordPolicy,
-			RefreshTokenService refreshTokens) {
+			RefreshTokenService refreshTokens, AdminAccess adminAccess) {
 		this.users = users;
 		this.passwordEncoder = passwordEncoder;
 		this.passwordPolicy = passwordPolicy;
 		this.refreshTokens = refreshTokens;
+		this.adminAccess = adminAccess;
 	}
 
 	/**
@@ -80,7 +82,7 @@ public class UserService {
 	 */
 	@Transactional(readOnly = true)
 	public PageResponse<UserResponse> list(long actorId, Role role, Boolean active, String q, Pageable pageable) {
-		requireActiveAdmin(actorId);
+		adminAccess.requireActiveAdmin(actorId);
 		List<PredicateSpecification<User>> filters = new ArrayList<>();
 		if (role != null) {
 			filters.add(UserSpecifications.hasRole(role));
@@ -101,7 +103,7 @@ public class UserService {
 	 */
 	@Transactional(readOnly = true)
 	public UserResponse get(long actorId, long id) {
-		requireActiveAdmin(actorId);
+		adminAccess.requireActiveAdmin(actorId);
 		return users.findById(id).map(UserMapper::toResponse).orElseThrow(UserService::notFound);
 	}
 
@@ -118,7 +120,7 @@ public class UserService {
 	 * @throws ConflictException if the (normalized) email is already registered
 	 */
 	public UserResponse create(long actorId, CreateUserRequest request) {
-		requireActiveAdmin(actorId);
+		adminAccess.requireActiveAdmin(actorId);
 		List<FieldViolation> passwordErrors = passwordPolicy.violations(request.password())
 			.stream()
 			.map(message -> new FieldViolation("password", message))
@@ -196,11 +198,11 @@ public class UserService {
 		}
 		if (touchesAccess) {
 			if (activeAdmins.stream().noneMatch(admin -> admin.getId() == actorId)) {
-				throw noLongerAdmin(actorId);
+				throw AdminAccess.noLongerAdmin(actorId);
 			}
 		}
 		else {
-			requireActiveAdmin(actorId);
+			adminAccess.requireActiveAdmin(actorId);
 		}
 
 		if (request.fullName() != null) {
@@ -227,20 +229,6 @@ public class UserService {
 			log.info("Ended the sessions of user {} ({}); revoked {} refresh token(s)", user.getId(), reason, revoked);
 		}
 		return response;
-	}
-
-	private void requireActiveAdmin(long actorId) {
-		boolean stillAdmin = users.findById(actorId)
-			.filter(actor -> actor.isActive() && actor.getRole() == Role.ADMIN)
-			.isPresent();
-		if (!stillAdmin) {
-			throw noLongerAdmin(actorId);
-		}
-	}
-
-	private static ForbiddenException noLongerAdmin(long actorId) {
-		log.warn("Refused a user admin request from user {}, who is no longer an active admin", actorId);
-		return new ForbiddenException(NO_LONGER_ADMIN);
 	}
 
 	private static NotFoundException notFound() {

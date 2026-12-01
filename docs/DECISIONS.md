@@ -248,3 +248,55 @@ Template:
   - The wrong-current-password answer is a `401`, like a failed login. A client that refreshes and retries on every `401` must treat this endpoint differently; the API docs say so. A `400` or `403` would avoid that, but would not match how a wrong password is answered elsewhere.
   - Access tokens of the ended sessions work until they expire (at most 15 minutes), as in D23.
   - No email is sent about the change yet; that belongs with notifications.
+
+## D25: Values of the wrong type are field errors (2026-12-02, task H-009)
+- Context: a JSON body with `"role": "BOSS"` or `"active": "yes"` used to get the general "Request body is missing or is not valid JSON." answer, and a path value like `/sla-policies/CRITICAL` got Spring's own message, which repeats the value that was sent. A client can't tell which field is wrong from either.
+- Decision:
+  - When Jackson rejects one value (a `MismatchedInputException` with a path), `GlobalExceptionHandler` answers `400 VALIDATION_FAILED` with one entry in `errors`: the field path in the same style as bean validation (`nested.count`, `items[1]`) and a message built from the type Java expected ("Must be one of: …", "Must be a whole number.", "Must be true or false.", "Must be text.").
+  - Path and query parameters that can't be converted get the same shape, with the parameter name as `field`.
+  - A body that is not JSON at all, or not an object, keeps the general message.
+- Why: clients and the future frontend can show the error next to the right input, and the answer looks the same as every other validation error. Building the message from the expected type, never from the rejected value, means nothing the client sent is echoed back.
+- Trade-offs / alternatives: only the first wrong value is reported, because Jackson stops at the first one; bean validation errors come in a second round after that is fixed. Parsing every field as text and validating it myself would report all at once, but would throw away typed request records.
+
+## D26: Ticket priority lives in the `sla` package (2026-12-02, task H-009)
+- Context: `Priority` (LOW, MEDIUM, HIGH, URGENT) is needed by SLA policies now and by tickets from H-010 on.
+- Decision: `io.github.viveksadhu9725.helpdesk.sla.Priority`, with `oneLevelUp()` for escalation (URGENT stays URGENT). The constant order is the order from least to most urgent.
+- Why: the SLA package defines what each priority means (its deadlines). Tickets will depend on `sla` anyway (to compute due times), so the dependency goes one way: `ticket` → `sla`. Putting it in `ticket` would make `sla` depend on `ticket` and the two packages depend on each other.
+- Trade-offs / alternatives: a `common` package would also avoid the cycle, but `common` is for technical helpers, not domain types.
+
+## D27: Categories: unique names ignoring case, admin-only inactive list, delete with a seam (2026-12-02, task H-009)
+- Context: admins manage ticket categories; everyone signed in reads them.
+- Decision:
+  - Names are unique through a unique index on `lower(name)`, plus a check that names are trimmed and not empty. The service checks first for a clear `409`, and also turns a violation of that index (two parallel requests) into `409`.
+  - `GET /categories?all=true` from anyone but an admin is a `403`, through `@PreAuthorize("!#all or hasRole('ADMIN')")`. The role in the token is enough here: inactive categories are not secret, so this read does not check the database again.
+  - The list is sorted in Java (case-insensitive), not in SQL.
+  - `GET /categories/{id}` exists, for anyone signed in and also for inactive categories, so the `Location` header of a create points to something readable.
+  - `DELETE` deletes the row for now. `CategoryService.delete` documents the spot where, once tickets refer to categories, a category in use is deactivated instead.
+- Why: a 403 tells a client clearly that it asked for something it can't have; silently returning only active categories would hide a bug in the client. PostgreSQL orders text by the database's collation, which differs between installations (spaces and `/` are treated differently), so sorting a short list in Java gives the same order everywhere.
+- Trade-offs / alternatives: a `citext` column would also give case-insensitive uniqueness, but needs an extension and changes how every comparison works. `DELETE` answers `204` both when it deletes and (later) when it deactivates; the client can read the category afterwards to see which happened.
+
+## D28: SLA policies keyed by priority and checked in three places (2026-12-02, task H-009)
+- Context: each priority has a first-response and a resolution target in minutes. There are always exactly four.
+- Decision:
+  - `sla_policies` uses the priority as its primary key: there is no separate `id`, and the four rows are seeded by migration V6 and only updated (`PUT /sla-policies/{priority}`), never created or deleted. The table has `updated_at` only.
+  - Rules: both values are whole numbers from 1 to 86400 (60 days), and the first response is due before the resolution. The request record checks the range, the service checks the order (`400` on `firstResponseMinutes`), and the database checks all of it again.
+  - `SlaPolicy.dueTimes(from)` is a pure function (from + minutes, wall-clock); `SlaPolicyService.dueTimes(priority, from)` loads the current policy and calls it. Tickets that already have due times keep them when a policy changes.
+- Why: with a natural key there is nothing to keep in sync between an id and the priority, and an unknown priority in the URL is simply a `400`. The 60-day cap catches typos such as hours entered as minutes. Recomputing the deadlines of open tickets after a policy change would move deadlines customers were already promised.
+- Trade-offs / alternatives: the task list described an `id` and `created_at` as well; I left them out because the rows are never created through the application. Business hours and holidays are out of scope.
+
+## D29: Settings: a whitelist in code, defaults in code, a row only when changed (2026-12-02, task H-009)
+- Context: admins need to change a few values without a deploy (`ai.auto_apply_classification`, `ticket.auto_close_days`, `ticket.reopen_window_days`), and other code needs to read them with the right type.
+- Decision:
+  - The enum `SettingKey` holds each key with its type (`BOOLEAN` or `INTEGER`), default, range and description. It is the whitelist: any other key is `404`. The database accepts the same keys only (check constraint), so a new setting needs a constant and a migration.
+  - `app_settings` starts empty. A row means an admin changed the setting; the API shows that as `overridden`. Writes are one `INSERT ... ON CONFLICT (key) DO UPDATE`, which also records `updated_at` (from the application clock) and `updated_by`.
+  - Values are validated by type and range and stored in a canonical form (`"TRUE"` → `true`, `"05"` → `5`). The API returns typed JSON values. `PUT` accepts JSON booleans, numbers and text.
+  - Other code reads `settingsService.getBoolean(...)` / `getInt(...)`. Asking for the wrong type is an `IllegalArgumentException` (a bug). A stored value that is no longer valid (only possible by editing the database, or after narrowing a range) falls back to the default with a warning in the log.
+  - All settings endpoints, reads included, are admin-only and check that the caller is still an active admin.
+- Why: defaults in one place (the code) can't drift from seed rows, and "reset to default" later is just deleting the row. The upsert means two admins changing a setting for the first time at the same moment can't fail on a duplicate key. The fallback keeps one bad row from breaking every ticket operation that reads the setting; the warning makes it visible.
+- Trade-offs / alternatives: one table per setting type, or a JSON column, would let the database check types, but three settings don't justify it. Caching settings in memory would save a query per read; not needed at this size.
+
+## D30: One shared "still an active admin" check (2026-12-02, task H-009)
+- Context: D23 made user administration check in the database that the caller is still an active admin, because an access token stays valid for up to 15 minutes after a demotion. Categories, SLA policies and settings are admin changes too.
+- Decision: the check moved from `UserService` into the component `AdminAccess` (`user` package). Every admin write (and every settings read) calls `requireActiveAdmin(actorId)` first; a refusal is `403` "Your admin access has ended. Please sign in again." and a warning in the log. The role is still checked twice before that, as for users (D22): by a URL rule before the body is read, and by `@PreAuthorize`.
+- Why: one implementation means one message, one log line and one test for the rule, and a new admin feature only has to call it.
+- Trade-offs / alternatives: the same check could run in a filter for every admin URL, but then the URL list and the services would have to stay in sync; calling it in the service keeps it next to the code it protects.

@@ -70,7 +70,7 @@ After `docker compose up -d`, wait a few seconds and run `docker compose ps`. Bo
 ```
 NAME                 IMAGE                     STATUS
 helpdesk-mailpit-1   axllent/mailpit:v1.34.0   Up 10 seconds (healthy)
-helpdesk-postgres-1  pgvector/pgvector:pg17    Up 10 seconds (healthy)
+helpdesk-postgres-1  pgvector/pgvector:0.8.7-pg17  Up 10 seconds (healthy)
 ```
 
 If it says `(health: starting)`, wait a little and check again.

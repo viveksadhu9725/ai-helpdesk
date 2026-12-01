@@ -9,23 +9,24 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.exc.MismatchedInputException;
 
 /**
- * Turns a JSON value of the wrong kind into a field error, for example {@code "role": "BOSS"} or
- * {@code "count": "many"}.
+ * Turns a value of the wrong kind into a field error: in a JSON body, for example
+ * {@code "role": "BOSS"} or {@code "count": "many"}, and in a path or query parameter, for example
+ * {@code /sla-policies/CRITICAL}.
  *
- * <p>Jackson reports these as a {@link MismatchedInputException} that knows the path to the field
- * and the Java type it expected. The message is built from that type only, never from the rejected
- * value, so nothing the client sent is echoed back.
+ * <p>Jackson reports JSON cases as a {@link MismatchedInputException} that knows the path to the
+ * field and the Java type it expected. The message is built from the expected type only, never
+ * from the rejected value, so nothing the client sent is echoed back.
  */
-final class JsonValueErrors {
+final class ValueTypeErrors {
 
-	private JsonValueErrors() {
+	private ValueTypeErrors() {
 	}
 
 	/**
 	 * The field error for {@code ex}, or {@code null} when the problem is not a single field (broken
 	 * JSON, an empty body, or a body that is not an object at all).
 	 */
-	static FieldViolation toViolation(Throwable ex) {
+	static FieldViolation fromJson(Throwable ex) {
 		MismatchedInputException mismatch = findMismatch(ex);
 		if (mismatch == null) {
 			return null;
@@ -63,7 +64,8 @@ final class JsonValueErrors {
 		return path.toString();
 	}
 
-	private static String message(Class<?> type) {
+	/** What a value of {@code type} must look like, for example "Must be a whole number." */
+	static String message(Class<?> type) {
 		if (type == null) {
 			return "Has the wrong type.";
 		}

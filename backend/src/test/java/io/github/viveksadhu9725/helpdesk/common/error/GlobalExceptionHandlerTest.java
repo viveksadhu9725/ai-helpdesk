@@ -20,6 +20,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -142,6 +143,31 @@ class GlobalExceptionHandlerTest {
 		assertThat(result).bodyJson()
 			.extractingPath("$.errors[0].field")
 			.isEqualTo("size");
+	}
+
+	@Test
+	void aParameterOfTheWrongTypeNamesTheParameterWithoutEchoingTheValue() {
+		var result = mvc.get().uri("/test/items?size=<b>many</b>").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("size");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+		assertThat(result).bodyText().doesNotContain("many");
+	}
+
+	@Test
+	void anUnknownEnumInThePathListsTheAllowedValues() {
+		var result = mvc.get().uri("/test/colors/PURPLE").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("color");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be one of: RED, GREEN.");
 	}
 
 	@Test
@@ -330,6 +356,11 @@ class GlobalExceptionHandlerTest {
 
 		record TypedRequest(String name, Color color, Integer count, Boolean flag, Nested nested,
 				List<Integer> numbers) {
+		}
+
+		@GetMapping("/colors/{color}")
+		String color(@PathVariable Color color) {
+			return color.name();
 		}
 
 		@PostMapping("/typed")

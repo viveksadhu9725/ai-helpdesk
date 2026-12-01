@@ -46,7 +46,7 @@ import jakarta.validation.constraints.Size;
 @Tag(name = "Users", description = "Admin only: list, view, create and change users")
 @ApiResponse(responseCode = "401", description = "Missing, invalid or expired access token (UNAUTHORIZED)",
 		content = @Content(mediaType = UserController.PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
-@ApiResponse(responseCode = "403", description = "The caller is not an admin (FORBIDDEN)",
+@ApiResponse(responseCode = "403", description = "The caller is not, or no longer, an active admin (FORBIDDEN)",
 		content = @Content(mediaType = UserController.PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 public class UserController {
 
@@ -79,8 +79,9 @@ public class UserController {
 			@Parameter(description = "Page size, 1 to " + PageRequests.MAX_SIZE + "; larger values are capped")
 			@RequestParam(defaultValue = "" + PageRequests.DEFAULT_SIZE) int size,
 			@Parameter(description = "`field` or `field,asc|desc`. Fields: createdAt, email, fullName, role, lastLoginAt",
-					example = "fullName,asc") @RequestParam(required = false) String sort) {
-		return userService.list(role, active, q,
+					example = "fullName,asc") @RequestParam(required = false) String sort,
+			@AuthenticationPrincipal Jwt jwt) {
+		return userService.list(CurrentUser.id(jwt), role, active, q,
 				PageRequests.of(page, size, sort, SORTABLE_FIELDS, DEFAULT_SORT));
 	}
 
@@ -89,8 +90,8 @@ public class UserController {
 	@ApiResponse(responseCode = "200", description = "The user")
 	@ApiResponse(responseCode = "404", description = "No such user (NOT_FOUND)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
-	public UserResponse get(@PathVariable long id) {
-		return userService.get(id);
+	public UserResponse get(@PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
+		return userService.get(CurrentUser.id(jwt), id);
 	}
 
 	@PostMapping
@@ -101,8 +102,9 @@ public class UserController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "The email is already registered (CONFLICT)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
-	public ResponseEntity<UserResponse> create(@Valid @RequestBody CreateUserRequest request) {
-		UserResponse created = userService.create(request);
+	public ResponseEntity<UserResponse> create(@Valid @RequestBody CreateUserRequest request,
+			@AuthenticationPrincipal Jwt jwt) {
+		UserResponse created = userService.create(CurrentUser.id(jwt), request);
 		return ResponseEntity.created(URI.create("/api/v1/users/" + created.id())).body(created);
 	}
 

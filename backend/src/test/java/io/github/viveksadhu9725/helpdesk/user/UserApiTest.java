@@ -113,7 +113,7 @@ class UserApiTest {
 
 		assertThatExceptionOfType(AccessDeniedException.class)
 			.isThrownBy(() -> userController.update(1L, new UpdateUserRequest(null, Role.ADMIN, null), jwt));
-		assertThatExceptionOfType(AccessDeniedException.class).isThrownBy(() -> userController.get(1L));
+		assertThatExceptionOfType(AccessDeniedException.class).isThrownBy(() -> userController.get(1L, jwt));
 	}
 
 	// --- create ---
@@ -415,6 +415,60 @@ class UserApiTest {
 
 		assertThat(patch(admin, other.getId(), Map.of("role", "AGENT"))).hasStatusOk();
 		assertThat(users.findById(other.getId()).orElseThrow().getRole()).isEqualTo(Role.AGENT);
+	}
+
+	@Test
+	void aDeactivatedAdminsStaleTokenCannotUndoTheDeactivationOrCreateAdmins() {
+		User former = newUser(Role.ADMIN, "Former admin");
+		String staleToken = tokenFor(former);
+		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
+		assertThat(patch(admin, former.getId(), Map.of("active", false))).hasStatusOk();
+
+		var reactivate = patch(staleToken, former.getId(), Map.of("active", true));
+		var create = post(staleToken, Map.of("email", uniqueEmail(), "fullName", "Backdoor", "role", "ADMIN",
+				"password", PASSWORD));
+
+		assertForbidden(reactivate);
+		assertThat(reactivate).bodyJson().extractingPath("$.detail").isEqualTo(UserService.NO_LONGER_ADMIN);
+		assertForbidden(create);
+		assertForbidden(list(staleToken, "size=1"));
+		assertThat(users.findById(former.getId()).orElseThrow().isActive()).isFalse();
+	}
+
+	@Test
+	void aPatchWithNameRoleAndActiveTogetherStoresAllOfThem() {
+		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
+		User agent = newUserWithPassword(Role.AGENT);
+		cookieValue(login(agent.getEmail(), PASSWORD));
+
+		assertThat(patch(admin, agent.getId(), Map.of("fullName", "New Name", "role", "CUSTOMER", "active", false)))
+			.hasStatusOk();
+
+		User reloaded = users.findById(agent.getId()).orElseThrow();
+		assertThat(reloaded.getFullName()).isEqualTo("New Name");
+		assertThat(reloaded.getRole()).isEqualTo(Role.CUSTOMER);
+		assertThat(reloaded.isActive()).isFalse();
+		assertThat(revokeReasons(agent)).containsExactly("USER_DISABLED");
+	}
+
+	@Test
+	void searchTreatsABackslashLiterally() {
+		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
+		String marker = marker();
+		User withBackslash = newUser(Role.CUSTOMER, marker + " a\\b");
+
+		assertThat(ids(list(admin, "q=" + marker + " a\\"))).containsExactly(withBackslash.getId());
+		assertThat(ids(list(admin, "q=" + marker + "\\"))).isEmpty();
+	}
+
+	@Test
+	void aHugePageNumberIsABadRequest() {
+		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
+
+		var result = list(admin, "page=30000000&size=100");
+
+		assertProblem(result, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("page");
 	}
 
 	// --- helpers ---

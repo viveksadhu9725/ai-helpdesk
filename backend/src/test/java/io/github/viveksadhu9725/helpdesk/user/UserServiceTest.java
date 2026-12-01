@@ -20,6 +20,7 @@ import org.hibernate.exception.ConstraintViolationException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.Pageable;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.test.util.ReflectionTestUtils;
@@ -28,6 +29,7 @@ import io.github.viveksadhu9725.helpdesk.auth.RefreshTokenService;
 import io.github.viveksadhu9725.helpdesk.auth.RevokeReason;
 import io.github.viveksadhu9725.helpdesk.common.error.ConflictException;
 import io.github.viveksadhu9725.helpdesk.common.error.FieldViolation;
+import io.github.viveksadhu9725.helpdesk.common.error.ForbiddenException;
 import io.github.viveksadhu9725.helpdesk.common.error.NotFoundException;
 import io.github.viveksadhu9725.helpdesk.common.error.RequestValidationException;
 import io.github.viveksadhu9725.helpdesk.user.dto.CreateUserRequest;
@@ -54,6 +56,7 @@ class UserServiceTest {
 	@BeforeEach
 	void setUp() {
 		actor = user(ACTOR_ID, Role.ADMIN, true);
+		when(users.findById(ACTOR_ID)).thenReturn(Optional.of(actor));
 		when(users.saveAndFlush(any(User.class))).thenAnswer(invocation -> {
 			User saved = invocation.getArgument(0);
 			ReflectionTestUtils.setField(saved, "id", 50L);
@@ -65,7 +68,7 @@ class UserServiceTest {
 
 	@Test
 	void createSavesAnActiveUserWithTheNormalizedEmailAndAHashedPassword() {
-		UserResponse created = service.create(new CreateUserRequest(" Ravi@Example.com ", "Ravi Kumar", Role.AGENT,
+		UserResponse created = service.create(ACTOR_ID, new CreateUserRequest(" Ravi@Example.com ", "Ravi Kumar", Role.AGENT,
 				PASSWORD));
 
 		assertThat(created.id()).isEqualTo(50L);
@@ -78,16 +81,16 @@ class UserServiceTest {
 
 	@Test
 	void createCanMakeAnAdminOrACustomer() {
-		assertThat(service.create(new CreateUserRequest("a@example.com", "A", Role.ADMIN, PASSWORD)).role())
+		assertThat(service.create(ACTOR_ID, new CreateUserRequest("a@example.com", "A", Role.ADMIN, PASSWORD)).role())
 			.isEqualTo(Role.ADMIN);
-		assertThat(service.create(new CreateUserRequest("c@example.com", "C", Role.CUSTOMER, PASSWORD)).role())
+		assertThat(service.create(ACTOR_ID, new CreateUserRequest("c@example.com", "C", Role.CUSTOMER, PASSWORD)).role())
 			.isEqualTo(Role.CUSTOMER);
 	}
 
 	@Test
 	void createRejectsAWeakPasswordWithFieldErrors() {
 		var ex = catchValidation(
-				() -> service.create(new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, "short")));
+				() -> service.create(ACTOR_ID, new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, "short")));
 
 		assertThat(ex.getErrors()).extracting(FieldViolation::field).containsOnly("password");
 		assertThat(ex.getErrors()).extracting(FieldViolation::message)
@@ -100,7 +103,7 @@ class UserServiceTest {
 		when(users.existsByEmail("ravi@example.com")).thenReturn(true);
 
 		assertThatExceptionOfType(ConflictException.class)
-			.isThrownBy(() -> service.create(new CreateUserRequest("RAVI@example.com", "Ravi", Role.AGENT, PASSWORD)))
+			.isThrownBy(() -> service.create(ACTOR_ID, new CreateUserRequest("RAVI@example.com", "Ravi", Role.AGENT, PASSWORD)))
 			.withMessage(UserService.EMAIL_TAKEN);
 		verify(users, never()).saveAndFlush(any());
 	}
@@ -111,7 +114,7 @@ class UserServiceTest {
 				new ConstraintViolationException("duplicate", new SQLException(), "users_email_key")));
 
 		assertThatExceptionOfType(ConflictException.class)
-			.isThrownBy(() -> service.create(new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, PASSWORD)))
+			.isThrownBy(() -> service.create(ACTOR_ID, new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, PASSWORD)))
 			.withMessage(UserService.EMAIL_TAKEN);
 	}
 
@@ -122,7 +125,7 @@ class UserServiceTest {
 		when(users.saveAndFlush(any(User.class))).thenThrow(other);
 
 		assertThatExceptionOfType(DataIntegrityViolationException.class)
-			.isThrownBy(() -> service.create(new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, PASSWORD)));
+			.isThrownBy(() -> service.create(ACTOR_ID, new CreateUserRequest("ravi@example.com", "Ravi", Role.AGENT, PASSWORD)));
 	}
 
 	// --- get ---
@@ -131,12 +134,12 @@ class UserServiceTest {
 	void getReturnsTheUser() {
 		User agent = stored(user(5L, Role.AGENT, true));
 
-		assertThat(service.get(5L).email()).isEqualTo(agent.getEmail());
+		assertThat(service.get(ACTOR_ID, 5L).email()).isEqualTo(agent.getEmail());
 	}
 
 	@Test
 	void getOfAnUnknownIdIsNotFound() {
-		assertThatExceptionOfType(NotFoundException.class).isThrownBy(() -> service.get(99L))
+		assertThatExceptionOfType(NotFoundException.class).isThrownBy(() -> service.get(ACTOR_ID, 99L))
 			.withMessage(UserService.USER_NOT_FOUND);
 	}
 
@@ -352,6 +355,67 @@ class UserServiceTest {
 		var order = inOrder(users);
 		order.verify(users).lockActiveByRole(Role.ADMIN);
 		order.verify(users).findByIdForUpdate(2L);
+	}
+
+	// --- the caller must still be an active admin ---
+
+	@Test
+	void aDeactivatedAdminCannotReactivateThemselves() {
+		actor.deactivate();
+		stored(actor);
+		admins();
+
+		assertThatExceptionOfType(ForbiddenException.class)
+			.isThrownBy(() -> service.update(ACTOR_ID, ACTOR_ID, new UpdateUserRequest(null, null, true)))
+			.withMessage(UserService.NO_LONGER_ADMIN);
+		assertThat(actor.isActive()).isFalse();
+	}
+
+	@Test
+	void aDemotedAdminCannotChangeOtherUsers() {
+		actor.changeRole(Role.AGENT);
+		User agent = stored(user(5L, Role.AGENT, true));
+		admins(user(2L, Role.ADMIN, true));
+
+		assertThatExceptionOfType(ForbiddenException.class)
+			.isThrownBy(() -> service.update(ACTOR_ID, 5L, new UpdateUserRequest(null, null, false)));
+		assertThatExceptionOfType(ForbiddenException.class)
+			.isThrownBy(() -> service.update(ACTOR_ID, 5L, new UpdateUserRequest("Renamed", null, null)));
+		assertThat(agent.isActive()).isTrue();
+		assertThat(agent.getFullName()).isEqualTo("User 5");
+		verifyNoInteractions(refreshTokens);
+	}
+
+	@Test
+	void aFormerAdminCannotCreateListOrViewUsers() {
+		actor.deactivate();
+		stored(user(5L, Role.AGENT, true));
+
+		assertThatExceptionOfType(ForbiddenException.class).isThrownBy(
+				() -> service.create(ACTOR_ID, new CreateUserRequest("x@example.com", "X", Role.ADMIN, PASSWORD)));
+		assertThatExceptionOfType(ForbiddenException.class)
+			.isThrownBy(() -> service.list(ACTOR_ID, null, null, null, Pageable.unpaged()));
+		assertThatExceptionOfType(ForbiddenException.class).isThrownBy(() -> service.get(ACTOR_ID, 5L));
+		verify(users, never()).saveAndFlush(any());
+	}
+
+	@Test
+	void aCallerWhoNoLongerExistsIsForbidden() {
+		when(users.findById(ACTOR_ID)).thenReturn(Optional.empty());
+
+		assertThatExceptionOfType(ForbiddenException.class).isThrownBy(() -> service.get(ACTOR_ID, 5L));
+	}
+
+	@Test
+	void deactivatingWhileChangingTheRoleAlsoAppliesTheRole() {
+		User agent = stored(user(5L, Role.AGENT, true));
+		admins(actor);
+
+		service.update(ACTOR_ID, 5L, new UpdateUserRequest("New", Role.CUSTOMER, false));
+
+		assertThat(agent.getRole()).isEqualTo(Role.CUSTOMER);
+		assertThat(agent.isActive()).isFalse();
+		assertThat(agent.getFullName()).isEqualTo("New");
 	}
 
 	private User stored(User user) {

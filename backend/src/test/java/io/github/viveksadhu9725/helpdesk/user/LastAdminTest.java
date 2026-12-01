@@ -62,6 +62,10 @@ class LastAdminTest {
 
 	private User second;
 
+	/**
+	 * Disables every admin left by other tests. Integration tests share one database and run one
+	 * class at a time; tests that need an admin create their own, so none relies on these.
+	 */
 	@BeforeEach
 	void exactlyTwoActiveAdmins() {
 		jdbc.update("update users set active = false where role = 'ADMIN' and active");

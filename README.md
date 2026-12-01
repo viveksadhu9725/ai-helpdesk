@@ -22,6 +22,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] Sign-up and login with JWT access tokens and rotating refresh tokens
 - [x] Roles (customer, agent, admin) and user administration: admins list, create, promote, demote and disable users; the last active admin is protected
 - [x] Users can change their own password; other sessions end
+- [x] Admin-managed ticket categories, SLA targets per priority and app settings
 - [ ] Tickets with numbers like `HD-1042`, categories and priorities
 - [ ] Fixed status workflow (open → in progress → waiting on customer → resolved → closed)
 - [ ] Public comments and internal notes
@@ -42,10 +43,10 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [ ] Swappable LLM provider: Gemini, Ollama or a deterministic fake for tests
 
 ### Platform
-- [ ] OpenAPI docs with Swagger UI
+- [x] OpenAPI docs with Swagger UI
 - [ ] React web app for customers, agents and admins
 - [ ] Docker images and docker compose for local development
-- [ ] CI on GitHub Actions
+- [x] CI on GitHub Actions
 - [ ] Live deployment
 
 ## Tech stack

@@ -18,7 +18,9 @@ import org.springframework.security.authentication.AuthenticationServiceExceptio
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -144,6 +146,31 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void aParameterOfTheWrongTypeNamesTheParameterWithoutEchoingTheValue() {
+		var result = mvc.get().uri("/test/items?size=<b>many</b>").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("size");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+		assertThat(result).bodyText().doesNotContain("many");
+	}
+
+	@Test
+	void anUnknownEnumInThePathListsTheAllowedValues() {
+		var result = mvc.get().uri("/test/colors/PURPLE").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("color");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be one of: RED, GREEN.");
+	}
+
+	@Test
 	void malformedJsonReturnsValidationFailed() {
 		var result = mvc.post().uri("/test/items").with(jwt())
 			.contentType(MediaType.APPLICATION_JSON)
@@ -154,6 +181,136 @@ class GlobalExceptionHandlerTest {
 			.extractingPath("$.code")
 			.isEqualTo("VALIDATION_FAILED");
 		assertThat(result).bodyText().doesNotContain("JsonParseException", "Unexpected character");
+	}
+
+	@Test
+	void malformedJsonKeepsTheGenericMessageWithoutFieldErrors() {
+		var result = mvc.post().uri("/test/typed").with(jwt())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"count\": ");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.detail")
+			.isEqualTo("Request body is missing or is not valid JSON.");
+		assertThat(result).bodyJson().doesNotHavePath("$.errors");
+	}
+
+	@Test
+	void unknownEnumValueNamesTheFieldAndTheAllowedValues() {
+		var result = postTyped("""
+				{"color": "PURPLE"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("Request validation failed.");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("color");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be one of: RED, GREEN.");
+	}
+
+	@Test
+	void textWhereANumberBelongsNamesTheField() {
+		var result = postTyped("""
+				{"count": "many"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+	}
+
+	@Test
+	void textWhereABooleanBelongsNamesTheField() {
+		var result = postTyped("""
+				{"flag": "maybe"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("flag");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be true or false.");
+	}
+
+	@Test
+	void anObjectWhereTextBelongsNamesTheField() {
+		var result = postTyped("""
+				{"name": {"first": "Ravi"}}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("name");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be a single value, not an object or a list.");
+	}
+
+	@Test
+	void aNumberTooLargeForTheFieldNamesTheField() {
+		var result = postTyped("""
+				{"count": 3000000000}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Is out of range.");
+	}
+
+	@Test
+	void aDecimalWhereAWholeNumberBelongsIsRefusedInsteadOfCut() {
+		var result = postTyped("""
+				{"count": 90.9}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+	}
+
+	@Test
+	void aPathNumberTooLargeForItsTypeIsOutOfRange() {
+		var result = mvc.get().uri("/test/items?size=99999999999999999999").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("size");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Is out of range.");
+	}
+
+	@Test
+	void nestedFieldsAndListItemsAreNamedByTheirPath() {
+		var nested = postTyped("""
+				{"nested": {"count": "x"}}
+				""");
+		var listItem = postTyped("""
+				{"numbers": [1, "two"]}
+				""");
+
+		assertThat(nested).bodyJson().extractingPath("$.errors[0].field").isEqualTo("nested.count");
+		assertThat(listItem).bodyJson().extractingPath("$.errors[0].field").isEqualTo("numbers[1]");
+	}
+
+	@Test
+	void theRejectedValueIsNotEchoed() {
+		var result = postTyped("""
+				{"color": "<script>alert(1)</script>"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyText().doesNotContain("script", "InvalidFormatException", "tools.jackson");
+	}
+
+	@Test
+	void aBodyOfTheWrongShapeKeepsTheGenericMessage() {
+		var result = postTyped("[1, 2]");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.detail")
+			.isEqualTo("Request body is missing or is not valid JSON.");
 	}
 
 	@Test
@@ -203,6 +360,10 @@ class GlobalExceptionHandlerTest {
 			.isEqualTo("BAD_REQUEST");
 	}
 
+	private MvcTestResult postTyped(String body) {
+		return mvc.post().uri("/test/typed").with(jwt()).contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+	}
+
 	/**
 	 * Endpoints that fail on purpose. Only registered in this test.
 	 *
@@ -215,6 +376,29 @@ class GlobalExceptionHandlerTest {
 	static class ErrorTestController {
 
 		record CreateItemRequest(@NotBlank String title, @Email String email) {
+		}
+
+		enum Color {
+
+			RED, GREEN
+
+		}
+
+		record Nested(Integer count) {
+		}
+
+		record TypedRequest(String name, Color color, Integer count, Boolean flag, Nested nested,
+				List<Integer> numbers) {
+		}
+
+		@GetMapping("/colors/{color}")
+		String color(@PathVariable Color color) {
+			return color.name();
+		}
+
+		@PostMapping("/typed")
+		String typed(@RequestBody TypedRequest request) {
+			return "ok";
 		}
 
 		@PostMapping("/items")

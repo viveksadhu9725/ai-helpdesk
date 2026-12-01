@@ -5,6 +5,7 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -23,6 +24,7 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 /**
@@ -130,13 +132,39 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return handleExceptionInternal(ex, validationProblem(errors), headers, status, request);
 	}
 
-	/** Missing or malformed JSON body. The parser message is not returned: it can echo internals. */
+	/**
+	 * The body could not be turned into the request object. When the JSON is fine but one field has
+	 * a value of the wrong kind (an unknown enum constant, text where a number belongs, ...), the
+	 * answer names that field like any other validation error. Malformed or missing JSON gets one
+	 * generic message. The parser's own message is never returned: it can echo the rejected value
+	 * and internal class names.
+	 */
 	@Override
 	protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-		ProblemDetail body = problem(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON.",
-				ErrorCode.VALIDATION_FAILED);
+		FieldViolation violation = ValueTypeErrors.fromJson(ex);
+		ProblemDetail body = violation != null ? validationProblem(List.of(violation))
+				: problem(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON.",
+						ErrorCode.VALIDATION_FAILED);
 		return handleExceptionInternal(ex, body, headers, status, request);
+	}
+
+	/**
+	 * A path or query parameter could not be converted, for example {@code ?size=many} or an unknown
+	 * enum constant in the path. Spring's own message repeats the rejected value; this one names the
+	 * parameter and what it must look like instead.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleTypeMismatch(TypeMismatchException ex, HttpHeaders headers,
+			HttpStatusCode status, WebRequest request) {
+		String name = ex instanceof MethodArgumentTypeMismatchException mismatch ? mismatch.getName()
+				: ex.getPropertyName();
+		if (name == null) {
+			return super.handleTypeMismatch(ex, headers, status, request);
+		}
+		FieldViolation violation = new FieldViolation(name,
+				ValueTypeErrors.parameterMessage(ex.getRequiredType(), ex.getValue(), ex.getMostSpecificCause()));
+		return handleExceptionInternal(ex, validationProblem(List.of(violation)), headers, status, request);
 	}
 
 	/** Every response built by the parent class passes through here, so all of them get a code. */

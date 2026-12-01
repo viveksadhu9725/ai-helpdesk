@@ -35,6 +35,19 @@ Validation errors (`400 VALIDATION_FAILED`) also list each problem:
 }
 ```
 
+A value of the wrong kind is reported on its field too, whether it is in the JSON body or in the URL. The message says what the field accepts and never repeats the value that was sent:
+
+| Sent | `field` | `message` |
+|---|---|---|
+| `{"role": "BOSS"}` | `role` | `Must be one of: CUSTOMER, AGENT, ADMIN.` |
+| `{"active": "yes"}` | `active` | `Must be true or false.` |
+| `{"firstResponseMinutes": "soon"}` | `firstResponseMinutes` | `Must be a whole number.` |
+| `PUT /api/v1/sla-policies/CRITICAL` | `priority` | `Must be one of: LOW, MEDIUM, HIGH, URGENT.` |
+| `{"firstResponseMinutes": 90.9}` | `firstResponseMinutes` | `Must be a whole number.` (decimals are refused, never cut) |
+| `{"resolutionMinutes": 99999999999}` | `resolutionMinutes` | `Is out of range.` |
+
+Only a body that is missing or is not JSON at all gets the general detail "Request body is missing or is not valid JSON." without an `errors` list.
+
 | HTTP | `code` | Meaning |
 |---|---|---|
 | 400 | `VALIDATION_FAILED` | A field is missing or invalid, or the body is not valid JSON |
@@ -367,4 +380,157 @@ curl -s -X PATCH http://localhost:8080/api/v1/users/42 \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"active":false}'
 curl -s -X PATCH http://localhost:8080/api/v1/users/42 \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"role":"ADMIN","active":true}'
+```
+
+## Categories
+
+What a ticket is about. Every signed-in user can read them; only admins change them. Agents and customers get `403 FORBIDDEN` on every change (before the body is checked), and an admin whose access has ended since their token was issued gets `403` "Your admin access has ended. Please sign in again."
+
+```json
+{
+  "id": 2,
+  "name": "Billing / Fees",
+  "description": "Tuition and other fees, payments, receipts, refunds, scholarships and fee deadlines.",
+  "active": true,
+  "createdAt": "2026-12-02T09:30:00Z",
+  "updatedAt": "2026-12-02T09:30:00Z"
+}
+```
+
+Six categories exist from the start: General, Billing / Fees, Technical, Academics, Facilities and Account. The description says what belongs in a category; the automatic classifier will read it too, so it is worth writing well.
+
+Names are 1 to 60 characters and unique **ignoring case** ("billing / fees" clashes with "Billing / Fees"). Descriptions are 0 to 500 characters. Surrounding spaces are removed from both.
+
+### GET /api/v1/categories
+
+All active categories, sorted by name ignoring case. Not paged: the list is short.
+
+| Parameter | Meaning |
+|---|---|
+| `all` | `true` also returns inactive categories. **Admins only**: anyone else gets `403 FORBIDDEN`. |
+
+### GET /api/v1/categories/{id}
+
+One category, also when it is inactive (tickets keep showing their category). `404 NOT_FOUND` "Category not found" otherwise.
+
+### POST /api/v1/categories (admin)
+
+```json
+{ "name": "Hostel", "description": "Rooms, mess food, hostel fees and wardens." }
+```
+
+`description` is optional. Response `201 Created` with `Location: /api/v1/categories/{id}` and the category. Errors: `400 VALIDATION_FAILED`, `409 CONFLICT` "A category with this name already exists".
+
+### PATCH /api/v1/categories/{id} (admin)
+
+Changes the name, description and/or active flag; a missing or `null` field stays as it is. An empty `description` clears it.
+
+```json
+{ "name": "Hostel and mess", "active": false }
+```
+
+An inactive category disappears from the normal list, so it can't be picked for new tickets. A category may change the case of its own name. Response `200 OK` with the category. Errors: `400`, `404`, `409` (another category has the name).
+
+### DELETE /api/v1/categories/{id} (admin)
+
+Deletes the category: `204 No Content`, or `404 NOT_FOUND`. Once tickets use categories, a category that is still used by a ticket will be deactivated instead of deleted.
+
+## SLA policies
+
+How quickly tickets of each priority must get a first public answer and be resolved, in minutes of wall-clock time (nights and weekends count). There is exactly one policy per priority; they can be changed but not created or deleted.
+
+| Priority | First response | Resolution |
+|---|---|---|
+| `URGENT` | 30 min | 240 min (4 h) |
+| `HIGH` | 120 min (2 h) | 1440 min (1 day) |
+| `MEDIUM` | 480 min (8 h) | 4320 min (3 days) |
+| `LOW` | 1440 min (1 day) | 7200 min (5 days) |
+
+### GET /api/v1/sla-policies
+
+Any signed-in user. All four, from `LOW` to `URGENT`:
+
+```json
+[
+  { "priority": "LOW", "firstResponseMinutes": 1440, "resolutionMinutes": 7200, "updatedAt": "2026-12-02T09:30:00Z" },
+  { "priority": "MEDIUM", "firstResponseMinutes": 480, "resolutionMinutes": 4320, "updatedAt": "2026-12-02T09:30:00Z" },
+  { "priority": "HIGH", "firstResponseMinutes": 120, "resolutionMinutes": 1440, "updatedAt": "2026-12-02T09:30:00Z" },
+  { "priority": "URGENT", "firstResponseMinutes": 30, "resolutionMinutes": 240, "updatedAt": "2026-12-02T09:30:00Z" }
+]
+```
+
+### PUT /api/v1/sla-policies/{priority} (admin)
+
+```json
+{ "firstResponseMinutes": 60, "resolutionMinutes": 720 }
+```
+
+Both values are required whole numbers from 1 to 86400 (60 days), and the first response must be due **before** the resolution. Response `200 OK` with the policy. New deadlines use the new values; tickets that already have due times keep them.
+
+| Problem | Answer |
+|---|---|
+| Unknown priority in the URL (they are upper case) | `400`, field `priority` |
+| Missing, zero, negative or too large value | `400`, field `firstResponseMinutes` or `resolutionMinutes` |
+| `firstResponseMinutes` ≥ `resolutionMinutes` | `400`, field `firstResponseMinutes` "First response minutes must be less than resolution minutes." |
+| Not an admin | `403` |
+
+## Settings (admin only)
+
+A few settings change how the helpdesk behaves without a deploy. Only these keys exist:
+
+| Key | Type | Default | Allowed | Meaning |
+|---|---|---|---|---|
+| `ai.auto_apply_classification` | `BOOLEAN` | `false` | `true` / `false` | Apply the AI's suggested category and priority to new tickets at once, without an agent accepting them |
+| `ticket.auto_close_days` | `INTEGER` | `3` | 1 to 30 | Days after which a resolved ticket closes by itself if the customer does not react |
+| `ticket.reopen_window_days` | `INTEGER` | `7` | 1 to 30 | Days after resolution during which the customer can still reopen a ticket |
+
+Every endpoint needs an admin (`403` for anyone else, also for reading). A setting looks like this:
+
+```json
+{
+  "key": "ticket.auto_close_days",
+  "type": "INTEGER",
+  "value": 5,
+  "defaultValue": 3,
+  "overridden": true,
+  "min": 1,
+  "max": 30,
+  "description": "Days after which a resolved ticket closes by itself if the customer does not react.",
+  "updatedAt": "2026-12-02T10:15:00Z",
+  "updatedBy": 1
+}
+```
+
+`value` is the value in effect: a JSON boolean or number, depending on the type. `overridden` is `false` (and `updatedAt` / `updatedBy` are `null`) until an admin sets a value; setting the default value explicitly still counts as overridden.
+
+### GET /api/v1/settings
+
+All settings in the order of the table above.
+
+### GET /api/v1/settings/{key}
+
+One setting, for example `GET /api/v1/settings/ticket.auto_close_days`. An unknown key → `404 NOT_FOUND` "Unknown setting".
+
+### PUT /api/v1/settings/{key}
+
+```json
+{ "value": 5 }
+```
+
+`value` may be a JSON boolean, number or text (`true`, `5` and `"5"` all work); the setting's type decides what is valid. Booleans may be written in any case, and surrounding spaces are ignored. Response `200 OK` with the setting.
+
+| Problem | Answer |
+|---|---|
+| Unknown key | `404 NOT_FOUND` |
+| Missing `value` | `400`, field `value` "Value is required." |
+| Not `true` / `false` for a BOOLEAN | `400`, field `value` "Must be true or false." |
+| Not a whole number, or out of range, for an INTEGER | `400`, field `value` "Must be a whole number." / "Must be between 1 and 30." |
+
+Example: read the settings, then let resolved tickets close after five days.
+
+```bash
+TOKEN="<an admin's access token>"
+curl -s http://localhost:8080/api/v1/settings -H "Authorization: Bearer $TOKEN"
+curl -s -X PUT http://localhost:8080/api/v1/settings/ticket.auto_close_days \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"value":5}'
 ```

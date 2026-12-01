@@ -34,8 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Deactivating a user or changing their role ends all their sessions at once; reactivated users sign in again with their password.
 - `POST /api/v1/auth/change-password` lets any signed-in user change their password. Their other sessions end; the current one stays signed in. It shares the login rate limit.
 - List endpoints return a common page format (`content`, `page`, `size`, `totalElements`, `totalPages`), cap the page size at 100 and reject unknown sort fields with `400`.
+- Ticket categories (`/api/v1/categories`): six seeded categories (General, Billing / Fees, Technical, Academics, Facilities, Account) with descriptions. Every signed-in user reads the active ones; admins create, rename, describe, deactivate and delete them and can list inactive ones with `?all=true`. Names are unique ignoring case.
+- SLA policies (`/api/v1/sla-policies`): first-response and resolution targets in minutes for each priority (LOW, MEDIUM, HIGH, URGENT), seeded with 1440/7200, 480/4320, 120/1440 and 30/240. Everyone signed in reads them; admins change them (1 minute to 60 days, first response before resolution).
+- Admin settings (`/api/v1/settings`): `ai.auto_apply_classification` (default `false`), `ticket.auto_close_days` (default `3`, 1-30) and `ticket.reopen_window_days` (default `7`, 1-30), validated by type and range; each change records when and by whom.
+- The database enforces the new rules too: trimmed, case-insensitively unique category names, valid SLA minutes and only known setting keys.
+- Category, SLA and settings changes are refused (`403`) for an admin whose admin access ended after their token was issued, and every admin change is logged.
 
 ### Changed
+- A JSON value of the wrong type (for example an unknown role, or text where a number belongs) and a path or query value that can't be converted now return `400 VALIDATION_FAILED` with the field name and what it accepts, instead of a general message. The rejected value is never repeated in the answer.
+- A decimal number sent for a whole-number field (for example `90.9` minutes) is now refused with `400` instead of being cut to `90`, and a number too large for its field is reported as out of range on that field.
 - User objects in API responses (`/auth/me`, sign-up, login, refresh) now also include `active`, `createdAt` and `lastLoginAt`.
 - Times are kept at microsecond precision, the same as the database, so a time in a response always equals the stored value.
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.

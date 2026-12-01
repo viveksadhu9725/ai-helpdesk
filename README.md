@@ -1,5 +1,7 @@
 # AI Helpdesk
 
+[![CI](https://github.com/viveksadhu9725/ai-helpdesk/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/viveksadhu9725/ai-helpdesk/actions/workflows/ci.yml?query=branch%3Amain)
+
 A support-ticket system with SLA workflows and AI built in: RAG replies with citations, an AI assistant that can act on tickets, and an MCP server.
 
 > 🚧 **In active development.** Not usable yet. Follow progress on the [milestones page](https://github.com/viveksadhu9725/ai-helpdesk/milestones).

@@ -14,6 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Spring Boot 4.0 backend in `backend/` (Java 21, Maven wrapper): `dev`, `test` and `prod` profiles, Flyway baseline migration (pgvector extension and `ai` schema), health and info endpoints, OpenAPI docs with Swagger UI.
 - Consistent JSON error responses (RFC 9457 problem details with a `code` and, for validation failures, a list of field errors).
 - Backend integration tests against a real PostgreSQL with Testcontainers, plus a JaCoCo coverage report.
+- GitHub Actions CI: the backend build and tests run on every pull request and on `main`, with path filters and a single `ci-ok` status check. The README shows a CI badge.
+- Branch protection on `main`: changes only through pull requests with a green `ci-ok` check; force-pushes and branch deletion are blocked.
+- Weekly Dependabot updates for Maven dependencies and GitHub Actions.
 
 ### Changed
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.

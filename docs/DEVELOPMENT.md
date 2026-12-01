@@ -53,7 +53,7 @@ Later services and their ports:
    Copy-Item .env.example .env
    ```
 
-   `.env` holds your local settings and secrets. Git ignores it, so it never gets committed. The defaults in `.env.example` are enough to start the database and Mailpit. Fill in the secret values (`JWT_SECRET`, `AI_INTERNAL_TOKEN`, `GEMINI_API_KEY`, …) when the backend and AI service need them. The comments in the file explain each one.
+   `.env` holds your local settings and secrets. Git ignores it, so it never gets committed. The defaults in `.env.example` are enough to start the database and Mailpit. Set `ADMIN_PASSWORD` to get an admin account on the first backend start (see [First admin account](#first-admin-account)). Fill in the secret values (`JWT_SECRET`, `AI_INTERNAL_TOKEN`, `GEMINI_API_KEY`, …) when the backend and AI service need them. The comments in the file explain each one.
 
    The infrastructure also starts **without** a `.env` file, because `docker-compose.yml` has the same safe defaults built in.
 
@@ -178,6 +178,42 @@ The database connection is read from `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. 
 
 The `prod` profile has no defaults. If a database variable is missing, the app refuses to start instead of quietly using the development values.
 
+### First admin account
+
+Nobody can sign up as an admin, so the backend creates the first one itself, from two settings:
+
+```properties
+ADMIN_EMAIL=admin@example.com
+ADMIN_PASSWORD=<choose one: 8-72 characters, at least one letter and one digit>
+```
+
+Put them in your `.env` (or set them as environment variables) **before** starting the backend. `.env.example` ships with an empty `ADMIN_PASSWORD` on purpose, so nobody runs with a password copied from the repository.
+
+What happens on every startup:
+
+| Situation | What the backend does |
+|---|---|
+| An active admin already exists | Nothing. The two settings are only used for the very first admin, so changing `ADMIN_PASSWORD` later has **no effect** on an existing admin. |
+| No active admin, both settings set and valid | Creates an active `ADMIN` named "Administrator" with the email trimmed and lowercased, and logs `Created initial admin admin@example.com`. Only the BCrypt hash of the password is stored; the password itself is never logged. |
+| No active admin, a setting is missing | Logs one `WARN` line explaining how to set them, and starts normally without an admin. |
+| No active admin, password breaks the rules | **Refuses to start** and says which rule was broken. A weak admin password is never accepted quietly. |
+| No active admin, but the email belongs to an existing non-admin account | Logs a `WARN` and leaves that account alone. An existing account is never turned into an admin automatically; pick another `ADMIN_EMAIL`. |
+| `ADMIN_EMAIL` is not a valid email address | Refuses to start with a message naming `helpdesk.admin.email`. |
+
+To check the admin in the database:
+
+```powershell
+docker compose exec postgres psql -U helpdesk -d helpdesk -c "SELECT id, email, role, active, created_at FROM users WHERE role = 'ADMIN'"
+```
+
+**Resetting the admin** (for example if you forgot the local password): delete the local admin, set the new values in `.env`, and restart the backend. It then creates the admin again.
+
+```powershell
+docker compose exec postgres psql -U helpdesk -d helpdesk -c "DELETE FROM users WHERE role = 'ADMIN'"
+```
+
+Resetting the whole database (see [Resetting the database](#resetting-the-database)) has the same effect, but also deletes everything else.
+
 ### Run the tests
 
 ```powershell
@@ -272,7 +308,7 @@ Every third-party action is referenced by its full commit SHA, with the version 
 | Maven | `/backend` | `chore(deps)` |
 | GitHub Actions | `/` (the workflow files) | `ci(deps)` |
 
-Minor and patch updates of one ecosystem come together in one PR; a major update gets its own PR. At most three Dependabot PRs per ecosystem are open at once. Their PRs run CI like any other, and I merge them the same way. Docker images, pip (AI service) and npm (frontend) are added to the file when those parts of the project exist.
+Minor and patch updates of one ecosystem come together in one PR; a major update gets its own PR. One exception: Dependabot ignores new minor and major versions of the Spring Boot parent (for example 4.2 → 4.3). A new Boot line moves Spring, Hibernate, Flyway and more at once, and springdoc must move to its matching line, so I do those upgrades on purpose in their own branch after reading the release notes. Boot patch releases (4.2.0 → 4.2.1) still arrive automatically. At most three Dependabot PRs per ecosystem are open at once. Their PRs run CI like any other, and I merge them the same way. Docker images, pip (AI service) and npm (frontend) are added to the file when those parts of the project exist.
 
 ## Common problems
 

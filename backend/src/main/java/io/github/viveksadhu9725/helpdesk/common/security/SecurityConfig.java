@@ -40,15 +40,15 @@ public class SecurityConfig {
 	 * authenticated by the refresh-token cookie instead of an access token, so that they still
 	 * work after the access token has expired.
 	 */
-	/** Readable by every signed-in user with GET; any other method needs the admin role. */
-	private static final String[] CONFIGURATION_READS = { "/api/v1/categories", "/api/v1/categories/**",
-			"/api/v1/sla-policies", "/api/v1/sla-policies/**" };
-
 	private static final RequestMatcher PUBLIC_AUTH_ENDPOINTS = new OrRequestMatcher(
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/register"),
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login"),
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/logout"));
+
+	/** Readable by every signed-in user with GET; any other method needs the admin role. */
+	private static final String[] CONFIGURATION_READS = { "/api/v1/categories", "/api/v1/categories/**",
+			"/api/v1/sla-policies", "/api/v1/sla-policies/**" };
 
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http,

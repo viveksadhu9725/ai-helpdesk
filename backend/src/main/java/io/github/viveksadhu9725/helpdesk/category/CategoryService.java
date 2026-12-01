@@ -108,8 +108,8 @@ public class CategoryService {
 			if (categories.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
 				throw new ConflictException(NAME_TAKEN);
 			}
+			changed.add("name was '" + category.getName() + "'");
 			category.rename(request.name());
-			changed.add("name");
 		}
 		if (request.description() != null && !request.description().equals(category.getDescription())) {
 			category.describe(request.description());

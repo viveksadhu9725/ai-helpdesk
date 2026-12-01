@@ -111,8 +111,9 @@ public class SettingsService {
 			throw new RequestValidationException(List.of(new FieldViolation("value", violation.get())));
 		}
 		String value = setting.canonical(request.value());
+		String before = effectiveValue(setting, settings.findById(setting.key()));
 		settings.upsert(setting.key(), value, clock.instant(), actorId);
-		log.info("Admin {} set {} to {}", actorId, setting.key(), value);
+		log.info("Admin {} set {} from {} to {}", actorId, setting.key(), before, value);
 		return toResponse(setting, settings.findById(setting.key()));
 	}
 

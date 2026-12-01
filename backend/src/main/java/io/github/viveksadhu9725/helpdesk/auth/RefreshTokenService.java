@@ -91,10 +91,11 @@ public class RefreshTokenService {
 		RefreshToken current = tokens.findByTokenHashForUpdate(hash(rawToken)).orElseThrow(this::sessionExpired);
 		Instant now = clock.instant();
 		if (current.isRevoked()) {
-			if (current.getRevokeReason() == RevokeReason.ROTATED && !isInsideGracePeriod(current, now)) {
-				log.warn("Refresh token reuse detected for user {}; revoking token family {}",
-						current.getUser().getId(), current.getFamilyId());
-				revokeFamily(current.getFamilyId(), now, RevokeReason.REUSE_DETECTED);
+			if (isReuse(current, now)) {
+				revokeForReuse(current, now);
+			}
+			else {
+				log.debug("Refused refresh token of family {} ({})", current.getFamilyId(), current.getRevokeReason());
 			}
 			throw sessionExpired();
 		}
@@ -103,9 +104,9 @@ public class RefreshTokenService {
 		}
 		User user = current.getUser();
 		if (!user.isActive()) {
-			log.info("Refresh refused for disabled user {}; revoking token family {}", user.getId(),
+			int revoked = revokeFamily(current.getFamilyId(), now, RevokeReason.USER_DISABLED);
+			log.info("Refresh refused for disabled user {}; revoked {} token(s) of family {}", user.getId(), revoked,
 					current.getFamilyId());
-			revokeFamily(current.getFamilyId(), now, RevokeReason.USER_DISABLED);
 			throw sessionExpired();
 		}
 		Created next = create(user, current.getFamilyId(), now);
@@ -117,14 +118,28 @@ public class RefreshTokenService {
 	 * Ends the session the token belongs to: every token of its family is revoked
 	 * ({@code LOGOUT}), so the same login can't be refreshed from another tab either. A missing,
 	 * unknown or already revoked token is not an error: the caller is signed out either way.
+	 *
+	 * <p>A token that was rotated longer ago than the grace period is reuse, exactly as in
+	 * {@link #rotate}: the family is revoked as {@code REUSE_DETECTED}, so a thief's logout shows up
+	 * as what it is instead of as an ordinary logout. Within the grace period it is a normal
+	 * logout from a tab that has not seen the newest cookie yet.
 	 */
 	@Transactional
 	public void logout(String rawToken) {
 		if (rawToken == null || rawToken.isBlank()) {
 			return;
 		}
-		tokens.findByTokenHash(hash(rawToken))
-			.ifPresent(token -> revokeFamily(token.getFamilyId(), clock.instant(), RevokeReason.LOGOUT));
+		tokens.findByTokenHashForUpdate(hash(rawToken)).ifPresent(token -> {
+			Instant now = clock.instant();
+			if (isReuse(token, now)) {
+				revokeForReuse(token, now);
+			}
+			else if (!token.isRevoked() || token.getRevokeReason() == RevokeReason.ROTATED) {
+				Long userId = token.getUser().getId();
+				int revoked = revokeFamily(token.getFamilyId(), now, RevokeReason.LOGOUT);
+				log.info("User {} logged out; revoked {} refresh token(s)", userId, revoked);
+			}
+		});
 	}
 
 	/**
@@ -157,8 +172,26 @@ public class RefreshTokenService {
 		return new Created(entity, new IssuedRefreshToken(value, expiresAt));
 	}
 
-	private boolean isInsideGracePeriod(RefreshToken rotated, Instant now) {
-		return now.isBefore(rotated.getRevokedAt().plus(properties.reuseGracePeriod()));
+	/** A token that was rotated longer ago than the grace period: someone kept a copy. */
+	private boolean isReuse(RefreshToken token, Instant now) {
+		return token.getRevokeReason() == RevokeReason.ROTATED
+				&& !now.isBefore(token.getRevokedAt().plus(properties.reuseGracePeriod()));
+	}
+
+	/**
+	 * Revokes the family and logs a warning, but only when something was still usable: a browser
+	 * that keeps sending a dead cookie must not raise a new theft alarm on every page load.
+	 */
+	private void revokeForReuse(RefreshToken token, Instant now) {
+		Long userId = token.getUser().getId();
+		int revoked = revokeFamily(token.getFamilyId(), now, RevokeReason.REUSE_DETECTED);
+		if (revoked > 0) {
+			log.warn("Refresh token reuse detected for user {}; revoked {} token(s) of family {}", userId, revoked,
+					token.getFamilyId());
+		}
+		else {
+			log.debug("Reused refresh token of family {}, which was already revoked", token.getFamilyId());
+		}
 	}
 
 	/**
@@ -166,10 +199,9 @@ public class RefreshTokenService {
 	 * token of this family right now, the lock waits for it, and the update (a new statement)
 	 * then also sees and revokes the token that request just created.
 	 */
-	private void revokeFamily(UUID familyId, Instant now, RevokeReason reason) {
+	private int revokeFamily(UUID familyId, Instant now, RevokeReason reason) {
 		tokens.lockUsableInFamily(familyId, now);
-		int revoked = tokens.revokeActiveInFamily(familyId, now, reason);
-		log.debug("Revoked {} refresh token(s) of family {} ({})", revoked, familyId, reason);
+		return tokens.revokeActiveInFamily(familyId, now, reason);
 	}
 
 	private UnauthorizedException sessionExpired() {

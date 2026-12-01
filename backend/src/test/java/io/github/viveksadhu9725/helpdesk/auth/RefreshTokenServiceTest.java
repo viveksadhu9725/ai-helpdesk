@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -189,8 +190,11 @@ class RefreshTokenServiceTest {
 
 		assertRejected("old");
 
-		verify(tokens).lockUsableInFamily(old.getFamilyId(), clock.instant());
-		verify(tokens).revokeActiveInFamily(old.getFamilyId(), clock.instant(), RevokeReason.REUSE_DETECTED);
+		// Lock first, then revoke: the lock waits for a rotation in flight, so the revoke also
+		// catches the token that rotation creates.
+		var order = inOrder(tokens);
+		order.verify(tokens).lockUsableInFamily(old.getFamilyId(), clock.instant());
+		order.verify(tokens).revokeActiveInFamily(old.getFamilyId(), clock.instant(), RevokeReason.REUSE_DETECTED);
 		assertThat(saved).isEmpty();
 	}
 
@@ -230,19 +234,51 @@ class RefreshTokenServiceTest {
 
 	@Test
 	void logoutRevokesTheFamilyOfThePresentedToken() {
-		RefreshToken current = new RefreshToken(user, RefreshTokenService.hash("current"), UUID.randomUUID(),
-				NOW.plus(TTL), NOW);
-		when(tokens.findByTokenHash(RefreshTokenService.hash("current"))).thenReturn(Optional.of(current));
+		RefreshToken current = stored("current", NOW.plus(TTL));
 
 		service.logout("current");
 
-		verify(tokens).lockUsableInFamily(current.getFamilyId(), NOW);
-		verify(tokens).revokeActiveInFamily(current.getFamilyId(), NOW, RevokeReason.LOGOUT);
+		var order = inOrder(tokens);
+		order.verify(tokens).lockUsableInFamily(current.getFamilyId(), NOW);
+		order.verify(tokens).revokeActiveInFamily(current.getFamilyId(), NOW, RevokeReason.LOGOUT);
+	}
+
+	@Test
+	void logoutWithATokenRotatedInsideTheGraceWindowIsANormalLogout() {
+		// Another tab refreshed a moment ago; this tab still holds the old cookie.
+		RefreshToken old = stored("old", NOW.plus(TTL));
+		old.revoke(NOW, RevokeReason.ROTATED);
+		clock.advance(GRACE.minusMillis(1));
+
+		service.logout("old");
+
+		verify(tokens).revokeActiveInFamily(old.getFamilyId(), clock.instant(), RevokeReason.LOGOUT);
+	}
+
+	@Test
+	void logoutWithATokenRotatedLongAgoIsTreatedAsReuse() {
+		RefreshToken old = stored("old", NOW.plus(TTL));
+		old.revoke(NOW, RevokeReason.ROTATED);
+		clock.advance(GRACE);
+
+		service.logout("old");
+
+		verify(tokens).revokeActiveInFamily(old.getFamilyId(), clock.instant(), RevokeReason.REUSE_DETECTED);
+	}
+
+	@Test
+	void logoutWithATokenRevokedForAnotherReasonChangesNothing() {
+		RefreshToken loggedOut = stored("logged-out", NOW.plus(TTL));
+		loggedOut.revoke(NOW, RevokeReason.LOGOUT);
+
+		service.logout("logged-out");
+
+		verify(tokens, never()).revokeActiveInFamily(any(), any(), any());
 	}
 
 	@Test
 	void logoutWithAnUnknownTokenDoesNothing() {
-		when(tokens.findByTokenHash(anyString())).thenReturn(Optional.empty());
+		when(tokens.findByTokenHashForUpdate(anyString())).thenReturn(Optional.empty());
 
 		service.logout("unknown");
 

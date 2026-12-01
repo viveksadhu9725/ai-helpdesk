@@ -23,8 +23,6 @@ public interface RefreshTokenRepository extends JpaRepository<RefreshToken, Long
 	@Query("select t from RefreshToken t where t.tokenHash = :tokenHash")
 	Optional<RefreshToken> findByTokenHashForUpdate(String tokenHash);
 
-	Optional<RefreshToken> findByTokenHash(String tokenHash);
-
 	/**
 	 * Locks the family's tokens that are still usable. Called right before
 	 * {@link #revokeActiveInFamily}: if another request is rotating one of them at this moment,

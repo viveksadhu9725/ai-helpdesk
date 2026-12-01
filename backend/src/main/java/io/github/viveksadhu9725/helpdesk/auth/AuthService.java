@@ -179,8 +179,14 @@ public class AuthService {
 	 * Swaps a refresh token for a new access token and the next refresh token. The rules (rotation,
 	 * reuse detection, disabled users) are in {@link RefreshTokenService#rotate}.
 	 *
+	 * <p>One transaction around both steps, so that a failure while building the response rolls
+	 * the rotation back and the client's cookie stays usable. {@code noRollbackFor} must match the
+	 * one on {@code rotate}: the inner method joins this transaction, and a rollback here would
+	 * undo the revocations it made before refusing the token.
+	 *
 	 * @throws UnauthorizedException "Session expired, please sign in again" in every failure case
 	 */
+	@Transactional(noRollbackFor = UnauthorizedException.class)
 	public AuthSession refresh(String rawRefreshToken) {
 		RefreshTokenService.Rotation rotation = refreshTokens.rotate(rawRefreshToken);
 		User user = rotation.user();

@@ -199,6 +199,31 @@ class RefreshApiTest {
 	}
 
 	@Test
+	void logoutWithATokenRotatedLongAgoIsRecordedAsReuse() {
+		String first = cookieValue(login(registerUser()));
+		String second = cookieValue(refresh(first));
+		moveRotationBack(first, Duration.ofSeconds(11));
+
+		var result = logout(mvc.post().uri("/api/v1/auth/logout").cookie(new Cookie(COOKIE, first)));
+
+		assertThat(result).hasStatus(HttpStatus.NO_CONTENT);
+		assertThat(revokeReason(second)).isEqualTo("REUSE_DETECTED");
+	}
+
+	@Test
+	void crossSiteScriptsMayNotSendTheCustomHeader() {
+		// The custom header is a CSRF defence only while no other origin may send it.
+		var preflight = mvc.options()
+			.uri("/api/v1/auth/refresh")
+			.header(HttpHeaders.ORIGIN, "https://evil.example")
+			.header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST")
+			.header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "X-Requested-With")
+			.exchange();
+
+		assertThat(preflight).doesNotContainHeader(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN);
+	}
+
+	@Test
 	void logoutWithoutACookieStillSucceedsAndClearsIt() {
 		var result = logout(mvc.post().uri("/api/v1/auth/logout"));
 

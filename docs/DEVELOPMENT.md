@@ -162,7 +162,7 @@ A profile is a named set of settings. The shared settings are in `application.ym
 
 | Profile | File | Used for |
 |---|---|---|
-| `dev` | `application-dev.yml` | local development: reads the repository `.env`, more detailed logging for the app's own code |
+| `dev` | `application-dev.yml` | local development: reads the repository `.env`, more detailed logging for the app's own code, refresh cookie without `Secure` (plain http) |
 | `test` | `src/test/resources/application-test.yml` | automated tests (switched on by the tests themselves) |
 | `prod` | `application-prod.yml` | the deployed app: the database settings **must** come from environment variables |
 
@@ -283,11 +283,52 @@ Invoke-RestMethod -Uri http://localhost:8080/api/v1/auth/me -Headers @{ Authoriz
 **With curl** (Git Bash):
 
 ```bash
-TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login   -H 'Content-Type: application/json'   -d '{"email":"asha@example.com","password":"Secret-pass-2026"}' | sed -E 's/.*"accessToken":"([^"]+)".*//')
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"email":"asha@example.com","password":"Secret-pass-2026"}' | sed -E 's/.*"accessToken":"([^"]+)".*/\1/')
 curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
 ```
 
 Create a customer to play with through `POST /api/v1/auth/register`. Login allows 5 attempts per minute for each client address and email; after that it answers `429` with a `Retry-After` header.
+
+### Trying refresh and logout
+
+Login and sign-up also set the refresh-token cookie `helpdesk_refresh` (details in [`docs/API.md`](API.md#post-apiv1authrefresh)). In the `dev` profile the cookie is sent without `Secure`, so it works over plain `http://localhost`.
+
+**In Swagger UI** the browser keeps the cookie for you: log in, then try `POST /api/v1/auth/refresh` and `POST /api/v1/auth/logout` and type `helpdesk` into the `X-Requested-With` field.
+
+**With curl** (Git Bash), a cookie jar plays the browser. `-c` saves cookies from the response, `-b` sends them:
+
+```bash
+JAR=$(mktemp)
+API=http://localhost:8080/api/v1/auth
+
+# Log in: the jar now holds helpdesk_refresh.
+curl -s -c "$JAR" -X POST $API/login -H 'Content-Type: application/json' \
+  -d '{"email":"asha@example.com","password":"Secret-pass-2026"}'
+
+# New access token; the jar gets the rotated refresh token.
+curl -s -i -b "$JAR" -c "$JAR" -X POST $API/refresh -H 'X-Requested-With: helpdesk'
+
+# Without the header: 403 FORBIDDEN.
+curl -s -i -b "$JAR" -X POST $API/refresh
+
+# Log out: 204, and the Set-Cookie with Max-Age=0 empties the jar.
+curl -s -i -b "$JAR" -c "$JAR" -X POST $API/logout -H 'X-Requested-With: helpdesk'
+
+# The session is over: 401 "Session expired, please sign in again".
+curl -s -i -b "$JAR" -X POST $API/refresh -H 'X-Requested-With: helpdesk'
+```
+
+To see reuse detection, copy the cookie value from the jar before a refresh, wait more than 10 seconds after that refresh, and send the old value again with `-H "Cookie: helpdesk_refresh=<old value>"`: the answer is `401`, and the newest cookie in the jar stops working too.
+
+The tokens are in the `refresh_tokens` table, as SHA-256 hashes only:
+
+```powershell
+docker compose exec postgres psql -U helpdesk -d helpdesk -c "select id, user_id, family_id, revoke_reason, replaced_by_id, expires_at from refresh_tokens order by id desc limit 10;"
+```
+
+A daily job (03:30 UTC) deletes tokens that expired more than a day ago and logs how many it removed.
 
 ## CI (GitHub Actions)
 

@@ -36,6 +36,17 @@ helpdesk:
     secret: ${JWT_SECRET:}
     access-ttl: ${JWT_ACCESS_TTL:15m}
 
+  # Refresh tokens, sent in an HttpOnly cookie (see RefreshTokenProperties).
+  refresh-token:
+    ttl: ${JWT_REFRESH_TTL:7d}
+    # A rotated token presented again within this time gets a plain 401 instead of revoking its
+    # whole family: two browser tabs refreshing at the same moment is normal, not theft.
+    reuse-grace-period: 10s
+    # Secure cookies travel over HTTPS only. Only the dev and test profiles turn this off.
+    cookie-secure: true
+    # Daily at 03:30 UTC: delete tokens that expired more than a day ago. "-" turns it off.
+    cleanup-cron: "0 30 3 * * *"
+
   # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
   # Empty by default: then the app starts without creating one and logs a warning.
   admin:

@@ -19,7 +19,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 ## Planned features
 
 ### Core helpdesk
-- [ ] Sign-up and login with JWT access tokens and rotating refresh tokens
+- [x] Sign-up and login with JWT access tokens and rotating refresh tokens
 - [ ] Roles: customer, agent, admin
 - [ ] Tickets with numbers like `HD-1042`, categories and priorities
 - [ ] Fixed status workflow (open → in progress → waiting on customer → resolved → closed)

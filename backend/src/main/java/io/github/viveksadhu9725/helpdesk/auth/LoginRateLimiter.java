@@ -54,7 +54,7 @@ public class LoginRateLimiter {
 		if (window.attempts() <= MAX_ATTEMPTS) {
 			return Decision.ALLOWED;
 		}
-		return new Decision(false, Duration.between(now, window.end()));
+		return new Decision(false, Duration.between(now, window.end()), window.attempts() == MAX_ATTEMPTS + 1);
 	}
 
 	/** How many pairs are currently remembered. For tests of the cleanup. */
@@ -75,10 +75,12 @@ public class LoginRateLimiter {
 	 *
 	 * @param allowed whether the attempt may go ahead
 	 * @param retryAfter when blocked, how long until the next attempt is allowed; zero otherwise
+	 * @param firstRejection whether this is the first blocked attempt of its window. Lets the
+	 * caller log once per window instead of once per request, which an attacker could use to flood the log
 	 */
-	public record Decision(boolean allowed, Duration retryAfter) {
+	public record Decision(boolean allowed, Duration retryAfter, boolean firstRejection) {
 
-		static final Decision ALLOWED = new Decision(true, Duration.ZERO);
+		static final Decision ALLOWED = new Decision(true, Duration.ZERO, false);
 
 	}
 

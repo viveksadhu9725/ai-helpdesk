@@ -1,16 +1,19 @@
 package io.github.viveksadhu9725.helpdesk.auth;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
+import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionOperations;
 
 import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
@@ -43,6 +46,9 @@ public class AuthService {
 
 	static final String TOO_MANY_ATTEMPTS = "Too many login attempts. Please wait and try again.";
 
+	/** Name of the unique constraint on {@code users.email} (migration V2). */
+	private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
+
 	private static final Logger log = LoggerFactory.getLogger(AuthService.class);
 
 	private final UserRepository users;
@@ -57,6 +63,8 @@ public class AuthService {
 
 	private final Clock clock;
 
+	private final TransactionOperations transactions;
+
 	/**
 	 * A real BCrypt hash of a random value, made with the same encoder and strength as user
 	 * passwords. Logins for unknown emails are checked against it, so they take as long as logins
@@ -65,13 +73,14 @@ public class AuthService {
 	private final String dummyHash;
 
 	public AuthService(UserRepository users, PasswordEncoder passwordEncoder, PasswordPolicy passwordPolicy,
-			JwtService jwtService, LoginRateLimiter rateLimiter, Clock clock) {
+			JwtService jwtService, LoginRateLimiter rateLimiter, Clock clock, TransactionOperations transactions) {
 		this.users = users;
 		this.passwordEncoder = passwordEncoder;
 		this.passwordPolicy = passwordPolicy;
 		this.jwtService = jwtService;
 		this.rateLimiter = rateLimiter;
 		this.clock = clock;
+		this.transactions = transactions;
 		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
@@ -81,7 +90,8 @@ public class AuthService {
 	 * @throws RequestValidationException if the password breaks the {@link PasswordPolicy}
 	 * @throws ConflictException if the (normalized) email is already registered
 	 */
-	@Transactional
+	// No surrounding transaction, like login: the one write is a single atomic insert, and the
+	// BCrypt hash should not be computed while holding a database connection.
 	public AuthResponse register(RegisterRequest request) {
 		List<FieldViolation> passwordErrors = passwordPolicy.violations(request.password())
 			.stream()
@@ -101,7 +111,11 @@ public class AuthService {
 					new User(email, passwordEncoder.encode(request.password()), request.fullName(), Role.CUSTOMER));
 		}
 		catch (DataIntegrityViolationException ex) {
-			throw new ConflictException(EMAIL_TAKEN);
+			if (violates(ex, EMAIL_UNIQUE_CONSTRAINT)) {
+				throw new ConflictException(EMAIL_TAKEN);
+			}
+			// Any other constraint means a bug, not a user mistake: let it become a logged 500.
+			throw ex;
 		}
 		log.info("Registered customer {}", user.getId());
 		return AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user));
@@ -122,14 +136,21 @@ public class AuthService {
 	 * <li>otherwise the login time is recorded and a token is issued.</li>
 	 * </ol>
 	 *
+	 * <p>Not {@code @Transactional} on purpose: a BCrypt check takes a few hundred milliseconds,
+	 * and a transaction would hold a pooled database connection for all of it, so a burst of
+	 * logins could starve every other request. The lookup runs in the repository's own short
+	 * read transaction, and only the login time is written in a transaction of its own.
+	 *
 	 * @param clientIp the caller's address, part of the rate-limit key
 	 */
-	@Transactional
 	public AuthResponse login(LoginRequest request, String clientIp) {
 		String email = EmailNormalizer.normalize(request.email());
 		LoginRateLimiter.Decision decision = rateLimiter.tryAcquire(clientIp, email);
 		if (!decision.allowed()) {
-			log.warn("Login rate limit reached for {} from {}", email, clientIp);
+			if (decision.firstRejection()) {
+				// Once per window, and without the email: it is personal data and client input.
+				log.warn("Login rate limit reached for a client at {}", clientIp);
+			}
 			throw new RateLimitedException(TOO_MANY_ATTEMPTS, decision.retryAfter());
 		}
 		Optional<User> found = users.findByEmail(email);
@@ -144,7 +165,7 @@ public class AuthService {
 		if (!user.isActive()) {
 			throw new ForbiddenException(ACCOUNT_DISABLED);
 		}
-		user.recordLogin(clock.instant());
+		recordLogin(user.getId(), clock.instant());
 		return AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user));
 	}
 
@@ -163,13 +184,30 @@ public class AuthService {
 			.orElseThrow(() -> new UnauthorizedException(SESSION_INVALID));
 	}
 
+	private void recordLogin(Long userId, Instant at) {
+		transactions.executeWithoutResult(status -> users.findById(userId).ifPresent(user -> user.recordLogin(at)));
+	}
+
 	private static Optional<Long> parseId(String subject) {
 		try {
 			return Optional.of(Long.valueOf(subject));
 		}
 		catch (NumberFormatException ex) {
+			// Only this server signs tokens, and it always uses the numeric id. A signed token with
+			// anything else points to a bug or a leaked signing key, so it is worth a warning.
+			log.warn("Rejected a validly signed token whose subject is not a user id");
 			return Optional.empty();
 		}
+	}
+
+	/** Whether the exception was caused by the named database constraint. */
+	private static boolean violates(DataIntegrityViolationException ex, String constraint) {
+		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
+			if (cause instanceof ConstraintViolationException violation) {
+				return constraint.equalsIgnoreCase(violation.getConstraintName());
+			}
+		}
+		return false;
 	}
 
 }

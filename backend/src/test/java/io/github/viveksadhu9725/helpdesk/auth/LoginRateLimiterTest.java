@@ -82,6 +82,28 @@ class LoginRateLimiterTest {
 		assertThat(limiter.trackedKeys()).isEqualTo(1);
 	}
 
+	@Test
+	void cleanupKeepsWindowsThatAreStillOpen() {
+		clock.advance(Duration.ofSeconds(30));
+		attempts(IP, EMAIL, 5);
+		clock.advance(Duration.ofSeconds(30));
+		limiter.tryAcquire("198.51.100.9", "other@example.com"); // the cleanup is due now
+
+		var decision = limiter.tryAcquire(IP, EMAIL);
+
+		assertThat(decision.allowed()).isFalse();
+		assertThat(decision.retryAfter()).isEqualTo(Duration.ofSeconds(30));
+	}
+
+	@Test
+	void onlyTheFirstRejectionOfAWindowIsMarked() {
+		attempts(IP, EMAIL, 5);
+
+		assertThat(limiter.tryAcquire(IP, EMAIL).firstRejection()).isTrue();
+		assertThat(limiter.tryAcquire(IP, EMAIL).firstRejection()).isFalse();
+		assertThat(limiter.tryAcquire(IP, EMAIL).allowed()).isFalse();
+	}
+
 	private void attempts(String ip, String email, int count) {
 		for (int i = 0; i < count; i++) {
 			limiter.tryAcquire(ip, email);

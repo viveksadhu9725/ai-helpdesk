@@ -35,6 +35,12 @@ server:
   port: 8080
 
 helpdesk:
+  # Access tokens. JWT_SECRET has no default on purpose: without a valid secret (base64,
+  # at least 256 bits) the application refuses to start, in every profile (see JwtProperties).
+  jwt:
+    secret: ${JWT_SECRET:}
+    access-ttl: ${JWT_ACCESS_TTL:15m}
+
   # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
   # Empty by default: then the app starts without creating one and logs a warning.
   admin:

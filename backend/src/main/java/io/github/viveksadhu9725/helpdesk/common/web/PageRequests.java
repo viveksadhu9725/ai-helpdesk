@@ -53,6 +53,11 @@ public final class PageRequests {
 		if (size < 1) {
 			errors.add(new FieldViolation("size", "Size must be at least 1."));
 		}
+		int cappedSize = Math.min(size, MAX_SIZE);
+		// Spring Data passes the row offset (page x size) to the query as an int.
+		if (page > 0 && size > 0 && (long) page * cappedSize > Integer.MAX_VALUE) {
+			errors.add(new FieldViolation("page", "Page is too large."));
+		}
 		Sort.Order order = null;
 		if (sort == null || sort.isBlank()) {
 			order = Objects.requireNonNull(defaultSort.iterator().next(), "defaultSort must not be empty");
@@ -69,7 +74,7 @@ public final class PageRequests {
 			throw new RequestValidationException(errors);
 		}
 		Sort fullSort = Sort.by(order, new Sort.Order(order.getDirection(), TIE_BREAKER));
-		return PageRequest.of(page, Math.min(size, MAX_SIZE), fullSort);
+		return PageRequest.of(page, cappedSize, fullSort);
 	}
 
 	private static Sort.Order parse(String sort, Set<String> sortableFields) {

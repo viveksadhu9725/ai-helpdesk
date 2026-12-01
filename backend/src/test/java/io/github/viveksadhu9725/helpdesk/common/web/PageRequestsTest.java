@@ -77,6 +77,17 @@ class PageRequestsTest {
 	}
 
 	@Test
+	void rejectsAPageWhoseOffsetDoesNotFitAnInt() {
+		assertViolation(() -> PageRequests.of(30_000_000, 100, null, FIELDS, DEFAULT), "page", "Page is too large.");
+	}
+
+	@Test
+	void acceptsTheLargestPageWhoseOffsetFits() {
+		assertThat(PageRequests.of(Integer.MAX_VALUE / 100, 100, null, FIELDS, DEFAULT).getOffset())
+			.isLessThanOrEqualTo(Integer.MAX_VALUE);
+	}
+
+	@Test
 	void rejectsASizeBelowOne() {
 		assertViolation(() -> PageRequests.of(0, 0, null, FIELDS, DEFAULT), "size", "Size must be at least 1.");
 	}

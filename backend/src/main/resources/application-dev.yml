@@ -1,0 +1,13 @@
+# Local development. Activate with: ./mvnw spring-boot:run -Dspring-boot.run.profiles=dev
+spring:
+  config:
+    # Reads the repository's .env (KEY=value lines are valid .properties) when it exists.
+    # The path is relative to the working directory, which is backend/ when started with the wrapper.
+    # Real environment variables still win over values from the file.
+    import: optional:file:../.env[.properties]
+
+logging:
+  level:
+    io.github.viveksadhu9725.helpdesk: DEBUG
+    # Shows which migrations ran at startup.
+    org.flywaydb: INFO

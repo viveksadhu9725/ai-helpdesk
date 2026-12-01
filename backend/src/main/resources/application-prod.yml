@@ -1,0 +1,14 @@
+# Production. No default credentials: if a variable is missing, startup fails
+# with "Could not resolve placeholder" instead of silently using dev values.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+# The API docs stay on in production on purpose: the deployment is a public demo.
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true

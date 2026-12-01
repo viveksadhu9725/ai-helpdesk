@@ -49,9 +49,9 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 
 | Area | Choice |
 |---|---|
-| Backend | Java 21, Spring Boot 4 (Web MVC, Security, Data JPA, Validation, Mail, Actuator), Flyway, springdoc-openapi |
+| Backend | Java 21, Spring Boot 4.0 (Web MVC, Security, Data JPA, Validation, Mail, Actuator), Flyway, springdoc-openapi 3 |
 | MCP | Spring AI 2 MCP server |
-| Database | PostgreSQL 17 + pgvector |
+| Database | PostgreSQL 17 + pgvector 0.8 |
 | AI service | Python 3.12, FastAPI, Pydantic v2, psycopg 3, Gemini (`google-genai`) / Ollama |
 | Frontend | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Recharts |
 | Testing | JUnit 5, Mockito, AssertJ, Testcontainers, WireMock, pytest, Vitest |
@@ -73,7 +73,9 @@ flowchart LR
 
 The Spring Boot backend owns all business rules and the whole database schema. The Python AI service is internal and stateless. When the AI assistant acts for a user, it calls the backend with that user's own token, so Java enforces every permission.
 
-## Run locally (dev infrastructure)
+## Run locally
+
+### Dev infrastructure
 
 You need Docker Desktop. From the repository root:
 
@@ -83,7 +85,21 @@ docker compose up -d          # PostgreSQL 17 + pgvector on :5432, Mailpit on :1
 docker compose ps             # wait until both show (healthy)
 ```
 
-Caught emails show up at http://localhost:8025. Stop with `docker compose down` (data is kept). The full guide, including how to reset the database and fix common problems, is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
+Caught emails show up at http://localhost:8025. Stop with `docker compose down` (data is kept).
+
+### Backend
+
+You need Java 21. With the infrastructure running:
+
+```powershell
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"   # API on http://localhost:8080
+.\mvnw.cmd -B verify                                         # all tests (needs Docker for Testcontainers)
+```
+
+Health check: http://localhost:8080/actuator/health. API docs: http://localhost:8080/swagger-ui.html.
+
+The full guide, including profiles, how `.env` is loaded, how to reset the database and how to fix common problems, is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 
 ## Roadmap
 

@@ -11,3 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Local development infrastructure with docker compose: PostgreSQL 17 with pgvector and Mailpit for catching emails.
 - `.env.example` documenting every backend and AI service setting.
 - Development guide in `docs/DEVELOPMENT.md`.
+- Spring Boot 4.0 backend in `backend/` (Java 21, Maven wrapper): `dev`, `test` and `prod` profiles, Flyway baseline migration (pgvector extension and `ai` schema), health and info endpoints, OpenAPI docs with Swagger UI.
+- Consistent JSON error responses (RFC 9457 problem details with a `code` and, for validation failures, a list of field errors).
+- Backend integration tests against a real PostgreSQL with Testcontainers, plus a JaCoCo coverage report.
+
+### Changed
+- The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.

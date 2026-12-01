@@ -1,8 +1,8 @@
 # Development guide
 
-This guide shows how to run the local infrastructure on Windows: the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends. The backend, AI service and frontend are added in later steps. Their instructions will be added here when they exist.
+This guide shows how to run the project on Windows: the local infrastructure (the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends) and the Spring Boot backend. The AI service and frontend are added in later steps. Their instructions will be added here when they exist.
 
-All commands are for **PowerShell**, run from the repository root (the folder that contains `docker-compose.yml`).
+All commands are for **PowerShell**, run from the repository root (the folder that contains `docker-compose.yml`) unless a step says otherwise.
 
 ## What runs where
 
@@ -11,24 +11,27 @@ All commands are for **PowerShell**, run from the repository root (the folder th
 | `postgres` | PostgreSQL 17 with the pgvector extension | 5432 | `localhost:5432`, database `helpdesk` |
 | `mailpit` (SMTP) | Receives emails sent by the backend | 1025 | `localhost:1025` |
 | `mailpit` (web UI) | Shows the caught emails in a browser | 8025 | http://localhost:8025 |
+| Backend (Spring Boot) | The REST API, run with the Maven wrapper (not in Docker yet) | 8080 | http://localhost:8080 |
 
 Later services and their ports:
 
 | Service | Port | URL |
 |---|---|---|
-| Backend API | 8080 | http://localhost:8080 (Swagger: http://localhost:8080/swagger-ui.html) |
 | AI service | 8000 | http://localhost:8000/docs |
 | Frontend | 5173 | http://localhost:5173 |
 
 ## Prerequisites
 
 1. **Git**: https://git-scm.com/download/win
-2. **Docker Desktop** with the WSL 2 backend: https://docs.docker.com/desktop/setup/install/windows-install/
+2. **Java 21** (for the backend), for example Eclipse Temurin 21: https://adoptium.net/temurin/releases/?version=21
+   Maven itself is not needed: the backend comes with the Maven wrapper (`mvnw`), which downloads the right Maven version on first use.
+3. **Docker Desktop** with the WSL 2 backend: https://docs.docker.com/desktop/setup/install/windows-install/
    After installing, start Docker Desktop and wait until it says *Engine running*.
-3. Check that both work:
+4. Check that everything works:
 
    ```powershell
    git --version
+   java -version
    docker --version
    docker compose version
    ```
@@ -128,6 +131,87 @@ Plain `docker compose down` (without `-v`) **keeps** your data.
 
 Reset when the local data is in a bad state, or after you change `DB_NAME`, `DB_USERNAME` or `DB_PASSWORD` in `.env`. PostgreSQL reads those values only the first time it creates the database. Later changes are ignored until the volume is deleted.
 
+## Run the backend
+
+The backend is a Spring Boot 4 application in `backend/`. It needs the database, so start the infrastructure first.
+
+```powershell
+docker compose up -d --wait
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
+```
+
+The first run downloads Maven and all dependencies, which takes a few minutes. The app is ready when the log says `Started HelpdeskApplication`. Stop it with **Ctrl+C**.
+
+On startup, Flyway applies any new database migrations from `backend/src/main/resources/db/migration/`. The log shows lines like `Successfully applied 1 migration to schema "public"`.
+
+### Useful URLs
+
+| URL | What it shows |
+|---|---|
+| http://localhost:8080/actuator/health | `{"status":"UP"}` when the app and its database are fine |
+| http://localhost:8080/actuator/info | the app name and version |
+| http://localhost:8080/swagger-ui.html | Swagger UI: browse and try the API in the browser |
+| http://localhost:8080/v3/api-docs | the OpenAPI description as JSON |
+
+Only `health` and `info` are exposed under `/actuator`. Other actuator endpoints (`env`, `beans`, ...) return 404 on purpose, because they can reveal configuration.
+
+### Profiles
+
+A profile is a named set of settings. The shared settings are in `application.yml`; each profile file overrides some of them.
+
+| Profile | File | Used for |
+|---|---|---|
+| `dev` | `application-dev.yml` | local development: reads the repository `.env`, more detailed logging for the app's own code |
+| `test` | `src/test/resources/application-test.yml` | automated tests (switched on by the tests themselves) |
+| `prod` | `application-prod.yml` | the deployed app: the database settings **must** come from environment variables |
+
+Choose the profile with `-Dspring-boot.run.profiles=dev` (Maven) or the `SPRING_PROFILES_ACTIVE` environment variable.
+
+### Where the settings come from
+
+The database connection is read from `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. In order of priority:
+
+1. **Real environment variables** (for example set in the PowerShell session or by the hosting platform).
+2. **The repository `.env` file**, with the `dev` profile only. `application-dev.yml` imports `../.env` (relative to `backend/`) if the file exists. Lines like `DB_URL=...` are plain `key=value` pairs, so Spring reads the file as a `.properties` file.
+3. **Built-in defaults** in `application.yml`, which match `docker-compose.yml` (`localhost:5432`, database, user and password `helpdesk`). That is why the backend starts even without a `.env`.
+
+The `prod` profile has no defaults. If a database variable is missing, the app refuses to start instead of quietly using the development values.
+
+### Run the tests
+
+```powershell
+cd backend
+.\mvnw.cmd -B verify
+```
+
+`verify` compiles the code, runs all tests and builds the jar. **Docker Desktop must be running**: the integration tests start their own throw-away PostgreSQL (the same `pgvector/pgvector:0.8.7-pg17` image as compose) with Testcontainers. They never touch your local `helpdesk` database, and the container is removed after the run.
+
+The code coverage report (JaCoCo) is written to `backend/target/site/jacoco/index.html`. Open it in a browser to see which lines the tests run.
+
+To run one test class only:
+
+```powershell
+.\mvnw.cmd test "-Dtest=GlobalExceptionHandlerTest"
+```
+
+### Error responses
+
+Every error from the API has the same JSON shape, based on the RFC 9457 "problem details" standard, plus a `code` that clients can check:
+
+```json
+{
+  "status": 400,
+  "title": "Bad Request",
+  "detail": "Request validation failed.",
+  "instance": "/api/v1/tickets",
+  "code": "VALIDATION_FAILED",
+  "errors": [{ "field": "title", "message": "must not be blank" }]
+}
+```
+
+`errors` only appears for validation failures. Unexpected server errors return `500` with code `INTERNAL_ERROR` and a generic message; the details go to the server log only.
+
 ## Common problems
 
 **`error during connect` / `Cannot connect to the Docker daemon` / `open //./pipe/dockerDesktopLinuxEngine`**
@@ -150,3 +234,16 @@ Look at its logs: `docker compose logs postgres` (or `mailpit`). The last lines 
 
 **`docker compose` is not recognized**
 Your Docker Desktop is too old. Update it. Compose v2 comes with Docker Desktop.
+
+**`Web server failed to start. Port 8080 was already in use.`**
+Another backend is still running, maybe in another terminal. Stop it with Ctrl+C there, or find the process:
+
+```powershell
+Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalPort, OwningProcess, @{n='Process';e={(Get-Process -Id $_.OwningProcess).ProcessName}}
+```
+
+**Backend tests fail with `Could not find a valid Docker environment`**
+Testcontainers needs Docker. Start Docker Desktop and run the tests again.
+
+**`java` is not recognized, or `mvnw` says `JAVA_HOME` is not set**
+Install Java 21 (see Prerequisites) and open a new PowerShell window so it picks up the new `PATH`.

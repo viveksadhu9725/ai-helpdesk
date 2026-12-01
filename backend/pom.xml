@@ -144,10 +144,26 @@
 			</plugin>
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
+				<artifactId>maven-dependency-plugin</artifactId>
+				<executions>
+					<execution>
+						<!-- Sets a property per dependency holding its jar path, e.g. ${org.mockito:mockito-core:jar}. -->
+						<goals>
+							<goal>properties</goal>
+						</goals>
+					</execution>
+				</executions>
+			</plugin>
+			<plugin>
+				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-surefire-plugin</artifactId>
 				<configuration>
-					<!-- @{argLine} keeps the JaCoCo agent. Tests run in UTC like the application does. -->
-					<argLine>@{argLine} -Duser.timezone=UTC</argLine>
+					<!--
+						@{argLine} keeps the JaCoCo agent. Tests run in UTC like the application does.
+						Mockito is loaded as a Java agent at JVM start: on JDK 21+ attaching it later, while
+						the tests run, prints a warning and will be blocked by future JDKs.
+					-->
+					<argLine>@{argLine} -Duser.timezone=UTC -javaagent:${org.mockito:mockito-core:jar}</argLine>
 				</configuration>
 			</plugin>
 			<plugin>

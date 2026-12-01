@@ -20,3 +20,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.
+- The backend runs on Spring Boot 4.2 (4.2.0, up from 4.0.10) with springdoc-openapi 3.2.1 (up from 3.0.3). No change in API behaviour.

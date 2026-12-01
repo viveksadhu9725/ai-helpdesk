@@ -4,6 +4,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -29,6 +31,16 @@ class AppSettingsSchemaTest {
 		assertThat(jdbc.queryForObject("select value from app_settings where key = 'ticket.auto_close_days'",
 				String.class))
 			.isEqualTo("5");
+	}
+
+	@ParameterizedTest
+	@EnumSource(SettingKey.class)
+	void everySettingKeyInTheCodeIsAcceptedByTheDatabase(SettingKey key) {
+		jdbc.update("insert into app_settings (key, value, updated_at) values (?, ?, now())", key.key(),
+				key.defaultValue());
+
+		assertThat(jdbc.queryForObject("select count(*) from app_settings where key = ?", Long.class, key.key()))
+			.isEqualTo(1);
 	}
 
 	@Test

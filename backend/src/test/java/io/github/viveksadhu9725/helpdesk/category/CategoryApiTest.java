@@ -17,6 +17,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 import io.github.viveksadhu9725.helpdesk.TestUsers;
+import io.github.viveksadhu9725.helpdesk.user.AdminAccess;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 import tools.jackson.databind.JsonNode;
@@ -213,7 +214,47 @@ class CategoryApiTest {
 		String token = testUsers.bearer(admin);
 		jdbc.update("update users set role = 'AGENT' where id = ?", admin.getId());
 
-		assertProblem(create(token, unique("Stale"), ""), HttpStatus.FORBIDDEN, "FORBIDDEN");
+		var result = create(token, unique("Stale"), "");
+
+		assertProblem(result, HttpStatus.FORBIDDEN, "FORBIDDEN");
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo(AdminAccess.NO_LONGER_ADMIN);
+	}
+
+	@Test
+	void anAdminChangesOnlyTheCaseOfACategoryName() {
+		String admin = testUsers.bearer(Role.ADMIN);
+		String name = unique("lower");
+		long id = idOf(create(admin, name, ""));
+
+		var result = patch(admin, id, Map.of("name", name.toUpperCase()));
+
+		assertThat(result).hasStatusOk();
+		assertThat(jdbc.queryForObject("select name from categories where id = ?", String.class, id))
+			.isEqualTo(name.toUpperCase());
+	}
+
+	@Test
+	void patchTrimsTheNameAndDescription() {
+		String admin = testUsers.bearer(Role.ADMIN);
+		long id = idOf(create(admin, unique("Trim"), ""));
+		String newName = unique("Trimmed");
+
+		assertThat(patch(admin, id, Map.of("name", "  " + newName + " ", "description", " Some text. "))).hasStatusOk();
+
+		assertThat(jdbc.queryForMap("select name, description from categories where id = ?", id))
+			.containsEntry("name", newName)
+			.containsEntry("description", "Some text.");
+	}
+
+	@Test
+	void renamingToOnlySpacesIsAValidationError() {
+		String admin = testUsers.bearer(Role.ADMIN);
+		long id = idOf(create(admin, unique("Spaces"), ""));
+
+		var result = patch(admin, id, Map.of("name", "   "));
+
+		assertProblem(result, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("name");
 	}
 
 	// --- helpers ---

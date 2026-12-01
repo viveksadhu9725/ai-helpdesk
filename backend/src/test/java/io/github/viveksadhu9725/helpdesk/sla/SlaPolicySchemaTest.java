@@ -3,6 +3,7 @@ package io.github.viveksadhu9725.helpdesk.sla;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.util.Arrays;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,14 @@ class SlaPolicySchemaTest {
 				String.class);
 
 		assertThat(rows).containsExactly("URGENT 30/240", "HIGH 120/1440", "MEDIUM 480/4320", "LOW 1440/7200");
+	}
+
+	@Test
+	void everyPriorityInTheCodeHasExactlyOnePolicyRow() {
+		List<String> stored = jdbc.queryForList("select priority from sla_policies", String.class);
+
+		assertThat(stored).containsExactlyInAnyOrder(
+				Arrays.stream(Priority.values()).map(Priority::name).toArray(String[]::new));
 	}
 
 	@Test

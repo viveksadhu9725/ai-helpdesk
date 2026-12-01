@@ -11,6 +11,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
 import java.sql.SQLException;
+import java.util.List;
 import java.util.Optional;
 
 import org.hibernate.exception.ConstraintViolationException;
@@ -46,6 +47,27 @@ class CategoryServiceTest {
 			}
 			return saved;
 		});
+	}
+
+	// --- list ---
+
+	@Test
+	void listSortsByNameIgnoringCaseThenById() {
+		Category beta = category(3L, "beta");
+		Category alpha = category(4L, "Alpha");
+		Category charlie = category(1L, "CHARLIE");
+		Category sameName = category(2L, "ALPHA");
+		when(categories.findByActiveTrue()).thenReturn(List.of(beta, alpha, charlie, sameName));
+
+		assertThat(service.list(false)).extracting(CategoryResponse::id).containsExactly(2L, 4L, 3L, 1L);
+	}
+
+	@Test
+	void listWithInactiveReadsEveryCategory() {
+		when(categories.findAll()).thenReturn(List.of(category(1L, "Old")));
+
+		assertThat(service.list(true)).extracting(CategoryResponse::name).containsExactly("Old");
+		verify(categories, never()).findByActiveTrue();
 	}
 
 	// --- create ---
@@ -203,6 +225,12 @@ class CategoryServiceTest {
 		when(categories.findById(99L)).thenReturn(Optional.empty());
 
 		assertThatExceptionOfType(NotFoundException.class).isThrownBy(() -> service.get(99L));
+	}
+
+	private static Category category(long id, String name) {
+		Category category = new Category(name, "");
+		ReflectionTestUtils.setField(category, "id", id);
+		return category;
 	}
 
 	private Category stored(long id, String name, String description) {

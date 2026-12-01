@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
@@ -17,6 +18,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 import io.github.viveksadhu9725.helpdesk.TestUsers;
+import io.github.viveksadhu9725.helpdesk.user.AdminAccess;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 import tools.jackson.databind.JsonNode;
@@ -43,10 +45,19 @@ class SlaPolicyApiTest {
 	@Autowired
 	private JsonMapper json;
 
+	private List<Map<String, Object>> policiesBefore;
+
+	@BeforeEach
+	void rememberPolicies() {
+		policiesBefore = jdbc.queryForList("select priority, first_response_minutes, resolution_minutes from sla_policies");
+	}
+
 	@AfterEach
-	void restoreSeededPolicies() {
-		jdbc.update("update sla_policies set first_response_minutes = 1440, resolution_minutes = 7200"
-				+ " where priority = 'LOW'");
+	void restorePolicies() {
+		for (Map<String, Object> row : policiesBefore) {
+			jdbc.update("update sla_policies set first_response_minutes = ?, resolution_minutes = ? where priority = ?",
+					row.get("first_response_minutes"), row.get("resolution_minutes"), row.get("priority"));
+		}
 	}
 
 	@Test
@@ -154,6 +165,16 @@ class SlaPolicyApiTest {
 		var result = put(token, "LOW", Map.of("firstResponseMinutes", 1, "resolutionMinutes", 2));
 
 		assertProblem(result, HttpStatus.FORBIDDEN, "FORBIDDEN");
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo(AdminAccess.NO_LONGER_ADMIN);
+	}
+
+	@Test
+	void nonAdminsAreRefusedBeforeTheBodyOrPriorityIsChecked() {
+		String customer = testUsers.bearer(Role.CUSTOMER);
+
+		assertProblem(put(customer, "LOW", Map.of()), HttpStatus.FORBIDDEN, "FORBIDDEN");
+		assertProblem(put(customer, "CRITICAL", Map.of("firstResponseMinutes", 1, "resolutionMinutes", 2)),
+				HttpStatus.FORBIDDEN, "FORBIDDEN");
 	}
 
 	private MvcTestResult get(String token) {

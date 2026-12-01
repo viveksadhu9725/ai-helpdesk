@@ -48,6 +48,13 @@ class CategorySchemaTest {
 		assertThatExceptionOfType(DataIntegrityViolationException.class).isThrownBy(() -> insert("n".repeat(61), ""));
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { " Leading", "Trailing " })
+	void untrimmedDescriptionsAreRefused(String description) {
+		assertThatExceptionOfType(DataIntegrityViolationException.class)
+			.isThrownBy(() -> insert("Untrimmed description", description));
+	}
+
 	@Test
 	void descriptionsLongerThanFiveHundredCharactersAreRefused() {
 		assertThatExceptionOfType(DataIntegrityViolationException.class)

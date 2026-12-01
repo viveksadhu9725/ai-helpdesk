@@ -29,8 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /api/v1/auth/logout` ends the session and clears the cookie, also with an expired access token.
 - Refresh and logout require the header `X-Requested-With: helpdesk`.
 - A daily job deletes refresh tokens that expired more than a day ago.
+- User administration for admins: `GET /api/v1/users` (filter by role, active flag and a search text over email and name; paged and sortable), `GET /api/v1/users/{id}`, `POST /api/v1/users` (create a customer, agent or admin) and `PATCH /api/v1/users/{id}` (name, role, active flag). Other roles get `403`.
+- The last active admin can't be demoted or deactivated, also when two admins act at the same moment, and admins can't demote or deactivate themselves (`409 CONFLICT`).
+- Deactivating a user or changing their role ends all their sessions at once; reactivated users sign in again with their password.
+- `POST /api/v1/auth/change-password` lets any signed-in user change their password. Their other sessions end; the current one stays signed in. It shares the login rate limit.
+- List endpoints return a common page format (`content`, `page`, `size`, `totalElements`, `totalPages`), cap the page size at 100 and reject unknown sort fields with `400`.
 
 ### Changed
+- User objects in API responses (`/auth/me`, sign-up, login, refresh) now also include `active`, `createdAt` and `lastLoginAt`.
+- Times are kept at microsecond precision, the same as the database, so a time in a response always equals the stored value.
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.
 - The backend runs on Spring Boot 4.2 (4.2.0, up from 4.0.10) with springdoc-openapi 3.2.1 (up from 3.0.3). No change in API behaviour.
 - Dependabot no longer proposes new Spring Boot minor or major lines; those upgrades are planned by hand. Patch releases still arrive automatically.

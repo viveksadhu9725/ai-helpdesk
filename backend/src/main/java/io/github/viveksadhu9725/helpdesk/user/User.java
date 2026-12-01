@@ -69,6 +69,11 @@ public class User extends AuditedEntity {
 		this.role = Objects.requireNonNull(role, "role must not be null");
 	}
 
+	/** @param passwordHash an already hashed password, never the raw one */
+	public void changePasswordHash(String passwordHash) {
+		this.passwordHash = Objects.requireNonNull(passwordHash, "passwordHash must not be null");
+	}
+
 	public void activate() {
 		this.active = true;
 	}

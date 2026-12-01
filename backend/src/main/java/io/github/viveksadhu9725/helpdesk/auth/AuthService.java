@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -24,6 +23,7 @@ import io.github.viveksadhu9725.helpdesk.common.error.ForbiddenException;
 import io.github.viveksadhu9725.helpdesk.common.error.RateLimitedException;
 import io.github.viveksadhu9725.helpdesk.common.error.RequestValidationException;
 import io.github.viveksadhu9725.helpdesk.common.error.UnauthorizedException;
+import io.github.viveksadhu9725.helpdesk.common.persistence.ConstraintViolations;
 import io.github.viveksadhu9725.helpdesk.user.EmailNormalizer;
 import io.github.viveksadhu9725.helpdesk.user.PasswordPolicy;
 import io.github.viveksadhu9725.helpdesk.user.Role;
@@ -116,7 +116,7 @@ public class AuthService {
 					new User(email, passwordEncoder.encode(request.password()), request.fullName(), Role.CUSTOMER));
 		}
 		catch (DataIntegrityViolationException ex) {
-			if (violates(ex, EMAIL_UNIQUE_CONSTRAINT)) {
+			if (ConstraintViolations.violates(ex, EMAIL_UNIQUE_CONSTRAINT)) {
 				throw new ConflictException(EMAIL_TAKEN);
 			}
 			// Any other constraint means a bug, not a user mistake: let it become a logged 500.
@@ -237,16 +237,6 @@ public class AuthService {
 			log.warn("Rejected a validly signed token whose subject is not a user id");
 			return Optional.empty();
 		}
-	}
-
-	/** Whether the exception was caused by the named database constraint. */
-	private static boolean violates(DataIntegrityViolationException ex, String constraint) {
-		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-			if (cause instanceof ConstraintViolationException violation) {
-				return constraint.equalsIgnoreCase(violation.getConstraintName());
-			}
-		}
-		return false;
 	}
 
 }

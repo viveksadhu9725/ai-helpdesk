@@ -18,6 +18,7 @@ import org.springframework.security.authentication.AuthenticationServiceExceptio
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -157,6 +158,103 @@ class GlobalExceptionHandlerTest {
 	}
 
 	@Test
+	void malformedJsonKeepsTheGenericMessageWithoutFieldErrors() {
+		var result = mvc.post().uri("/test/typed").with(jwt())
+			.contentType(MediaType.APPLICATION_JSON)
+			.content("{\"count\": ");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.detail")
+			.isEqualTo("Request body is missing or is not valid JSON.");
+		assertThat(result).bodyJson().doesNotHavePath("$.errors");
+	}
+
+	@Test
+	void unknownEnumValueNamesTheFieldAndTheAllowedValues() {
+		var result = postTyped("""
+				{"color": "PURPLE"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo("Request validation failed.");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("color");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be one of: RED, GREEN.");
+	}
+
+	@Test
+	void textWhereANumberBelongsNamesTheField() {
+		var result = postTyped("""
+				{"count": "many"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+	}
+
+	@Test
+	void textWhereABooleanBelongsNamesTheField() {
+		var result = postTyped("""
+				{"flag": "maybe"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("flag");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be true or false.");
+	}
+
+	@Test
+	void anObjectWhereTextBelongsNamesTheField() {
+		var result = postTyped("""
+				{"name": {"first": "Ravi"}}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("name");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be text.");
+	}
+
+	@Test
+	void nestedFieldsAndListItemsAreNamedByTheirPath() {
+		var nested = postTyped("""
+				{"nested": {"count": "x"}}
+				""");
+		var listItem = postTyped("""
+				{"numbers": [1, "two"]}
+				""");
+
+		assertThat(nested).bodyJson().extractingPath("$.errors[0].field").isEqualTo("nested.count");
+		assertThat(listItem).bodyJson().extractingPath("$.errors[0].field").isEqualTo("numbers[1]");
+	}
+
+	@Test
+	void theRejectedValueIsNotEchoed() {
+		var result = postTyped("""
+				{"color": "<script>alert(1)</script>"}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyText().doesNotContain("script", "InvalidFormatException", "tools.jackson");
+	}
+
+	@Test
+	void aBodyOfTheWrongShapeKeepsTheGenericMessage() {
+		var result = postTyped("[1, 2]");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.detail")
+			.isEqualTo("Request body is missing or is not valid JSON.");
+	}
+
+	@Test
 	void apiExceptionUsesItsStatusCodeAndMessage() {
 		var result = mvc.get().uri("/test/missing").with(jwt());
 
@@ -203,6 +301,10 @@ class GlobalExceptionHandlerTest {
 			.isEqualTo("BAD_REQUEST");
 	}
 
+	private MvcTestResult postTyped(String body) {
+		return mvc.post().uri("/test/typed").with(jwt()).contentType(MediaType.APPLICATION_JSON).content(body).exchange();
+	}
+
 	/**
 	 * Endpoints that fail on purpose. Only registered in this test.
 	 *
@@ -215,6 +317,24 @@ class GlobalExceptionHandlerTest {
 	static class ErrorTestController {
 
 		record CreateItemRequest(@NotBlank String title, @Email String email) {
+		}
+
+		enum Color {
+
+			RED, GREEN
+
+		}
+
+		record Nested(Integer count) {
+		}
+
+		record TypedRequest(String name, Color color, Integer count, Boolean flag, Nested nested,
+				List<Integer> numbers) {
+		}
+
+		@PostMapping("/typed")
+		String typed(@RequestBody TypedRequest request) {
+			return "ok";
 		}
 
 		@PostMapping("/items")

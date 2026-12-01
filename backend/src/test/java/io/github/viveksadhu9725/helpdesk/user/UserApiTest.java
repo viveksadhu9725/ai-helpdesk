@@ -462,6 +462,20 @@ class UserApiTest {
 	}
 
 	@Test
+	void anUnknownRoleInTheBodyIsAFieldError() {
+		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
+		User target = newUser(Role.CUSTOMER, "Target");
+
+		var result = patch(admin, target.getId(), Map.of("role", "BOSS"));
+
+		assertProblem(result, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("role");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be one of: CUSTOMER, AGENT, ADMIN.");
+	}
+
+	@Test
 	void aHugePageNumberIsABadRequest() {
 		String admin = tokenFor(newUser(Role.ADMIN, "Admin"));
 

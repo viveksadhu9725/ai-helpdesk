@@ -130,12 +130,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return handleExceptionInternal(ex, validationProblem(errors), headers, status, request);
 	}
 
-	/** Missing or malformed JSON body. The parser message is not returned: it can echo internals. */
+	/**
+	 * The body could not be turned into the request object. When the JSON is fine but one field has
+	 * a value of the wrong kind (an unknown enum constant, text where a number belongs, ...), the
+	 * answer names that field like any other validation error. Malformed or missing JSON gets one
+	 * generic message. The parser's own message is never returned: it can echo the rejected value
+	 * and internal class names.
+	 */
 	@Override
 	protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException ex,
 			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
-		ProblemDetail body = problem(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON.",
-				ErrorCode.VALIDATION_FAILED);
+		FieldViolation violation = JsonValueErrors.toViolation(ex);
+		ProblemDetail body = violation != null ? validationProblem(List.of(violation))
+				: problem(HttpStatus.BAD_REQUEST, "Request body is missing or is not valid JSON.",
+						ErrorCode.VALIDATION_FAILED);
 		return handleExceptionInternal(ex, body, headers, status, request);
 	}
 

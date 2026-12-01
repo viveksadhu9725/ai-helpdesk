@@ -34,6 +34,13 @@ spring:
 server:
   port: 8080
 
+helpdesk:
+  # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
+  # Empty by default: then the app starts without creating one and logs a warning.
+  admin:
+    email: ${ADMIN_EMAIL:}
+    password: ${ADMIN_PASSWORD:}
+
 management:
   endpoints:
     web:

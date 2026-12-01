@@ -244,7 +244,40 @@ class GlobalExceptionHandlerTest {
 
 		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
 		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("name");
-		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be text.");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[0].message")
+			.isEqualTo("Must be a single value, not an object or a list.");
+	}
+
+	@Test
+	void aNumberTooLargeForTheFieldNamesTheField() {
+		var result = postTyped("""
+				{"count": 3000000000}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Is out of range.");
+	}
+
+	@Test
+	void aDecimalWhereAWholeNumberBelongsIsRefusedInsteadOfCut() {
+		var result = postTyped("""
+				{"count": 90.9}
+				""");
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("count");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be a whole number.");
+	}
+
+	@Test
+	void aPathNumberTooLargeForItsTypeIsOutOfRange() {
+		var result = mvc.get().uri("/test/items?size=99999999999999999999").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("size");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Is out of range.");
 	}
 
 	@Test

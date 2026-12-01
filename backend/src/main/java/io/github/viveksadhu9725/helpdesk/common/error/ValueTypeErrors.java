@@ -3,9 +3,11 @@ package io.github.viveksadhu9725.helpdesk.common.error;
 import java.math.BigInteger;
 import java.util.Arrays;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.exc.InputCoercionException;
 import tools.jackson.databind.exc.MismatchedInputException;
 
 /**
@@ -13,11 +15,16 @@ import tools.jackson.databind.exc.MismatchedInputException;
  * {@code "role": "BOSS"} or {@code "count": "many"}, and in a path or query parameter, for example
  * {@code /sla-policies/CRITICAL}.
  *
- * <p>Jackson reports JSON cases as a {@link MismatchedInputException} that knows the path to the
- * field and the Java type it expected. The message is built from the expected type only, never
- * from the rejected value, so nothing the client sent is echoed back.
+ * <p>Jackson reports JSON cases as a {@link MismatchedInputException} (wrong kind of value) or an
+ * {@link InputCoercionException} (a number too large for the field), both of which know the path
+ * to the field and the Java type it expected. The message is built from the expected type only,
+ * never from the rejected value, so nothing the client sent is echoed back.
  */
 final class ValueTypeErrors {
+
+	static final String OUT_OF_RANGE = "Is out of range.";
+
+	private static final Pattern WHOLE_NUMBER = Pattern.compile("[+-]?\\d+");
 
 	private ValueTypeErrors() {
 	}
@@ -27,24 +34,32 @@ final class ValueTypeErrors {
 	 * JSON, an empty body, or a body that is not an object at all).
 	 */
 	static FieldViolation fromJson(Throwable ex) {
-		MismatchedInputException mismatch = findMismatch(ex);
-		if (mismatch == null) {
-			return null;
-		}
-		String field = path(mismatch.getPath());
-		if (field.isEmpty()) {
-			return null;
-		}
-		return new FieldViolation(field, message(mismatch.getTargetType()));
-	}
-
-	private static MismatchedInputException findMismatch(Throwable ex) {
 		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
 			if (cause instanceof MismatchedInputException mismatch) {
-				return mismatch;
+				return violation(mismatch, message(mismatch.getTargetType()));
+			}
+			if (cause instanceof InputCoercionException tooLarge) {
+				return violation(tooLarge, OUT_OF_RANGE);
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * The message for a path or query parameter that could not be converted to {@code type}.
+	 * {@code value} is only inspected, never returned.
+	 */
+	static String parameterMessage(Class<?> type, Object value, Throwable cause) {
+		boolean digitsOnly = value instanceof String text && WHOLE_NUMBER.matcher(text).matches();
+		if (type != null && isWholeNumber(type) && digitsOnly && cause instanceof NumberFormatException) {
+			return OUT_OF_RANGE;
+		}
+		return message(type);
+	}
+
+	private static FieldViolation violation(JacksonException ex, String message) {
+		String field = path(ex.getPath());
+		return field.isEmpty() ? null : new FieldViolation(field, message);
 	}
 
 	/** {@code nested.count}, {@code numbers[1]}: the same style as bean validation field names. */
@@ -85,7 +100,8 @@ final class ValueTypeErrors {
 			return "Must be true or false.";
 		}
 		if (type == String.class) {
-			return "Must be text.";
+			// Numbers and booleans are accepted as text, so only an object or a list ends up here.
+			return "Must be a single value, not an object or a list.";
 		}
 		if (List.class.isAssignableFrom(type) || type.isArray()) {
 			return "Must be a list.";

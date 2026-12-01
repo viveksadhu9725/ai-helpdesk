@@ -22,6 +22,12 @@ spring:
         jdbc:
           time_zone: UTC
 
+  jackson:
+    deserialization:
+      # Jackson would quietly cut 90.9 to 90 for a whole-number field. Refuse it instead, so the
+      # client gets a 400 on that field rather than a value it did not send.
+      accept-float-as-int: false
+
   flyway:
     enabled: true
     locations: classpath:db/migration

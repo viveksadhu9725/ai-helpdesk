@@ -162,7 +162,8 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		if (name == null) {
 			return super.handleTypeMismatch(ex, headers, status, request);
 		}
-		FieldViolation violation = new FieldViolation(name, ValueTypeErrors.message(ex.getRequiredType()));
+		FieldViolation violation = new FieldViolation(name,
+				ValueTypeErrors.parameterMessage(ex.getRequiredType(), ex.getValue(), ex.getMostSpecificCause()));
 		return handleExceptionInternal(ex, validationProblem(List.of(violation)), headers, status, request);
 	}
 

@@ -110,6 +110,18 @@ class SlaPolicyApiTest {
 	}
 
 	@Test
+	void decimalAndHugeMinutesAreFieldErrorsInsteadOfBeingCutOrMisread() {
+		String admin = testUsers.bearer(Role.ADMIN);
+
+		var decimal = put(admin, "LOW", Map.of("firstResponseMinutes", 90.9, "resolutionMinutes", 600));
+		var huge = put(admin, "LOW", Map.of("firstResponseMinutes", 60, "resolutionMinutes", 99999999999L));
+
+		assertThat(fields(decimal)).containsExactly("firstResponseMinutes");
+		assertThat(fields(huge)).containsExactly("resolutionMinutes");
+		assertThat(huge).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Is out of range.");
+	}
+
+	@Test
 	void anUnknownPriorityIsAValidationError() {
 		var result = put(testUsers.bearer(Role.ADMIN), "CRITICAL", Map.of("firstResponseMinutes", 10,
 				"resolutionMinutes", 20));

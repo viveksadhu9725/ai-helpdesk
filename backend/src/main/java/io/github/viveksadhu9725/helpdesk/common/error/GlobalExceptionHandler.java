@@ -13,6 +13,7 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.validation.FieldError;
@@ -68,6 +69,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	 */
 	@ExceptionHandler(AuthenticationException.class)
 	public ResponseEntity<ProblemDetail> handleAuthentication(AuthenticationException ex) {
+		if (ex instanceof AuthenticationServiceException) {
+			// The server could not check the credentials (for example a failing dependency).
+			// That is our fault, not the client's, so it must not hide behind a 401.
+			return handleUnexpected(ex);
+		}
 		log.debug("Authentication failed: {}", ex.getMessage());
 		String detail = ex instanceof InvalidBearerTokenException ? "The access token is invalid or has expired."
 				: "Authentication is required to access this resource.";

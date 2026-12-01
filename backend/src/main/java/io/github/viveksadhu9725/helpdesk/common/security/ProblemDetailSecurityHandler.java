@@ -1,5 +1,9 @@
 package io.github.viveksadhu9725.helpdesk.common.security;
 
+import java.io.IOException;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.core.AuthenticationException;
@@ -23,6 +27,8 @@ import jakarta.servlet.http.HttpServletResponse;
  */
 public class ProblemDetailSecurityHandler implements AuthenticationEntryPoint, AccessDeniedHandler {
 
+	private static final Logger log = LoggerFactory.getLogger(ProblemDetailSecurityHandler.class);
+
 	private final HandlerExceptionResolver resolver;
 
 	public ProblemDetailSecurityHandler(HandlerExceptionResolver resolver) {
@@ -37,17 +43,30 @@ public class ProblemDetailSecurityHandler implements AuthenticationEntryPoint, A
 	 */
 	@Override
 	public void commence(HttpServletRequest request, HttpServletResponse response,
-			AuthenticationException authException) {
+			AuthenticationException authException) throws IOException {
 		String challenge = authException instanceof InvalidBearerTokenException ? "Bearer error=\"invalid_token\""
 				: "Bearer";
 		response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
-		resolver.resolveException(request, response, null, authException);
+		resolveOrSendError(request, response, authException, HttpServletResponse.SC_UNAUTHORIZED);
 	}
 
 	@Override
 	public void handle(HttpServletRequest request, HttpServletResponse response,
-			AccessDeniedException accessDeniedException) {
-		resolver.resolveException(request, response, null, accessDeniedException);
+			AccessDeniedException accessDeniedException) throws IOException {
+		resolveOrSendError(request, response, accessDeniedException, HttpServletResponse.SC_FORBIDDEN);
+	}
+
+	/**
+	 * The resolver returns null when nothing could handle the exception, for example because
+	 * writing the JSON failed. Without a fallback the client would get an empty 200, so the
+	 * failure would look like success.
+	 */
+	private void resolveOrSendError(HttpServletRequest request, HttpServletResponse response, Exception ex,
+			int status) throws IOException {
+		if (resolver.resolveException(request, response, null, ex) == null && !response.isCommitted()) {
+			log.error("Could not write the {} problem response", status, ex);
+			response.sendError(status);
+		}
 	}
 
 }

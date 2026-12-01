@@ -14,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.authentication.AuthenticationServiceException;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
@@ -72,6 +73,16 @@ class GlobalExceptionHandlerTest {
 	@Test
 	void allowedRolePassesMethodSecurity() {
 		assertThat(mvc.get().uri("/test/admin-only").with(jwt().authorities(() -> "ROLE_ADMIN"))).hasStatusOk();
+	}
+
+	@Test
+	void serverSideAuthenticationFailureIsAnInternalError() {
+		var result = mvc.get().uri("/test/auth-backend-down").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("INTERNAL_ERROR");
 	}
 
 	@Test
@@ -235,6 +246,11 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/slow-down")
 		String slowDown() {
 			throw new RateLimitedException("Slow down.", Duration.ofMillis(2001));
+		}
+
+		@GetMapping("/auth-backend-down")
+		String authBackendDown() {
+			throw new AuthenticationServiceException("Could not reach the user store");
 		}
 
 		@GetMapping("/boom")

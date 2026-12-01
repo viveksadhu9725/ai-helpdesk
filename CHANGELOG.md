@@ -20,9 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Users table with roles (customer, agent, admin), emails stored trimmed and lowercase, and constraints enforced by the database.
 - Passwords are hashed with BCrypt (strength 12) and must have 8 to 72 characters with at least one letter and one digit.
 - The first admin account is created on startup from `ADMIN_EMAIL` / `ADMIN_PASSWORD` when no active admin exists.
+- Sign-up, login and current-user endpoints (`POST /api/v1/auth/register`, `POST /api/v1/auth/login`, `GET /api/v1/auth/me`) with 15-minute JWT access tokens (HS256).
+- Every endpoint except sign-up, login, health, info and the API docs requires a bearer token; authentication and permission failures return problem details with codes `UNAUTHORIZED` / `FORBIDDEN`.
+- Login is limited to 5 attempts per minute per client address and email (`429` with `Retry-After`).
+- Swagger UI has an "Authorize" button for bearer tokens.
+- API guide in `docs/API.md` with the authentication flow, examples and error codes.
 
 ### Changed
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.
 - The backend runs on Spring Boot 4.2 (4.2.0, up from 4.0.10) with springdoc-openapi 3.2.1 (up from 3.0.3). No change in API behaviour.
 - Dependabot no longer proposes new Spring Boot minor or major lines; those upgrades are planned by hand. Patch releases still arrive automatically.
 - `.env.example` leaves `ADMIN_PASSWORD` empty, so no shared default admin password exists.
+- The backend now requires `JWT_SECRET` (base64, at least 256 bits) in every profile and refuses to start without it. `.env.example` leaves it empty and shows how to generate one.

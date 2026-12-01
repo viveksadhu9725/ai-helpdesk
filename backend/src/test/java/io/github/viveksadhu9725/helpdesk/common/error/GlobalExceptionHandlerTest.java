@@ -1,13 +1,21 @@
 package io.github.viveksadhu9725.helpdesk.common.error;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
+
+import java.time.Duration;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.security.oauth2.jwt.JwtDecoder;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -22,16 +30,75 @@ import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 
-@WebMvcTest
+/**
+ * Error responses through the real security configuration. Requests carry a mock token from
+ * {@code jwt()}, which skips decoding, so the decoder is only a placeholder here.
+ */
+@WebMvcTest(GlobalExceptionHandlerTest.ErrorTestController.class)
 @Import({ SecurityConfig.class, GlobalExceptionHandlerTest.ErrorTestController.class })
 class GlobalExceptionHandlerTest {
 
 	@Autowired
 	private MockMvcTester mvc;
 
+	@MockitoBean
+	private JwtDecoder jwtDecoder;
+
+	@Test
+	void requestWithoutTokenGetsUnauthorizedProblem() {
+		var result = mvc.get().uri("/test/missing");
+
+		assertThat(result).hasStatus(HttpStatus.UNAUTHORIZED)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("UNAUTHORIZED");
+		assertThat(result).bodyJson()
+			.extractingPath("$.detail")
+			.isEqualTo("Authentication is required to access this resource.");
+	}
+
+	@Test
+	void roleWithoutPermissionGetsForbiddenProblem() {
+		var result = mvc.get().uri("/test/admin-only").with(jwt().authorities(() -> "ROLE_CUSTOMER"));
+
+		assertThat(result).hasStatus(HttpStatus.FORBIDDEN)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("FORBIDDEN");
+	}
+
+	@Test
+	void allowedRolePassesMethodSecurity() {
+		assertThat(mvc.get().uri("/test/admin-only").with(jwt().authorities(() -> "ROLE_ADMIN"))).hasStatusOk();
+	}
+
+	@Test
+	void requestValidationExceptionListsItsFieldErrors() {
+		var result = mvc.get().uri("/test/weak-password").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("VALIDATION_FAILED");
+		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("password");
+	}
+
+	@Test
+	void rateLimitedExceptionSetsRetryAfterInWholeSeconds() {
+		var result = mvc.get().uri("/test/slow-down").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.TOO_MANY_REQUESTS)
+			.hasHeader(HttpHeaders.RETRY_AFTER, "3")
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("RATE_LIMITED");
+	}
+
 	@Test
 	void invalidRequestBodyReturnsValidationFailedWithFieldErrors() {
-		var result = mvc.post().uri("/test/items")
+		var result = mvc.post().uri("/test/items").with(jwt())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("""
 					{"title": "", "email": "not-an-email"}
@@ -54,7 +121,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void invalidRequestParameterReturnsValidationFailedWithParameterName() {
-		var result = mvc.get().uri("/test/items?size=0");
+		var result = mvc.get().uri("/test/items?size=0").with(jwt());
 
 		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST)
 			.bodyJson()
@@ -67,7 +134,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void malformedJsonReturnsValidationFailed() {
-		var result = mvc.post().uri("/test/items")
+		var result = mvc.post().uri("/test/items").with(jwt())
 			.contentType(MediaType.APPLICATION_JSON)
 			.content("{ this is not json");
 
@@ -80,7 +147,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void apiExceptionUsesItsStatusCodeAndMessage() {
-		var result = mvc.get().uri("/test/missing");
+		var result = mvc.get().uri("/test/missing").with(jwt());
 
 		assertThat(result).hasStatus(HttpStatus.NOT_FOUND)
 			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -94,7 +161,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void unexpectedExceptionReturnsGenericInternalError() {
-		var result = mvc.get().uri("/test/boom");
+		var result = mvc.get().uri("/test/boom").with(jwt());
 
 		assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
 			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
@@ -107,7 +174,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void unknownPathReturnsNotFoundCode() {
-		var result = mvc.get().uri("/test/no-such-path");
+		var result = mvc.get().uri("/test/no-such-path").with(jwt());
 
 		assertThat(result).hasStatus(HttpStatus.NOT_FOUND)
 			.bodyJson()
@@ -117,7 +184,7 @@ class GlobalExceptionHandlerTest {
 
 	@Test
 	void unsupportedMethodReturnsBadRequestCode() {
-		var result = mvc.delete().uri("/test/items");
+		var result = mvc.delete().uri("/test/items").with(jwt());
 
 		assertThat(result).hasStatus(HttpStatus.METHOD_NOT_ALLOWED)
 			.bodyJson()
@@ -152,6 +219,22 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/missing")
 		String missing() {
 			throw new ItemNotFoundException(42);
+		}
+
+		@GetMapping("/admin-only")
+		@PreAuthorize("hasRole('ADMIN')")
+		String adminOnly() {
+			return "ok";
+		}
+
+		@GetMapping("/weak-password")
+		String weakPassword() {
+			throw new RequestValidationException(List.of(new FieldViolation("password", "Too short.")));
+		}
+
+		@GetMapping("/slow-down")
+		String slowDown() {
+			throw new RateLimitedException("Slow down.", Duration.ofMillis(2001));
 		}
 
 		@GetMapping("/boom")

@@ -26,11 +26,6 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
-  autoconfigure:
-    # TODO(H-006): remove once real users exist. Until then this stops Spring Boot
-    # from creating an in-memory "user" and printing its generated password.
-    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
-
 server:
   port: 8080
 

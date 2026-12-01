@@ -1,6 +1,7 @@
 package io.github.viveksadhu9725.helpdesk;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.jwt;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -30,8 +31,13 @@ class ActuatorHealthTest {
 	}
 
 	@Test
-	void envEndpointIsNotExposed() {
-		assertThat(mvc.get().uri("/actuator/env")).hasStatus(HttpStatus.NOT_FOUND);
+	void envEndpointIsNotExposedEvenToSignedInUsers() {
+		assertThat(mvc.get().uri("/actuator/env").with(jwt())).hasStatus(HttpStatus.NOT_FOUND);
+	}
+
+	@Test
+	void otherActuatorPathsNeedAToken() {
+		assertThat(mvc.get().uri("/actuator/env")).hasStatus(HttpStatus.UNAUTHORIZED);
 	}
 
 }

@@ -2,11 +2,14 @@ package io.github.viveksadhu9725.helpdesk.common.security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Instant;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
+import org.springframework.security.core.GrantedAuthority;
 import org.springframework.security.core.userdetails.UserDetailsService;
-import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.security.oauth2.jwt.Jwt;
 
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 
@@ -14,16 +17,25 @@ import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 class SecurityConfigTest {
 
 	@Autowired
-	private MockMvcTester mvc;
-
-	@Autowired
 	private ApplicationContext context;
 
 	@Test
-	void requestsWithoutCredentialsAreNotRejected() {
-		// Any path works: until authentication exists, nothing may answer 401 or 403.
-		assertThat(mvc.get().uri("/api/v1/does-not-exist")).hasStatus4xxClientError()
-			.satisfies(result -> assertThat(result.getResponse().getStatus()).isNotIn(401, 403));
+	void roleClaimBecomesASpringRoleAndSubjectBecomesTheName() {
+		var jwt = Jwt.withTokenValue("token")
+			.header("alg", "HS256")
+			.subject("42")
+			.claim("role", "AGENT")
+			.issuedAt(Instant.parse("2026-03-01T10:00:00Z"))
+			.expiresAt(Instant.parse("2026-03-01T10:15:00Z"))
+			.build();
+
+		var authentication = SecurityConfig.jwtAuthenticationConverter().convert(jwt);
+
+		assertThat(authentication.getName()).isEqualTo("42");
+		// Spring Security 7 also adds FACTOR_BEARER, which records how the user authenticated.
+		assertThat(authentication.getAuthorities()).extracting(GrantedAuthority::getAuthority)
+			.contains("ROLE_AGENT")
+			.noneMatch(authority -> authority.startsWith("SCOPE_"));
 	}
 
 	@Test

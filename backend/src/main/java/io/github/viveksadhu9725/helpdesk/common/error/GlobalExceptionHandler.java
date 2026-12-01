@@ -12,6 +12,9 @@ import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
+import org.springframework.security.access.AccessDeniedException;
+import org.springframework.security.core.AuthenticationException;
+import org.springframework.security.oauth2.server.resource.InvalidBearerTokenException;
 import org.springframework.validation.FieldError;
 import org.springframework.validation.method.ParameterErrors;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -41,6 +44,44 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		log.debug("Request failed with {}: {}", ex.getCode(), ex.getMessage());
 		ProblemDetail body = problem(ex.getStatus(), ex.getMessage(), ex.getCode());
 		return ResponseEntity.status(ex.getStatus()).body(body);
+	}
+
+	/** Validation outside bean validation, for example the password rules. Same shape as annotation failures. */
+	@ExceptionHandler(RequestValidationException.class)
+	public ResponseEntity<ProblemDetail> handleRequestValidation(RequestValidationException ex) {
+		return ResponseEntity.badRequest().body(validationProblem(ex.getErrors()));
+	}
+
+	/** Adds {@code Retry-After} (in seconds), so clients know when to try again. */
+	@ExceptionHandler(RateLimitedException.class)
+	public ResponseEntity<ProblemDetail> handleRateLimited(RateLimitedException ex) {
+		ProblemDetail body = problem(ex.getStatus(), ex.getMessage(), ex.getCode());
+		return ResponseEntity.status(ex.getStatus())
+			.header(HttpHeaders.RETRY_AFTER, String.valueOf(ex.retryAfterSeconds()))
+			.body(body);
+	}
+
+	/**
+	 * No valid access token. Reached from the security filters through
+	 * {@code ProblemDetailSecurityHandler}. The detail stays generic: the exact reason (expired,
+	 * bad signature, ...) would only help someone forging tokens.
+	 */
+	@ExceptionHandler(AuthenticationException.class)
+	public ResponseEntity<ProblemDetail> handleAuthentication(AuthenticationException ex) {
+		log.debug("Authentication failed: {}", ex.getMessage());
+		String detail = ex instanceof InvalidBearerTokenException ? "The access token is invalid or has expired."
+				: "Authentication is required to access this resource.";
+		return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
+			.body(problem(HttpStatus.UNAUTHORIZED, detail, ErrorCode.UNAUTHORIZED));
+	}
+
+	/** Authenticated, but the role is not allowed (URL rules or {@code @PreAuthorize}). */
+	@ExceptionHandler(AccessDeniedException.class)
+	public ResponseEntity<ProblemDetail> handleAccessDenied(AccessDeniedException ex) {
+		log.debug("Access denied: {}", ex.getMessage());
+		return ResponseEntity.status(HttpStatus.FORBIDDEN)
+			.body(problem(HttpStatus.FORBIDDEN, "You do not have permission to perform this action.",
+					ErrorCode.FORBIDDEN));
 	}
 
 	/** Last resort. The real cause goes to the log only; the client gets a generic message. */

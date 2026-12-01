@@ -101,7 +101,9 @@ cd backend
 
 Health check: http://localhost:8080/actuator/health. API docs: http://localhost:8080/swagger-ui.html.
 
-Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in `.env` before the first start: the backend then creates the first admin account (details in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#first-admin-account)).
+Before the first start, put a generated `JWT_SECRET` in `.env` (the backend refuses to start without one, see [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#jwt-secret)). Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` too: the backend then creates the first admin account (details in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md#first-admin-account)).
+
+How to sign up, log in and call the API with a token: [`docs/API.md`](docs/API.md#authentication).
 
 The full guide, including profiles, how `.env` is loaded, how to reset the database and how to fix common problems, is in [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md).
 

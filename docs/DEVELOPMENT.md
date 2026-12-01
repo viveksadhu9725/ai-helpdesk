@@ -53,7 +53,7 @@ Later services and their ports:
    Copy-Item .env.example .env
    ```
 
-   `.env` holds your local settings and secrets. Git ignores it, so it never gets committed. The defaults in `.env.example` are enough to start the database and Mailpit. Set `ADMIN_PASSWORD` to get an admin account on the first backend start (see [First admin account](#first-admin-account)). Fill in the secret values (`JWT_SECRET`, `AI_INTERNAL_TOKEN`, `GEMINI_API_KEY`, …) when the backend and AI service need them. The comments in the file explain each one.
+   `.env` holds your local settings and secrets. Git ignores it, so it never gets committed. The defaults in `.env.example` are enough to start the database and Mailpit. Before the first backend start, generate a `JWT_SECRET` (see [JWT secret](#jwt-secret)): the backend refuses to start without one. Set `ADMIN_PASSWORD` to get an admin account on the first backend start (see [First admin account](#first-admin-account)). Fill in the other secret values (`AI_INTERNAL_TOKEN`, `GEMINI_API_KEY`, …) when the backend and AI service need them. The comments in the file explain each one.
 
    The infrastructure also starts **without** a `.env` file, because `docker-compose.yml` has the same safe defaults built in.
 
@@ -154,7 +154,7 @@ On startup, Flyway applies any new database migrations from `backend/src/main/re
 | http://localhost:8080/swagger-ui.html | Swagger UI: browse and try the API in the browser |
 | http://localhost:8080/v3/api-docs | the OpenAPI description as JSON |
 
-Only `health` and `info` are exposed under `/actuator`. Other actuator endpoints (`env`, `beans`, ...) return 404 on purpose, because they can reveal configuration.
+Only `health` and `info` are exposed under `/actuator`. Other actuator endpoints (`env`, `beans`, ...) are not available: without a token they answer `401` like every protected path, and with a token `404`, because they can reveal configuration.
 
 ### Profiles
 
@@ -177,6 +177,19 @@ The database connection is read from `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. 
 3. **Built-in defaults** in `application.yml`, which match `docker-compose.yml` (`localhost:5432`, database, user and password `helpdesk`). That is why the backend starts even without a `.env`.
 
 The `prod` profile has no defaults. If a database variable is missing, the app refuses to start instead of quietly using the development values.
+
+### JWT secret
+
+Access tokens are signed with `JWT_SECRET`: base64 of at least 32 random bytes (256 bits). There is no default, in any profile. If it is missing, not base64 or too short, the backend **refuses to start** and the error says what is wrong (it never prints the value).
+
+Generate one and paste it into `.env` after `JWT_SECRET=`:
+
+```powershell
+$b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
+
+With bash: `openssl rand -base64 64 | tr -d '
+'`. Keep it secret: anyone who has it can create valid tokens for any user. Changing it signs everyone out, because existing tokens stop being accepted. `JWT_ACCESS_TTL` (default `15m`) sets how long a token is valid. Tests use their own fixed test-only key from `application-test.yml`.
 
 ### First admin account
 
@@ -246,7 +259,35 @@ Every error from the API has the same JSON shape, based on the RFC 9457 "problem
 }
 ```
 
-`errors` only appears for validation failures. Unexpected server errors return `500` with code `INTERNAL_ERROR` and a generic message; the details go to the server log only.
+`errors` only appears for validation failures. Unexpected server errors return `500` with code `INTERNAL_ERROR` and a generic message; the details go to the server log only. The full list of codes is in [`docs/API.md`](API.md#errors).
+
+### Getting an access token
+
+Everything except sign-up, login, health, info and the API docs needs an access token (details in [`docs/API.md`](API.md#authentication)). Tokens are valid for 15 minutes.
+
+**In Swagger UI** (http://localhost:8080/swagger-ui.html):
+
+1. Open `POST /api/v1/auth/login` (or `register`), click **Try it out**, fill in the body and click **Execute**.
+2. Copy the `accessToken` value from the response (without the quotes).
+3. Click **Authorize** at the top of the page, paste the token (without the word `Bearer`) and click **Authorize**, then **Close**.
+4. Every request you try now sends `Authorization: Bearer <token>`. Try `GET /api/v1/auth/me`. The padlock icons show which operations need the token.
+
+**With PowerShell:**
+
+```powershell
+$body = @{ email = "admin@example.com"; password = "<your ADMIN_PASSWORD>" } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post -Uri http://localhost:8080/api/v1/auth/login -ContentType "application/json" -Body $body
+Invoke-RestMethod -Uri http://localhost:8080/api/v1/auth/me -Headers @{ Authorization = "Bearer $($login.accessToken)" }
+```
+
+**With curl** (Git Bash):
+
+```bash
+TOKEN=$(curl -s -X POST http://localhost:8080/api/v1/auth/login   -H 'Content-Type: application/json'   -d '{"email":"asha@example.com","password":"Secret-pass-2026"}' | sed -E 's/.*"accessToken":"([^"]+)".*//')
+curl -s http://localhost:8080/api/v1/auth/me -H "Authorization: Bearer $TOKEN"
+```
+
+Create a customer to play with through `POST /api/v1/auth/register`. Login allows 5 attempts per minute for each client address and email; after that it answers `429` with a `Retry-After` header.
 
 ## CI (GitHub Actions)
 
@@ -342,6 +383,10 @@ Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalPort, Ow
 
 **`[WARNING] Could not transfer metadata ... HTTP Status: 401`** during a Maven build
 Harmless. Flyway's Maven files list two extra repositories (`flyway-community-db-support` on GitHub Packages and Redgate's `MavenFeed`) that need a login. Maven tries to read an index file from them, gets `401 Unauthorized` and carries on with Maven Central, where every dependency of this project lives. The build result is not affected.
+
+**Backend does not start: `JWT_SECRET is not set` / `is not valid base64` / `must decode to at least 32 bytes`**
+
+The access-token signing key is missing or unusable. Generate one as shown in [JWT secret](#jwt-secret) and put it in `.env`. An old `.env` copied before this setting existed may still hold the placeholder `change-me-...`, which is not base64.
 
 **Backend tests fail with `Could not find a valid Docker environment`**
 Testcontainers needs Docker. Start Docker Desktop and run the tests again.

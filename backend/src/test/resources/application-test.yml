@@ -10,6 +10,11 @@ helpdesk:
   admin:
     email: ""
     password: ""
+  # A fixed, public key for tests only, so tests never depend on JWT_SECRET from the shell.
+  # It is base64 of "helpdesk-test-only-signing-key-0123456789-never-use-outside-tests".
+  jwt:
+    secret: aGVscGRlc2stdGVzdC1vbmx5LXNpZ25pbmcta2V5LTAxMjM0NTY3ODktbmV2ZXItdXNlLW91dHNpZGUtdGVzdHM=
+    access-ttl: 15m
 
 logging:
   level:

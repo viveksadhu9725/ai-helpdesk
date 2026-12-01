@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Login is limited to 5 attempts per minute per client address and email (`429` with `Retry-After`).
 - Swagger UI has an "Authorize" button for bearer tokens.
 - API guide in `docs/API.md` with the authentication flow, examples and error codes.
+- Refresh tokens: sign-up and login also set an HttpOnly, `SameSite=Strict` cookie that `POST /api/v1/auth/refresh` swaps for a new access token. Each refresh token works once and is replaced (rotation); reusing an old one ends the whole session. Sessions last 7 days from the last refresh (`JWT_REFRESH_TTL`).
+- `POST /api/v1/auth/logout` ends the session and clears the cookie, also with an expired access token.
+- Refresh and logout require the header `X-Requested-With: helpdesk`.
+- A daily job deletes refresh tokens that expired more than a day ago.
 
 ### Changed
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.

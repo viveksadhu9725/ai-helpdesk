@@ -108,9 +108,66 @@ Template:
 - Decision: CSRF protection is disabled and sessions are stateless (`SessionCreationPolicy.STATELESS`, no form login, HTTP Basic or logout page). The default security headers stay on (`X-Content-Type-Options`, `X-Frame-Options: DENY`, `Cache-Control: no-store`, ...).
 - Why: CSRF works because a browser attaches cookies to cross-site requests by itself. This API authenticates with an `Authorization` header that the browser never adds on its own, and no session cookie exists, so a forged cross-site request arrives without credentials and gets a 401. A CSRF token would protect nothing here. `Cache-Control: no-store` keeps responses that contain tokens out of caches.
 - Trade-offs / alternatives: this changes as soon as a cookie carries a credential. The refresh-token cookie planned next will be `SameSite=Strict`, and its endpoints will also require a custom header (`X-Requested-With`) that a cross-site form cannot send. I will revisit this decision then.
+- Update (2026-12-01, task H-007): a cookie now carries a credential, the refresh token, so I checked this decision again. I still use no CSRF tokens.
+  - The bearer API is unchanged: it never reads the cookie, so it still needs no CSRF protection.
+  - The cookie is only sent to `/api/v1/auth` (its `Path`), and only two endpoints there read it: `POST /refresh` and `POST /logout`. I protect them in two independent ways (details in D19):
+    - The cookie is `SameSite=Strict`, so the browser does not attach it to any request that another site starts.
+    - Both endpoints refuse a request without `X-Requested-With: helpdesk` with `403`, before they look at the cookie. A cross-site HTML form can't set custom headers. A cross-site script can only send one after a CORS preflight, and this API allows no other origin (a test checks that the preflight gets no `Access-Control-Allow-Origin`).
+  - Even a successful forged refresh would gain the attacker nothing: the new access token is in the response body, which another origin can't read. A forged logout is a nuisance, not a breach, and the header stops it anyway.
+  - Spring's CSRF token support would need a second cookie plus a token endpoint, and the frontend would have to echo the token back. That protects the same two endpoints that the header already protects.
 
 ## D16: No database transaction around password hashing (2026-12-01, task H-006)
 - Context: one BCrypt check at strength 12 takes a few hundred milliseconds. A method-level `@Transactional` takes a pooled database connection at the start and holds it until the end.
 - Decision: `login` and `register` are not `@Transactional`. Login runs the rate limit, reads the user in the repository's own short read transaction, checks the password without any transaction, and writes `last_login_at` in its own short transaction (`TransactionOperations`). Sign-up hashes the password first and saves it with one atomic `saveAndFlush`; only a violation of the unique email constraint (`users_email_key`) becomes a 409, other integrity errors stay 500s. Sign-up and login also ignore any `Authorization` header, so a stale token can't block them.
 - Why: with the default pool of 10 connections, a burst of logins holding a connection for the whole hash would make every other request wait for a connection. Keeping the hash outside transactions means a connection is held only for the few milliseconds of real database work.
 - Trade-offs / alternatives: the read and the login-time write are two transactions instead of one. Nothing depends on them being atomic, because the login time is informational. A larger pool would only hide the problem.
+
+## D17: Rotating refresh tokens in families, stored as SHA-256 hashes (2026-12-01, task H-007)
+- Context: access tokens live 15 minutes (D12). Users should stay signed in for days without the app keeping a long-lived credential where JavaScript can read it, and a stolen long-lived token must not work forever.
+- Decision:
+  - A refresh token is 32 random bytes from `SecureRandom`, sent as 43 base64url characters. The `refresh_tokens` table stores only its SHA-256 hash (lowercase hex, unique, checked by a constraint). The raw value is never stored or logged.
+  - Every login or sign-up starts a **family** (`family_id`, a UUID). Each refresh marks the presented token `ROTATED`, creates the next token of the same family with a full lifetime (`JWT_REFRESH_TTL`, 7 days) and links the two through `replaced_by_id`.
+  - A token that is presented again after it was rotated means someone kept a copy. The whole family is revoked (`REUSE_DETECTED`), and the server logs a warning. Logout revokes the family (`LOGOUT`). A refresh for a disabled user revokes it (`USER_DISABLED`). Every refresh failure is the same `401` "Session expired, please sign in again".
+  - Concurrency is handled with row locks in PostgreSQL:
+    - A refresh reads its token with `SELECT ... FOR UPDATE`, so two refreshes of one token run one after the other.
+    - Revoking a family first locks the family's usable tokens and then runs a bulk `UPDATE`. If a rotation of that family is in flight, the lock waits for it to commit, and the `UPDATE` (a new statement with a fresh snapshot under READ COMMITTED) then also revokes the token that rotation just created. A test holds such a rotation open on purpose and fails if the lock is removed.
+  - `rotate` is `@Transactional(noRollbackFor = UnauthorizedException.class)`, and so is `AuthService.refresh`, which wraps it. The revocations must be committed even though the method then throws a `401`; Spring's default (roll back on any runtime exception) would quietly undo them.
+  - A daily job (03:30 UTC, `helpdesk.refresh-token.cleanup-cron`, off in tests) deletes tokens that expired more than a day ago.
+- Why:
+  - Rotation makes every token single-use, so a copied token is either useless or gives itself away the first time both copies are used.
+  - Families let me end exactly one login (one device) without signing the user out everywhere.
+  - SHA-256 is enough here, unlike for passwords: the input is 256 random bits, which can't be guessed, so a slow hash would only slow down every refresh. A plain hash also allows a direct lookup through the unique index.
+  - With hashes only, a database leak gives the attacker nothing to send.
+- Trade-offs / alternatives:
+  - A JWT as the refresh token could not be revoked or rotated without a table anyway.
+  - The server-side table costs one row per login and refresh, which the cleanup job bounds.
+  - If the response to a successful refresh is lost on the network, the client still holds a used token, and the session ends when it retries more than 10 seconds later. That is the price of single-use tokens.
+  - Disabling a user does not revoke their families at that moment. The next refresh does, and the access token expires within 15 minutes. The user admin task can revoke them directly.
+
+## D18: A 10-second grace window before a reused token counts as stolen (2026-12-01, task H-007)
+- Context: with strict rotation, two browser tabs that refresh at the same moment both send the same cookie. The row lock lets the first one rotate the token, and the second then finds it already used. Without special handling that looks like theft, and the user would be signed out for nothing.
+- Decision: a token rotated less than `helpdesk.refresh-token.reuse-grace-period` ago (default 10 s) gets a plain `401` and nothing else: no revocation, no warning, only a debug log line. Later reuse revokes the family. The same rule applies on logout: within the window it is a normal logout from a tab that hasn't seen the new cookie yet, later it counts as reuse. The frontend retries a failed refresh once, because the browser's cookie jar then already holds the new token from the other tab. The setting must be zero or more and shorter than the token lifetime, or the app refuses to start.
+- Why: 10 seconds covers parallel requests and slow networks with room to spare, and it is short enough that an attacker can't plan around it. Inside the window the old token still can't be used: it only fails without side effects.
+- Trade-offs / alternatives:
+  - A thief who replays a token within 10 seconds of the real rotation is not detected. They gain nothing (the replay is refused), but the alarm is missed; the next replay after the window still triggers it.
+  - Returning the same new token to both tabs would avoid the 401, but would mean keeping the raw token around for those 10 seconds, which breaks "only hashes are stored".
+  - Every refresh failure keeps the same message, so a caller can't tell a race from a dead session. I accept that and use the retry-once rule instead.
+  - I don't clear the cookie on a refresh `401`. In the two-tab race, the losing tab's response could arrive after the winner's new cookie and delete it.
+
+## D19: The refresh token travels in a locked-down cookie, and its endpoints need a custom header (2026-12-01, task H-007)
+- Context: the browser app needs to keep the refresh token somewhere that survives a page reload but that page scripts can't read, and the cookie endpoints must not be usable by other sites.
+- Decision:
+  - One helper (`RefreshTokenCookies`) builds every `Set-Cookie`: name `helpdesk_refresh`, `HttpOnly`, `SameSite=Strict`, `Path=/api/v1/auth`, `Max-Age` = the token's remaining lifetime, and `Secure` unless `helpdesk.refresh-token.cookie-secure` is false.
+    - Only the `dev` and `test` profiles set it to false, for plain `http://localhost`. There is deliberately no environment variable for it, and a test binds the production settings and checks that `Secure` is on.
+    - Clearing uses the same attributes with `Max-Age=0`; otherwise the browser would keep the original cookie.
+  - Sign-up and login set the cookie, and their JSON body is unchanged. `POST /auth/refresh` reads only the cookie (no body). `POST /auth/logout` revokes the family, clears the cookie and always answers `204`, even with no cookie or an unknown one.
+  - Both endpoints require `X-Requested-With: helpdesk` (else `403 FORBIDDEN`). They are public in the security chain, and the bearer-token resolver ignores the `Authorization` header there, so an expired access token can't block a refresh or a logout.
+- Why:
+  - `HttpOnly` keeps the token away from XSS. `SameSite=Strict` together with the header covers CSRF (see the D15 update).
+  - `Path` limits where the browser sends it, so ordinary API calls never carry it.
+  - `Max-Age` makes the browser drop the cookie when the server would refuse it anyway.
+  - Idempotent logout means the client never has to handle an error just to sign out.
+- Trade-offs / alternatives:
+  - `localStorage` would be simpler for the frontend but readable by any injected script.
+  - `SameSite=Strict` means that a user who follows a link to the app from another site starts without a refresh cookie on that first navigation. That doesn't affect the app's own API calls, which are same-site.
+  - If the frontend is ever served from another site than the API, the cookie and CORS setup have to be revisited.

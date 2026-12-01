@@ -177,7 +177,10 @@ public class AuthService {
 		if (!user.isActive()) {
 			throw new ForbiddenException(ACCOUNT_DISABLED);
 		}
-		recordLogin(user.getId(), clock.instant());
+		Instant now = clock.instant();
+		recordLogin(user.getId(), now);
+		// The write ran on its own copy of the user; this one becomes the response.
+		user.recordLogin(now);
 		return startSession(user);
 	}
 
@@ -257,6 +260,7 @@ public class AuthService {
 		}
 		String verifiedHash = user.getPasswordHash();
 		if (!passwordEncoder.matches(request.currentPassword(), verifiedHash)) {
+			log.info("Password change refused for user {}: wrong current password", userId);
 			throw new UnauthorizedException(WRONG_CURRENT_PASSWORD);
 		}
 		String newHash = passwordEncoder.encode(request.newPassword());
@@ -267,6 +271,7 @@ public class AuthService {
 			if (!locked.getPasswordHash().equals(verifiedHash)) {
 				// Changed by a parallel request since we checked it: the current password we
 				// verified is not the current password any more.
+				log.info("Password change refused for user {}: changed by a parallel request", userId);
 				throw new UnauthorizedException(WRONG_CURRENT_PASSWORD);
 			}
 			locked.changePasswordHash(newHash);

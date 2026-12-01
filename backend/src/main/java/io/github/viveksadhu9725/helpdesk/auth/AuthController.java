@@ -16,9 +16,11 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
+import io.github.viveksadhu9725.helpdesk.auth.dto.ChangePasswordRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.RegisterRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ForbiddenException;
+import io.github.viveksadhu9725.helpdesk.common.security.CurrentUser;
 import io.github.viveksadhu9725.helpdesk.user.dto.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -32,7 +34,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 /**
- * Sign-up, login, refresh, logout and the current user.
+ * Sign-up, login, refresh, logout, password change and the current user.
  *
  * <p>Sign-up, login and refresh return the access token in the body and the refresh token in an
  * HttpOnly cookie (see {@link RefreshTokenCookies}), which page scripts can't read.
@@ -148,6 +150,31 @@ public class AuthController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
 		return authService.currentUser(jwt.getSubject());
+	}
+
+	@PostMapping("/change-password")
+	@Operation(summary = "Change your own password",
+			description = "Needs the current password. Ends every other session of the user; the session of the "
+					+ "refresh-token cookie sent with this request stays signed in (without the cookie, every session "
+					+ "ends). Shares the login rate limit.")
+	@ApiResponse(responseCode = "204", description = "Password changed")
+	@ApiResponse(responseCode = "400",
+			description = "The new password breaks the rules or equals the current one (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "401",
+			description = "Wrong current password, or a missing, invalid or expired access token (UNAUTHORIZED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "429", description = "Too many attempts; see the Retry-After header (RATE_LIMITED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request,
+			@AuthenticationPrincipal Jwt jwt,
+			@Parameter(hidden = true) @CookieValue(name = RefreshTokenCookies.NAME,
+					required = false) String refreshToken,
+			HttpServletRequest httpRequest) {
+		// The cookie only decides which session survives. The request itself is authenticated by
+		// the bearer token, which a cross-site request can't carry, so no extra CSRF header is needed.
+		authService.changePassword(CurrentUser.id(jwt), request, refreshToken, httpRequest.getRemoteAddr());
+		return ResponseEntity.noContent().build();
 	}
 
 	private ResponseEntity<AuthResponse> withRefreshCookie(ResponseEntity.BodyBuilder response, AuthSession session) {

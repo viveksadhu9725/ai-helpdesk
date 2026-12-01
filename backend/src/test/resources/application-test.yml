@@ -1,0 +1,12 @@
+# Profile for automated tests (activated by @IntegrationTest).
+# The database comes from Testcontainers (@ServiceConnection), which overrides spring.datasource.*.
+spring:
+  main:
+    banner-mode: off
+
+logging:
+  level:
+    # Container start-up details are only useful when something goes wrong.
+    org.testcontainers: WARN
+    tc: WARN
+    com.github.dockerjava: WARN

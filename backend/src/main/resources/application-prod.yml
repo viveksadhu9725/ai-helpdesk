@@ -1,0 +1,9 @@
+# Production. No default credentials: these replace the dev defaults from application.yml.
+# If a variable is missing, the placeholder stays as literal text, the database connection
+# fails and the app stops at startup, instead of silently using dev values.
+# API docs stay on (see application.yml): the deployment is a public demo.
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}

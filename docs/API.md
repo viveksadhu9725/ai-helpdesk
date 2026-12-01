@@ -43,6 +43,8 @@ A value of the wrong kind is reported on its field too, whether it is in the JSO
 | `{"active": "yes"}` | `active` | `Must be true or false.` |
 | `{"firstResponseMinutes": "soon"}` | `firstResponseMinutes` | `Must be a whole number.` |
 | `PUT /api/v1/sla-policies/CRITICAL` | `priority` | `Must be one of: LOW, MEDIUM, HIGH, URGENT.` |
+| `{"firstResponseMinutes": 90.9}` | `firstResponseMinutes` | `Must be a whole number.` (decimals are refused, never cut) |
+| `{"resolutionMinutes": 99999999999}` | `resolutionMinutes` | `Is out of range.` |
 
 Only a body that is missing or is not JSON at all gets the general detail "Request body is missing or is not valid JSON." without an `errors` list.
 

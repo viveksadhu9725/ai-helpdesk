@@ -255,6 +255,8 @@ Template:
   - When Jackson rejects one value (a `MismatchedInputException` with a path), `GlobalExceptionHandler` answers `400 VALIDATION_FAILED` with one entry in `errors`: the field path in the same style as bean validation (`nested.count`, `items[1]`) and a message built from the type Java expected ("Must be one of: …", "Must be a whole number.", "Must be true or false.", "Must be text.").
   - Path and query parameters that can't be converted get the same shape, with the parameter name as `field`.
   - A body that is not JSON at all, or not an object, keeps the general message.
+  - A number too large for its field (Jackson's `InputCoercionException`) is "Is out of range." on that field, in the body and in the URL.
+  - Jackson's `ACCEPT_FLOAT_AS_INT` is switched off (`spring.jackson.deserialization.accept-float-as-int: false`), so `90.9` for a whole-number field is a field error instead of being cut to `90`.
 - Why: clients and the future frontend can show the error next to the right input, and the answer looks the same as every other validation error. Building the message from the expected type, never from the rejected value, means nothing the client sent is echoed back.
 - Trade-offs / alternatives: only the first wrong value is reported, because Jackson stops at the first one; bean validation errors come in a second round after that is fixed. Parsing every field as text and validating it myself would report all at once, but would throw away typed request records.
 

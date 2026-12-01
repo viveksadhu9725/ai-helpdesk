@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - A JSON value of the wrong type (for example an unknown role, or text where a number belongs) and a path or query value that can't be converted now return `400 VALIDATION_FAILED` with the field name and what it accepts, instead of a general message. The rejected value is never repeated in the answer.
+- A decimal number sent for a whole-number field (for example `90.9` minutes) is now refused with `400` instead of being cut to `90`, and a number too large for its field is reported as out of range on that field.
 - User objects in API responses (`/auth/me`, sign-up, login, refresh) now also include `active`, `createdAt` and `lastLoginAt`.
 - Times are kept at microsecond precision, the same as the database, so a time in a response always equals the stored value.
 - The PostgreSQL image is pinned to `pgvector/pgvector:0.8.7-pg17` instead of the moving `pg17` tag.

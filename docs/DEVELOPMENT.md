@@ -212,6 +212,68 @@ Every error from the API has the same JSON shape, based on the RFC 9457 "problem
 
 `errors` only appears for validation failures. Unexpected server errors return `500` with code `INTERNAL_ERROR` and a generic message; the details go to the server log only.
 
+## CI (GitHub Actions)
+
+Every pull request and every push to `main` runs the workflow in `.github/workflows/ci.yml`. Results show up on the PR page (the *Checks* section at the bottom) and under the repository's **Actions** tab. The README badge shows the latest result on `main`.
+
+### What runs
+
+| Job | Runs when | What it does |
+|---|---|---|
+| `Detect changes` | always | Looks at which files the PR changed (with `dorny/paths-filter`) and tells the other jobs whether to run |
+| `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
+| `ci-ok` | always, after the other jobs | Passes when every job above succeeded or was skipped, fails if any failed or was cancelled |
+
+The integration tests need no extra setup on GitHub. Ubuntu runners come with Docker, so Testcontainers starts the same `pgvector/pgvector:0.8.7-pg17` container it uses locally.
+
+A PR that only changes docs skips the backend job, and `ci-ok` still passes. On `main` every job always runs, so the badge reflects a full build of the merged code. When I push again to a PR, the older run for that PR is cancelled automatically.
+
+The AI service and frontend jobs are added when those folders exist (the comments in `ci.yml` mark where).
+
+### `ci-ok`: the one required check
+
+`main` is protected: changes only land through a pull request, and the PR can only be merged when the `ci-ok` check is green and the branch is up to date with `main`. Force-pushes and deleting `main` are blocked. Branch protection only knows about `ci-ok`, not the individual jobs. That has two benefits:
+
+- a job skipped by the path filter counts as "fine", so a docs-only PR is never stuck waiting for a check that never runs;
+- adding a new job only means adding it to `ci-ok`'s `needs` list; the branch protection settings never change.
+
+### Artifacts
+
+Open a run (Actions tab, or *Details* next to a check on the PR) and scroll to **Artifacts** at the bottom of the summary page:
+
+| Artifact | When | Contents |
+|---|---|---|
+| `backend-coverage` | every backend run that wasn't cancelled | the JaCoCo HTML report. Download, unzip and open `index.html` |
+| `backend-test-reports` | only when the backend job failed | Surefire reports (one `.txt` and `.xml` per test class) to see which test failed and why |
+
+Artifacts are kept for 7 days.
+
+### Re-running a run
+
+- In the browser: open the run and click **Re-run jobs** → *Re-run failed jobs* (or *Re-run all jobs*).
+- With the GitHub CLI:
+
+  ```powershell
+  gh run list --workflow ci.yml --limit 5
+  gh run rerun <run-id> --failed
+  gh pr checks --watch
+  ```
+
+### Actions are pinned to commit SHAs
+
+Every third-party action is referenced by its full commit SHA, with the version in a comment, for example `actions/checkout@3d3c42e... # v7.0.1`. A tag like `v7` can be moved to different code at any time; a commit SHA cannot. Dependabot updates the SHA and the comment together.
+
+### Dependabot
+
+`.github/dependabot.yml` checks for new versions once a week:
+
+| Ecosystem | Folder | Commit / PR prefix |
+|---|---|---|
+| Maven | `/backend` | `chore(deps)` |
+| GitHub Actions | `/` (the workflow files) | `ci(deps)` |
+
+Minor and patch updates of one ecosystem come together in one PR; a major update gets its own PR. At most three Dependabot PRs per ecosystem are open at once. Their PRs run CI like any other, and I merge them the same way. Docker images, pip (AI service) and npm (frontend) are added to the file when those parts of the project exist.
+
 ## Common problems
 
 **`error during connect` / `Cannot connect to the Docker daemon` / `open //./pipe/dockerDesktopLinuxEngine`**

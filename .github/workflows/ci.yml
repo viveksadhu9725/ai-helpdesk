@@ -1,0 +1,120 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Least privilege by default. A job that needs more asks for it explicitly.
+permissions:
+  contents: read
+
+# One run per branch or PR. A new push to a PR cancels the outdated run;
+# runs on main are never cancelled, so every merge gets a full result.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # Decides which parts of the monorepo a PR touches, so unrelated jobs are skipped.
+  # On main every job runs, so the badge always reflects a full build of the merged code.
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read # paths-filter lists the PR's files through the REST API
+    outputs:
+      backend: ${{ github.event_name == 'push' || steps.filter.outputs.backend == 'true' }}
+      # ai-service: (added with the ai-service job, H-022)
+      # frontend: (added with the frontend job, H-032)
+    steps:
+      - name: Filter changed paths
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+              - 'docker-compose.yml'
+              - '.github/workflows/**'
+            # ai-service (H-022):
+            #   - 'ai-service/**'
+            #   - '.github/workflows/**'
+            # frontend (H-032):
+            #   - 'frontend/**'
+            #   - '.github/workflows/**'
+
+  backend:
+    name: Backend (Maven verify)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Temurin 21 with Maven cache
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+          cache-dependency-path: backend/pom.xml
+
+      # Compiles, runs unit and integration tests and builds the jar.
+      # Integration tests start PostgreSQL with Testcontainers on the runner's own Docker.
+      - name: Build and test
+        run: ./mvnw -B verify
+
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-test-reports
+          path: backend/target/surefire-reports/
+          retention-days: 7
+
+      - name: Upload coverage report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: backend-coverage
+          path: backend/target/site/jacoco/
+          retention-days: 7
+
+  # ai-service job (H-022): uv sync, ruff check, ruff format --check, pytest.
+  #   needs: changes, if: needs.changes.outputs.ai-service == 'true'; then add it to ci-ok's needs.
+
+  # frontend job (H-032): npm ci, lint, vitest run, build.
+  #   needs: changes, if: needs.changes.outputs.frontend == 'true'; then add it to ci-ok's needs.
+
+  # The single required status check for main. It passes when every job it needs
+  # either succeeded or was skipped by the path filter, and fails otherwise.
+  # New jobs only have to be added to `needs`; branch protection never changes.
+  ci-ok:
+    name: ci-ok
+    if: always()
+    needs: [changes, backend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check job results
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "Job results: $RESULTS"
+          for result in $RESULTS; do
+            case "$result" in
+              success|skipped) ;;
+              *) echo "::error::A required job ended with '$result'"; exit 1 ;;
+            esac
+          done
+          echo "All required jobs passed or were skipped."

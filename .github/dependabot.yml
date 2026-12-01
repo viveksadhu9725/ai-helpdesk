@@ -1,0 +1,40 @@
+# Weekly dependency updates. Minor and patch updates of one ecosystem arrive
+# together in a single PR; major updates come as separate PRs so they can be
+# reviewed on their own. Docker, pip and npm are added when those parts exist.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /backend
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: chore(deps)
+    labels:
+      - type:chore
+      - area:backend
+    groups:
+      maven-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: ci(deps)
+    labels:
+      - type:chore
+      - area:infra
+    groups:
+      actions-minor-and-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch

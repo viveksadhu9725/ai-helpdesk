@@ -26,7 +26,8 @@ public record JwtProperties(String secret, Duration accessTtl) {
 	static final int MIN_SECRET_BYTES = 32;
 
 	private static final String HOW_TO_GENERATE = " Generate one with: openssl rand -base64 64 "
-			+ "(PowerShell: [Convert]::ToBase64String([Security.Cryptography.RandomNumberGenerator]::GetBytes(64)))";
+			+ "(PowerShell: $b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create()"
+			+ ".GetBytes($b); [Convert]::ToBase64String($b))";
 
 	public JwtProperties {
 		decode(secret);

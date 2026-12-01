@@ -42,10 +42,10 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [ ] Swappable LLM provider: Gemini, Ollama or a deterministic fake for tests
 
 ### Platform
-- [ ] OpenAPI docs with Swagger UI
+- [x] OpenAPI docs with Swagger UI
 - [ ] React web app for customers, agents and admins
 - [ ] Docker images and docker compose for local development
-- [ ] CI on GitHub Actions
+- [x] CI on GitHub Actions
 - [ ] Live deployment
 
 ## Tech stack

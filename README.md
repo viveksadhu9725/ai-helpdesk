@@ -51,8 +51,8 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 
 | Area | Choice |
 |---|---|
-| Backend | Java 21, Spring Boot 4.0 (Web MVC, Security, Data JPA, Validation, Mail, Actuator), Flyway, springdoc-openapi 3 |
-| MCP | Spring AI 2 MCP server |
+| Backend | Java 21, Spring Boot 4.2 (Web MVC, Security, Data JPA, Validation, Mail, Actuator), Flyway, springdoc-openapi 3.2 |
+| MCP | Spring AI 2.1 MCP server |
 | Database | PostgreSQL 17 + pgvector 0.8 |
 | AI service | Python 3.12, FastAPI, Pydantic v2, psycopg 3, Gemini (`google-genai`) / Ollama |
 | Frontend | React, TypeScript, Vite, Tailwind CSS, React Router, TanStack Query, Recharts |

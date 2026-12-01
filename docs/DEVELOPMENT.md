@@ -141,7 +141,7 @@ cd backend
 .\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev"
 ```
 
-The first run downloads Maven and all dependencies, which takes a few minutes. The app is ready when the log says `Started HelpdeskApplication`. Stop it with **Ctrl+C**.
+The first run downloads Maven and all dependencies, which takes a few minutes. The app is ready when the log says `Started HelpdeskApplication`. Stop it with **Ctrl+C**. The app shuts down cleanly (`Graceful shutdown complete`); after that, Windows may ask `Terminate batch job (Y/N)?` because `mvnw.cmd` is a batch file. Answer `Y`.
 
 On startup, Flyway applies any new database migrations from `backend/src/main/resources/db/migration/`. The log shows lines like `Successfully applied 1 migration to schema "public"`.
 
@@ -303,6 +303,9 @@ Another backend is still running, maybe in another terminal. Stop it with Ctrl+C
 ```powershell
 Get-NetTCPConnection -LocalPort 8080 -State Listen | Select-Object LocalPort, OwningProcess, @{n='Process';e={(Get-Process -Id $_.OwningProcess).ProcessName}}
 ```
+
+**`[WARNING] Could not transfer metadata ... HTTP Status: 401`** during a Maven build
+Harmless. Flyway's Maven files list two extra repositories (`flyway-community-db-support` on GitHub Packages and Redgate's `MavenFeed`) that need a login. Maven tries to read an index file from them, gets `401 Unauthorized` and carries on with Maven Central, where every dependency of this project lives. The build result is not affected.
 
 **Backend tests fail with `Could not find a valid Docker environment`**
 Testcontainers needs Docker. Start Docker Desktop and run the tests again.

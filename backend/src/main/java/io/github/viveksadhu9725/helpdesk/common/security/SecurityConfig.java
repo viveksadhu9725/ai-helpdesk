@@ -40,6 +40,10 @@ public class SecurityConfig {
 	 * authenticated by the refresh-token cookie instead of an access token, so that they still
 	 * work after the access token has expired.
 	 */
+	/** Readable by every signed-in user with GET; any other method needs the admin role. */
+	private static final String[] CONFIGURATION_READS = { "/api/v1/categories", "/api/v1/categories/**",
+			"/api/v1/sla-policies", "/api/v1/sla-policies/**" };
+
 	private static final RequestMatcher PUBLIC_AUTH_ENDPOINTS = new OrRequestMatcher(
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/register"),
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login"),
@@ -69,6 +73,11 @@ public class SecurityConfig {
 				// User admin. Checked here, before the body is read, so other roles get a 403 and
 				// never a validation error. The controller's @PreAuthorize checks again.
 				.requestMatchers("/api/v1/users", "/api/v1/users/**").hasRole("ADMIN")
+				// Configuration: everyone signed in reads categories and SLA policies; only admins
+				// change them. Settings are admin-only, reads included.
+				.requestMatchers(HttpMethod.GET, CONFIGURATION_READS).authenticated()
+				.requestMatchers(CONFIGURATION_READS).hasRole("ADMIN")
+				.requestMatchers("/api/v1/settings", "/api/v1/settings/**").hasRole("ADMIN")
 				.anyRequest().authenticated())
 			.oauth2ResourceServer(resourceServer -> resourceServer
 				.bearerTokenResolver(bearerTokenResolver())

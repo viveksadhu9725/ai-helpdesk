@@ -4,6 +4,13 @@ spring:
   main:
     banner-mode: off
 
+# Tests never seed an admin from the developer's shell (ADMIN_EMAIL / ADMIN_PASSWORD).
+# Tests that need an admin create one themselves.
+helpdesk:
+  admin:
+    email: ""
+    password: ""
+
 logging:
   level:
     # Container start-up details are only useful when something goes wrong.

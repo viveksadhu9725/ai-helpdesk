@@ -119,6 +119,20 @@ class InitialAdminSeederTest {
 		assertThat(output).contains("WARN").contains("already belongs to an account");
 	}
 
+	@Test
+	void doesNotReactivateADeactivatedAdminWithTheAdminEmail() {
+		var retired = new User("admin@example.com", OTHER_HASH, "Retired Admin", Role.ADMIN);
+		retired.deactivate();
+		users.saveAndFlush(retired);
+
+		var outcome = seeder("admin@example.com", ADMIN_PASSWORD).seed();
+
+		assertThat(outcome).isEqualTo(Outcome.EMAIL_TAKEN);
+		var account = users.findByEmail("admin@example.com").orElseThrow();
+		assertThat(account.isActive()).isFalse();
+		assertThat(account.getPasswordHash()).isEqualTo(OTHER_HASH);
+	}
+
 	private InitialAdminSeeder seeder(String email, String password) {
 		return new InitialAdminSeeder(users, encoder, new PasswordPolicy(), new AdminProperties(email, password));
 	}

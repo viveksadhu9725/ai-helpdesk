@@ -135,6 +135,10 @@
 						<goals>
 							<goal>build-info</goal>
 						</goals>
+						<configuration>
+							<!-- Reproducible builds pin the timestamp to 1980, which would look like a real build time. -->
+							<time>off</time>
+						</configuration>
 					</execution>
 				</executions>
 			</plugin>

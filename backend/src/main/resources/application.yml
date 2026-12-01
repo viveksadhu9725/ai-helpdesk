@@ -48,8 +48,12 @@ management:
     build:
       enabled: true
 
+# API docs are on in every profile, production included: the deployment is a public demo.
+# Setting enabled explicitly documents that choice (and silences springdoc's startup warning).
 springdoc:
   api-docs:
+    enabled: true
     path: /v3/api-docs
   swagger-ui:
+    enabled: true
     path: /swagger-ui.html

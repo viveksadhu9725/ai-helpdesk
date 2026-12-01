@@ -32,6 +32,8 @@ import org.springframework.transaction.support.TransactionCallback;
 import org.springframework.transaction.support.TransactionOperations;
 
 import io.github.viveksadhu9725.helpdesk.MutableClock;
+import io.github.viveksadhu9725.helpdesk.auth.RefreshTokenService.IssuedRefreshToken;
+import io.github.viveksadhu9725.helpdesk.auth.RefreshTokenService.Rotation;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.RegisterRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ConflictException;
@@ -85,18 +87,24 @@ class AuthServiceTest {
 		}
 	};
 
+	private static final IssuedRefreshToken REFRESH_TOKEN = new IssuedRefreshToken("refresh-value",
+			NOW.plus(Duration.ofDays(7)));
+
+	private final RefreshTokenService refreshTokens = mock(RefreshTokenService.class);
+
 	private AuthService service;
 
 	@BeforeEach
 	void setUp() {
 		service = new AuthService(users, encoder, new PasswordPolicy(), jwtService, new LoginRateLimiter(clock), clock,
-				transactions);
+				transactions, refreshTokens);
+		when(refreshTokens.issue(any(User.class))).thenReturn(REFRESH_TOKEN);
 		when(users.saveAndFlush(any(User.class))).thenAnswer(invocation -> withId(invocation.getArgument(0), 7L));
 	}
 
 	@Test
 	void registerCreatesACustomerWithNormalizedEmailAndHashedPassword() {
-		var response = service.register(new RegisterRequest(" Asha@Example.COM ", PASSWORD, "Asha Rao"));
+		var response = service.register(new RegisterRequest(" Asha@Example.COM ", PASSWORD, "Asha Rao")).response();
 
 		verify(users).saveAndFlush(argThat(user -> user.getEmail().equals("asha@example.com")
 				&& user.getRole() == Role.CUSTOMER && user.isActive() && user.getFullName().equals("Asha Rao")
@@ -108,7 +116,7 @@ class AuthServiceTest {
 
 	@Test
 	void registerReturnsABearerTokenForTheNewUser() {
-		var response = service.register(new RegisterRequest("asha@example.com", PASSWORD, "Asha Rao"));
+		var response = service.register(new RegisterRequest("asha@example.com", PASSWORD, "Asha Rao")).response();
 
 		assertThat(response.tokenType()).isEqualTo("Bearer");
 		assertThat(response.expiresIn()).isEqualTo(900);
@@ -160,7 +168,7 @@ class AuthServiceTest {
 	void loginReturnsATokenAndRecordsTheLoginTime() {
 		var user = existingUser("asha@example.com", PASSWORD, true);
 
-		var response = service.login(new LoginRequest(" ASHA@example.com", PASSWORD), IP);
+		var response = service.login(new LoginRequest(" ASHA@example.com", PASSWORD), IP).response();
 
 		assertThat(response.user().id()).isEqualTo(7L);
 		assertThat(response.accessToken()).isNotBlank();
@@ -254,6 +262,55 @@ class AuthServiceTest {
 
 		assertThat(ex.retryAfterSeconds()).isEqualTo(50);
 		verifyNoInteractions(users);
+	}
+
+	@Test
+	void registerStartsARefreshTokenSessionForTheNewUser() {
+		var session = service.register(new RegisterRequest("asha@example.com", PASSWORD, "Asha Rao"));
+
+		assertThat(session.refreshToken()).isSameAs(REFRESH_TOKEN);
+		verify(refreshTokens).issue(argThat(user -> user.getId() == 7L));
+	}
+
+	@Test
+	void loginStartsARefreshTokenSession() {
+		var user = existingUser("asha@example.com", PASSWORD, true);
+
+		var session = service.login(new LoginRequest("asha@example.com", PASSWORD), IP);
+
+		assertThat(session.refreshToken()).isSameAs(REFRESH_TOKEN);
+		verify(refreshTokens).issue(user);
+	}
+
+	@Test
+	void failedLoginStartsNoSession() {
+		existingUser("asha@example.com", PASSWORD, true);
+
+		assertThatExceptionOfType(UnauthorizedException.class)
+			.isThrownBy(() -> service.login(new LoginRequest("asha@example.com", "Wrong-pass-2026"), IP));
+		verifyNoInteractions(refreshTokens);
+	}
+
+	@Test
+	void refreshIssuesAnAccessTokenForTheTokenOwnerAndReturnsTheNextRefreshToken() {
+		var user = withId(new User("asha@example.com", "hash", "Asha Rao", Role.AGENT), 7L);
+		var next = new IssuedRefreshToken("next-value", NOW.plus(Duration.ofDays(7)));
+		when(refreshTokens.rotate("refresh-value")).thenReturn(new Rotation(user, next));
+
+		var session = service.refresh("refresh-value");
+
+		assertThat(session.refreshToken()).isSameAs(next);
+		assertThat(session.response().user().id()).isEqualTo(7L);
+		var jwt = new JwtConfig().jwtDecoder(jwtProperties, clock).decode(session.response().accessToken());
+		assertThat(jwt.getSubject()).isEqualTo("7");
+		assertThat(jwt.getClaimAsString("role")).isEqualTo("AGENT");
+	}
+
+	@Test
+	void logoutEndsTheRefreshTokenSession() {
+		service.logout("refresh-value");
+
+		verify(refreshTokens).logout("refresh-value");
 	}
 
 	@Test

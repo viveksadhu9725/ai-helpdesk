@@ -35,18 +35,25 @@ public class SecurityConfig {
 	private static final String[] API_DOCS = { "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui/**",
 			"/swagger-ui.html" };
 
-	/** Sign-up and login: public, and they are how a client gets a token in the first place. */
+	/**
+	 * Sign-up and login are how a client gets a token in the first place. Refresh and logout are
+	 * authenticated by the refresh-token cookie instead of an access token, so that they still
+	 * work after the access token has expired.
+	 */
 	private static final RequestMatcher PUBLIC_AUTH_ENDPOINTS = new OrRequestMatcher(
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/register"),
-			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login"));
+			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login"),
+			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
+			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/logout"));
 
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http,
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) throws Exception {
 		ProblemDetailSecurityHandler problemHandler = new ProblemDetailSecurityHandler(exceptionResolver);
 		http
-			// Tokens travel in a header that browsers never add on their own, so a cross-site
-			// request can't carry them and CSRF tokens would protect nothing (see DECISIONS).
+			// Access tokens travel in a header that browsers never add on their own, so a cross-site
+			// request can't carry them. The one cookie (refresh token) is SameSite=Strict, and its
+			// endpoints also require a custom header (see AuthController and DECISIONS).
 			.csrf(csrf -> csrf.disable())
 			.sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
 			.formLogin(form -> form.disable())
@@ -72,9 +79,9 @@ public class SecurityConfig {
 	}
 
 	/**
-	 * Reads the token from the {@code Authorization} header, except on sign-up and login. The
-	 * bearer filter runs before the URL rules, so without this a client that still sends its
-	 * expired token would get a 401 from the very endpoints that give it a new one.
+	 * Reads the token from the {@code Authorization} header, except on the public auth endpoints.
+	 * The bearer filter runs before the URL rules, so without this a client that still sends its
+	 * expired token would get a 401 from the very endpoints that give it a new one or log it out.
 	 */
 	static BearerTokenResolver bearerTokenResolver() {
 		DefaultBearerTokenResolver headerResolver = new DefaultBearerTokenResolver();

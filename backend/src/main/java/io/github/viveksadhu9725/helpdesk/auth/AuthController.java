@@ -1,22 +1,28 @@
 package io.github.viveksadhu9725.helpdesk.auth;
 
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.RegisterRequest;
+import io.github.viveksadhu9725.helpdesk.common.error.ForbiddenException;
 import io.github.viveksadhu9725.helpdesk.user.dto.UserResponse;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -26,41 +32,59 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 /**
- * Sign-up, login and the current user. Sign-up and login return {@code ResponseEntity} so the
- * refresh-token cookie can be added to the same responses later.
+ * Sign-up, login, refresh, logout and the current user.
+ *
+ * <p>Sign-up, login and refresh return the access token in the body and the refresh token in an
+ * HttpOnly cookie (see {@link RefreshTokenCookies}), which page scripts can't read.
  */
 @RestController
 @RequestMapping("/api/v1/auth")
-@Tag(name = "Authentication", description = "Sign up, log in and get the current user")
+@Tag(name = "Authentication", description = "Sign up, log in, refresh the session, log out and get the current user")
 public class AuthController {
+
+	/**
+	 * Refresh and logout are authenticated by the cookie alone, which a browser attaches by itself.
+	 * They also require this header: a cross-site HTML form can't set custom headers, and a
+	 * cross-site script can only send one after a CORS check this API never allows.
+	 */
+	static final String REQUESTED_WITH_HEADER = "X-Requested-With";
+
+	static final String REQUESTED_WITH_VALUE = "helpdesk";
+
+	static final String MISSING_HEADER = "This request must include the header X-Requested-With: helpdesk";
 
 	/** Error responses are documented as RFC 9457 problem details, not as the success type. */
 	private static final String PROBLEM_JSON = MediaType.APPLICATION_PROBLEM_JSON_VALUE;
 
 	private final AuthService authService;
 
-	public AuthController(AuthService authService) {
+	private final RefreshTokenCookies cookies;
+
+	public AuthController(AuthService authService, RefreshTokenCookies cookies) {
 		this.authService = authService;
+		this.cookies = cookies;
 	}
 
 	@PostMapping("/register")
 	@SecurityRequirements
 	@Operation(summary = "Create a customer account",
-			description = "Creates an active CUSTOMER and signs it in. Returns a 15-minute access token.")
-	@ApiResponse(responseCode = "201", description = "Account created")
+			description = "Creates an active CUSTOMER and signs it in. Returns a 15-minute access token and "
+					+ "sets the refresh-token cookie.")
+	@ApiResponse(responseCode = "201", description = "Account created; Set-Cookie carries the refresh token")
 	@ApiResponse(responseCode = "400", description = "Invalid fields (VALIDATION_FAILED, with an errors list)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "409", description = "The email is already registered (CONFLICT)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public ResponseEntity<AuthResponse> register(@Valid @RequestBody RegisterRequest request) {
-		return ResponseEntity.status(HttpStatus.CREATED).body(authService.register(request));
+		return withRefreshCookie(ResponseEntity.status(HttpStatus.CREATED), authService.register(request));
 	}
 
 	@PostMapping("/login")
 	@SecurityRequirements
 	@Operation(summary = "Log in with email and password",
-			description = "Returns a 15-minute access token. At most 5 attempts per minute per client and email.")
-	@ApiResponse(responseCode = "200", description = "Logged in")
+			description = "Returns a 15-minute access token and sets the refresh-token cookie. "
+					+ "At most 5 attempts per minute per client and email.")
+	@ApiResponse(responseCode = "200", description = "Logged in; Set-Cookie carries the refresh token")
 	@ApiResponse(responseCode = "401", description = "Invalid email or password (UNAUTHORIZED)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "403", description = "The account is disabled (FORBIDDEN)",
@@ -71,7 +95,49 @@ public class AuthController {
 			HttpServletRequest httpRequest) {
 		// The direct peer address. Behind a reverse proxy this needs forwarded-header support
 		// configured at deploy time, or every client would share the proxy's address.
-		return ResponseEntity.ok(authService.login(request, httpRequest.getRemoteAddr()));
+		return withRefreshCookie(ResponseEntity.ok(), authService.login(request, httpRequest.getRemoteAddr()));
+	}
+
+	@PostMapping("/refresh")
+	@SecurityRequirements
+	@Operation(summary = "Get a new access token with the refresh-token cookie",
+			description = "Reads the refresh token from the helpdesk_refresh cookie (the browser sends it by "
+					+ "itself) and needs no body or Authorization header. Returns a new 15-minute access token "
+					+ "and replaces the cookie with a new refresh token: each one works only once.")
+	@ApiResponse(responseCode = "200", description = "New access token; Set-Cookie carries the next refresh token")
+	@ApiResponse(responseCode = "401",
+			description = "Missing, unknown, expired, revoked or reused refresh token (UNAUTHORIZED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "403", description = "The X-Requested-With: helpdesk header is missing (FORBIDDEN)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public ResponseEntity<AuthResponse> refresh(
+			@Parameter(in = ParameterIn.HEADER, required = true, example = REQUESTED_WITH_VALUE,
+					description = "Must be \"helpdesk\"") @RequestHeader(name = REQUESTED_WITH_HEADER,
+							required = false) String requestedWith,
+			@Parameter(hidden = true) @CookieValue(name = RefreshTokenCookies.NAME,
+					required = false) String refreshToken) {
+		requireRequestedWithHeader(requestedWith);
+		return withRefreshCookie(ResponseEntity.ok(), authService.refresh(refreshToken));
+	}
+
+	@PostMapping("/logout")
+	@SecurityRequirements
+	@Operation(summary = "Log out",
+			description = "Revokes the session of the refresh-token cookie and clears the cookie. Works without "
+					+ "an access token, or with an expired one, and succeeds even when there is no session. "
+					+ "The client must also forget its access token.")
+	@ApiResponse(responseCode = "204", description = "Logged out; Set-Cookie clears the cookie")
+	@ApiResponse(responseCode = "403", description = "The X-Requested-With: helpdesk header is missing (FORBIDDEN)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public ResponseEntity<Void> logout(
+			@Parameter(in = ParameterIn.HEADER, required = true, example = REQUESTED_WITH_VALUE,
+					description = "Must be \"helpdesk\"") @RequestHeader(name = REQUESTED_WITH_HEADER,
+							required = false) String requestedWith,
+			@Parameter(hidden = true) @CookieValue(name = RefreshTokenCookies.NAME,
+					required = false) String refreshToken) {
+		requireRequestedWithHeader(requestedWith);
+		authService.logout(refreshToken);
+		return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookies.clear().toString()).build();
 	}
 
 	@GetMapping("/me")
@@ -82,6 +148,18 @@ public class AuthController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public UserResponse me(@AuthenticationPrincipal Jwt jwt) {
 		return authService.currentUser(jwt.getSubject());
+	}
+
+	private ResponseEntity<AuthResponse> withRefreshCookie(ResponseEntity.BodyBuilder response, AuthSession session) {
+		return response.header(HttpHeaders.SET_COOKIE, cookies.create(session.refreshToken()).toString())
+			.body(session.response());
+	}
+
+	/** Checked before the cookie is even looked at, so a forged request never touches a session. */
+	private static void requireRequestedWithHeader(String value) {
+		if (!REQUESTED_WITH_VALUE.equals(value)) {
+			throw new ForbiddenException(MISSING_HEADER);
+		}
 	}
 
 }

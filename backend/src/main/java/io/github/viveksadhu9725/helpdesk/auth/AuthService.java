@@ -32,7 +32,7 @@ import io.github.viveksadhu9725.helpdesk.user.UserMapper;
 import io.github.viveksadhu9725.helpdesk.user.UserRepository;
 import io.github.viveksadhu9725.helpdesk.user.dto.UserResponse;
 
-/** Sign-up, login and "who am I". */
+/** Sign-up, login, refresh, logout and "who am I". */
 @Service
 public class AuthService {
 
@@ -65,6 +65,8 @@ public class AuthService {
 
 	private final TransactionOperations transactions;
 
+	private final RefreshTokenService refreshTokens;
+
 	/**
 	 * A real BCrypt hash of a random value, made with the same encoder and strength as user
 	 * passwords. Logins for unknown emails are checked against it, so they take as long as logins
@@ -73,7 +75,8 @@ public class AuthService {
 	private final String dummyHash;
 
 	public AuthService(UserRepository users, PasswordEncoder passwordEncoder, PasswordPolicy passwordPolicy,
-			JwtService jwtService, LoginRateLimiter rateLimiter, Clock clock, TransactionOperations transactions) {
+			JwtService jwtService, LoginRateLimiter rateLimiter, Clock clock, TransactionOperations transactions,
+			RefreshTokenService refreshTokens) {
 		this.users = users;
 		this.passwordEncoder = passwordEncoder;
 		this.passwordPolicy = passwordPolicy;
@@ -81,18 +84,20 @@ public class AuthService {
 		this.rateLimiter = rateLimiter;
 		this.clock = clock;
 		this.transactions = transactions;
+		this.refreshTokens = refreshTokens;
 		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
 	/**
-	 * Creates an active CUSTOMER account and signs it in. Agents and admins are never created here.
+	 * Creates an active CUSTOMER account and signs it in: an access token plus the first refresh
+	 * token of a new session. Agents and admins are never created here.
 	 *
 	 * @throws RequestValidationException if the password breaks the {@link PasswordPolicy}
 	 * @throws ConflictException if the (normalized) email is already registered
 	 */
 	// No surrounding transaction, like login: the one write is a single atomic insert, and the
 	// BCrypt hash should not be computed while holding a database connection.
-	public AuthResponse register(RegisterRequest request) {
+	public AuthSession register(RegisterRequest request) {
 		List<FieldViolation> passwordErrors = passwordPolicy.violations(request.password())
 			.stream()
 			.map(message -> new FieldViolation("password", message))
@@ -118,11 +123,12 @@ public class AuthService {
 			throw ex;
 		}
 		log.info("Registered customer {}", user.getId());
-		return AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user));
+		return startSession(user);
 	}
 
 	/**
-	 * Checks the email and password and returns a new access token.
+	 * Checks the email and password and returns a new access token and the first refresh token of
+	 * a new session.
 	 *
 	 * <p>Rules, in order:
 	 * <ol>
@@ -133,7 +139,7 @@ public class AuthService {
 	 * which emails have accounts;</li>
 	 * <li>right password but disabled account: 403. Only someone who knows the password learns
 	 * that the account exists;</li>
-	 * <li>otherwise the login time is recorded and a token is issued.</li>
+	 * <li>otherwise the login time is recorded and the tokens are issued.</li>
 	 * </ol>
 	 *
 	 * <p>Not {@code @Transactional} on purpose: a BCrypt check takes a few hundred milliseconds,
@@ -143,7 +149,7 @@ public class AuthService {
 	 *
 	 * @param clientIp the caller's address, part of the rate-limit key
 	 */
-	public AuthResponse login(LoginRequest request, String clientIp) {
+	public AuthSession login(LoginRequest request, String clientIp) {
 		String email = EmailNormalizer.normalize(request.email());
 		LoginRateLimiter.Decision decision = rateLimiter.tryAcquire(clientIp, email);
 		if (!decision.allowed()) {
@@ -166,7 +172,29 @@ public class AuthService {
 			throw new ForbiddenException(ACCOUNT_DISABLED);
 		}
 		recordLogin(user.getId(), clock.instant());
-		return AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user));
+		return startSession(user);
+	}
+
+	/**
+	 * Swaps a refresh token for a new access token and the next refresh token. The rules (rotation,
+	 * reuse detection, disabled users) are in {@link RefreshTokenService#rotate}.
+	 *
+	 * @throws UnauthorizedException "Session expired, please sign in again" in every failure case
+	 */
+	public AuthSession refresh(String rawRefreshToken) {
+		RefreshTokenService.Rotation rotation = refreshTokens.rotate(rawRefreshToken);
+		User user = rotation.user();
+		return new AuthSession(AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user)),
+				rotation.token());
+	}
+
+	/**
+	 * Ends the session of the given refresh token. Never fails for a missing or unknown token. The
+	 * access token the client holds stays valid until it expires (at most 15 minutes), which is why
+	 * the client must also forget it.
+	 */
+	public void logout(String rawRefreshToken) {
+		refreshTokens.logout(rawRefreshToken);
 	}
 
 	/**
@@ -182,6 +210,11 @@ public class AuthService {
 			.filter(User::isActive)
 			.map(UserMapper::toResponse)
 			.orElseThrow(() -> new UnauthorizedException(SESSION_INVALID));
+	}
+
+	private AuthSession startSession(User user) {
+		AuthResponse response = AuthResponse.of(jwtService.issueAccessToken(user), UserMapper.toResponse(user));
+		return new AuthSession(response, refreshTokens.issue(user));
 	}
 
 	private void recordLogin(Long userId, Instant at) {

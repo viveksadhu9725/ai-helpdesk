@@ -13,6 +13,15 @@ updates:
     labels:
       - type:chore
       - area:backend
+    # A new Spring Boot line (4.2 -> 4.3, or 5.0) changes Spring Framework, Hibernate,
+    # Flyway and friends all at once, and libraries such as springdoc must move to their
+    # matching line. I upgrade the line on purpose, in its own branch, after reading the
+    # release notes. Patch releases (bug and security fixes) still arrive automatically.
+    ignore:
+      - dependency-name: org.springframework.boot:spring-boot-starter-parent
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major
     groups:
       maven-minor-and-patch:
         patterns:

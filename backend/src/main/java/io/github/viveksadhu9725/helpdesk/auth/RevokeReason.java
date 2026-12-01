@@ -13,6 +13,12 @@ public enum RevokeReason {
 	REUSE_DETECTED,
 
 	/** The user was disabled while the token was still valid. */
-	USER_DISABLED
+	USER_DISABLED,
+
+	/** An admin changed the user's role, so the user signs in again and gets a token with the new role. */
+	ROLE_CHANGED,
+
+	/** The user changed their password; every other session of theirs ends. */
+	PASSWORD_CHANGED
 
 }

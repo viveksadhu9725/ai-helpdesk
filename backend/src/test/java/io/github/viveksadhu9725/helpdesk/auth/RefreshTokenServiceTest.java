@@ -300,6 +300,69 @@ class RefreshTokenServiceTest {
 		assertThat(service.deleteExpired()).isEqualTo(3);
 	}
 
+	@Test
+	void endingAllSessionsLocksTheUsersTokensBeforeRevokingThem() {
+		when(tokens.revokeActiveForUser(7L, null, NOW, RevokeReason.ROLE_CHANGED)).thenReturn(2);
+
+		int revoked = service.endAllSessions(7L, RevokeReason.ROLE_CHANGED);
+
+		assertThat(revoked).isEqualTo(2);
+		var order = inOrder(tokens);
+		order.verify(tokens).lockUsableForUser(7L, NOW);
+		order.verify(tokens).revokeActiveForUser(7L, null, NOW, RevokeReason.ROLE_CHANGED);
+	}
+
+	@Test
+	void endingOtherSessionsKeepsTheFamilyOfTheCurrentToken() {
+		RefreshToken current = known("current", user, NOW.plus(TTL));
+
+		service.endOtherSessions(7L, "current", RevokeReason.PASSWORD_CHANGED);
+
+		var order = inOrder(tokens);
+		order.verify(tokens).lockUsableForUser(7L, NOW);
+		order.verify(tokens).revokeActiveForUser(7L, current.getFamilyId(), NOW, RevokeReason.PASSWORD_CHANGED);
+	}
+
+	@ParameterizedTest
+	@NullAndEmptySource
+	@ValueSource(strings = "unknown")
+	void endingOtherSessionsWithoutAKnownCurrentTokenEndsThemAll(String rawToken) {
+		service.endOtherSessions(7L, rawToken, RevokeReason.PASSWORD_CHANGED);
+
+		verify(tokens).revokeActiveForUser(7L, null, NOW, RevokeReason.PASSWORD_CHANGED);
+	}
+
+	@Test
+	void endingOtherSessionsDoesNotKeepAnotherUsersFamily() {
+		User someoneElse = new User("ravi@example.com", "hash", "Ravi Kumar", Role.CUSTOMER);
+		ReflectionTestUtils.setField(someoneElse, "id", 8L);
+		known("theirs", someoneElse, NOW.plus(TTL));
+
+		service.endOtherSessions(7L, "theirs", RevokeReason.PASSWORD_CHANGED);
+
+		verify(tokens).revokeActiveForUser(7L, null, NOW, RevokeReason.PASSWORD_CHANGED);
+	}
+
+	@Test
+	void endingOtherSessionsDoesNotKeepTheFamilyOfAnUnusableToken() {
+		RefreshToken revoked = known("rotated", user, NOW.plus(TTL));
+		revoked.revoke(NOW, RevokeReason.ROTATED);
+		known("expired", user, NOW);
+
+		service.endOtherSessions(7L, "rotated", RevokeReason.PASSWORD_CHANGED);
+		service.endOtherSessions(7L, "expired", RevokeReason.PASSWORD_CHANGED);
+
+		verify(tokens, org.mockito.Mockito.times(2)).revokeActiveForUser(7L, null, NOW, RevokeReason.PASSWORD_CHANGED);
+	}
+
+	/** A token the plain (unlocked) lookup finds. */
+	private RefreshToken known(String rawToken, User owner, Instant expiresAt) {
+		RefreshToken token = new RefreshToken(owner, RefreshTokenService.hash(rawToken), UUID.randomUUID(), expiresAt,
+				NOW);
+		when(tokens.findByTokenHash(RefreshTokenService.hash(rawToken))).thenReturn(Optional.of(token));
+		return token;
+	}
+
 	private RefreshToken stored(String rawToken, Instant expiresAt) {
 		RefreshToken token = new RefreshToken(user, RefreshTokenService.hash(rawToken), UUID.randomUUID(), expiresAt,
 				NOW);

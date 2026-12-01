@@ -85,6 +85,52 @@ class RefreshTokenRepositoryTest {
 	}
 
 	@Test
+	void revokingAllOfAUsersTokensLeavesOtherUsersAndDeadTokensAlone() {
+		RefreshToken first = tokens.save(token(UUID.randomUUID(), NOW.plus(TTL)));
+		RefreshToken second = tokens.save(token(UUID.randomUUID(), NOW.plus(TTL)));
+		RefreshToken expired = tokens.save(token(UUID.randomUUID(), NOW.minusSeconds(1)));
+		RefreshToken loggedOut = token(UUID.randomUUID(), NOW.plus(TTL));
+		loggedOut.revoke(NOW.minusSeconds(60), RevokeReason.LOGOUT);
+		tokens.save(loggedOut);
+		RefreshToken someoneElses = tokens.save(tokenOf(otherUser(), UUID.randomUUID()));
+		tokens.flush();
+
+		int revoked = tokens.revokeActiveForUser(user.getId(), null, NOW, RevokeReason.ROLE_CHANGED);
+
+		assertThat(revoked).isEqualTo(2);
+		assertThat(reload(first).getRevokeReason()).isEqualTo(RevokeReason.ROLE_CHANGED);
+		assertThat(reload(second).getRevokeReason()).isEqualTo(RevokeReason.ROLE_CHANGED);
+		assertThat(reload(expired).isRevoked()).isFalse();
+		assertThat(reload(loggedOut).getRevokeReason()).isEqualTo(RevokeReason.LOGOUT);
+		assertThat(reload(someoneElses).isRevoked()).isFalse();
+	}
+
+	@Test
+	void revokingAUsersTokensCanKeepOneFamily() {
+		UUID kept = UUID.randomUUID();
+		RefreshToken current = tokens.save(token(kept, NOW.plus(TTL)));
+		RefreshToken otherDevice = tokens.save(token(UUID.randomUUID(), NOW.plus(TTL)));
+		tokens.flush();
+
+		int revoked = tokens.revokeActiveForUser(user.getId(), kept, NOW, RevokeReason.PASSWORD_CHANGED);
+
+		assertThat(revoked).isOne();
+		assertThat(reload(current).isRevoked()).isFalse();
+		assertThat(reload(otherDevice).getRevokeReason()).isEqualTo(RevokeReason.PASSWORD_CHANGED);
+	}
+
+	@Test
+	void locksOnlyTheUsersUsableTokens() {
+		RefreshToken usable = tokens.save(token(UUID.randomUUID(), NOW.plus(TTL)));
+		tokens.save(token(UUID.randomUUID(), NOW.minusSeconds(1)));
+		tokens.save(tokenOf(otherUser(), UUID.randomUUID()));
+		tokens.flush();
+
+		assertThat(tokens.lockUsableForUser(user.getId(), NOW)).extracting(RefreshToken::getId)
+			.containsExactly(usable.getId());
+	}
+
+	@Test
 	void deletesOnlyTokensThatExpiredBeforeTheCutoff() {
 		Instant cutoff = NOW.minus(Duration.ofDays(1));
 		RefreshToken longExpired = tokens.save(token(UUID.randomUUID(), cutoff.minusSeconds(1)));
@@ -127,6 +173,15 @@ class RefreshTokenRepositoryTest {
 
 	private RefreshToken token(UUID family, Instant expiresAt) {
 		return new RefreshToken(user, RefreshTokenService.hash(UUID.randomUUID().toString()), family, expiresAt, NOW);
+	}
+
+	private User otherUser() {
+		return users.save(new User("user-" + UUID.randomUUID() + "@example.com", "hash", "Ravi Kumar", Role.CUSTOMER));
+	}
+
+	private RefreshToken tokenOf(User owner, UUID family) {
+		return new RefreshToken(owner, RefreshTokenService.hash(UUID.randomUUID().toString()), family, NOW.plus(TTL),
+				NOW);
 	}
 
 	private RefreshToken reload(RefreshToken token) {

@@ -2,11 +2,11 @@ package io.github.viveksadhu9725.helpdesk.auth;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.hibernate.exception.ConstraintViolationException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -16,6 +16,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 
 import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
+import io.github.viveksadhu9725.helpdesk.auth.dto.ChangePasswordRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.RegisterRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ConflictException;
@@ -24,6 +25,7 @@ import io.github.viveksadhu9725.helpdesk.common.error.ForbiddenException;
 import io.github.viveksadhu9725.helpdesk.common.error.RateLimitedException;
 import io.github.viveksadhu9725.helpdesk.common.error.RequestValidationException;
 import io.github.viveksadhu9725.helpdesk.common.error.UnauthorizedException;
+import io.github.viveksadhu9725.helpdesk.common.persistence.ConstraintViolations;
 import io.github.viveksadhu9725.helpdesk.user.EmailNormalizer;
 import io.github.viveksadhu9725.helpdesk.user.PasswordPolicy;
 import io.github.viveksadhu9725.helpdesk.user.Role;
@@ -45,6 +47,10 @@ public class AuthService {
 	static final String SESSION_INVALID = "Your session is no longer valid. Please sign in again.";
 
 	static final String TOO_MANY_ATTEMPTS = "Too many login attempts. Please wait and try again.";
+
+	static final String WRONG_CURRENT_PASSWORD = "Current password is incorrect";
+
+	static final String SAME_PASSWORD = "New password must be different from the current password.";
 
 	/** Name of the unique constraint on {@code users.email} (migration V2). */
 	private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
@@ -116,7 +122,7 @@ public class AuthService {
 					new User(email, passwordEncoder.encode(request.password()), request.fullName(), Role.CUSTOMER));
 		}
 		catch (DataIntegrityViolationException ex) {
-			if (violates(ex, EMAIL_UNIQUE_CONSTRAINT)) {
+			if (ConstraintViolations.violates(ex, EMAIL_UNIQUE_CONSTRAINT)) {
 				throw new ConflictException(EMAIL_TAKEN);
 			}
 			// Any other constraint means a bug, not a user mistake: let it become a logged 500.
@@ -171,7 +177,10 @@ public class AuthService {
 		if (!user.isActive()) {
 			throw new ForbiddenException(ACCOUNT_DISABLED);
 		}
-		recordLogin(user.getId(), clock.instant());
+		Instant now = clock.instant();
+		recordLogin(user.getId(), now);
+		// The write ran on its own copy of the user; this one becomes the response.
+		user.recordLogin(now);
 		return startSession(user);
 	}
 
@@ -201,6 +210,74 @@ public class AuthService {
 	 */
 	public void logout(String rawRefreshToken) {
 		refreshTokens.logout(rawRefreshToken);
+	}
+
+	/**
+	 * Changes the signed-in user's password and ends their other sessions.
+	 *
+	 * <p>Rules, in order:
+	 * <ol>
+	 * <li>the new password breaks the {@link PasswordPolicy} or equals the current one: 400 with a
+	 * {@code newPassword} field error. Checked first because it costs nothing and reveals nothing;</li>
+	 * <li>the account no longer exists or is disabled: 401, like {@link #currentUser};</li>
+	 * <li>more than {@value LoginRateLimiter#MAX_ATTEMPTS} attempts in a minute: 429. It shares the
+	 * login limiter, because someone holding a stolen access token could otherwise use this
+	 * endpoint to guess the password;</li>
+	 * <li>wrong current password: 401;</li>
+	 * <li>otherwise the new hash is stored and every other session of the user ends
+	 * ({@code PASSWORD_CHANGED}). The session of {@code rawRefreshToken} stays signed in; without a
+	 * usable refresh token every session ends. Access tokens already issued stay valid until they
+	 * expire.</li>
+	 * </ol>
+	 *
+	 * <p>Like login, the BCrypt work happens outside any transaction (D16). The short write
+	 * transaction locks the user's row and checks that the hash is still the one the current
+	 * password was verified against, so two parallel changes can't both win.
+	 *
+	 * @param rawRefreshToken the caller's refresh-token cookie, or null
+	 * @param clientIp the caller's address, part of the rate-limit key
+	 */
+	public void changePassword(long userId, ChangePasswordRequest request, String rawRefreshToken, String clientIp) {
+		List<FieldViolation> errors = new ArrayList<>(passwordPolicy.violations(request.newPassword())
+			.stream()
+			.map(message -> new FieldViolation("newPassword", message))
+			.toList());
+		if (request.newPassword() != null && request.newPassword().equals(request.currentPassword())) {
+			errors.add(new FieldViolation("newPassword", SAME_PASSWORD));
+		}
+		if (!errors.isEmpty()) {
+			throw new RequestValidationException(errors);
+		}
+		User user = users.findById(userId)
+			.filter(User::isActive)
+			.orElseThrow(() -> new UnauthorizedException(SESSION_INVALID));
+		LoginRateLimiter.Decision decision = rateLimiter.tryAcquire(clientIp, user.getEmail());
+		if (!decision.allowed()) {
+			if (decision.firstRejection()) {
+				log.warn("Password change rate limit reached for user {} from {}", userId, clientIp);
+			}
+			throw new RateLimitedException(TOO_MANY_ATTEMPTS, decision.retryAfter());
+		}
+		String verifiedHash = user.getPasswordHash();
+		if (!passwordEncoder.matches(request.currentPassword(), verifiedHash)) {
+			log.info("Password change refused for user {}: wrong current password", userId);
+			throw new UnauthorizedException(WRONG_CURRENT_PASSWORD);
+		}
+		String newHash = passwordEncoder.encode(request.newPassword());
+		int revoked = transactions.execute(status -> {
+			User locked = users.findByIdForUpdate(userId)
+				.filter(User::isActive)
+				.orElseThrow(() -> new UnauthorizedException(SESSION_INVALID));
+			if (!locked.getPasswordHash().equals(verifiedHash)) {
+				// Changed by a parallel request since we checked it: the current password we
+				// verified is not the current password any more.
+				log.info("Password change refused for user {}: changed by a parallel request", userId);
+				throw new UnauthorizedException(WRONG_CURRENT_PASSWORD);
+			}
+			locked.changePasswordHash(newHash);
+			return refreshTokens.endOtherSessions(userId, rawRefreshToken, RevokeReason.PASSWORD_CHANGED);
+		});
+		log.info("User {} changed their password; revoked {} refresh token(s) of other sessions", userId, revoked);
 	}
 
 	/**
@@ -237,16 +314,6 @@ public class AuthService {
 			log.warn("Rejected a validly signed token whose subject is not a user id");
 			return Optional.empty();
 		}
-	}
-
-	/** Whether the exception was caused by the named database constraint. */
-	private static boolean violates(DataIntegrityViolationException ex, String constraint) {
-		for (Throwable cause = ex; cause != null; cause = cause.getCause()) {
-			if (cause instanceof ConstraintViolationException violation) {
-				return constraint.equalsIgnoreCase(violation.getConstraintName());
-			}
-		}
-		return false;
 	}
 
 }

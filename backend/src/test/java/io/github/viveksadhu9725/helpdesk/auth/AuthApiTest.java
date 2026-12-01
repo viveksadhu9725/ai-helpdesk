@@ -67,6 +67,23 @@ class AuthApiTest {
 	}
 
 	@Test
+	void loginReturnsTheTimeOfThisLoginNotThePreviousOne() {
+		String email = uniqueEmail();
+		register(email, PASSWORD, "Asha Rao");
+
+		var first = login(email, PASSWORD);
+		var second = login(email, PASSWORD);
+
+		Instant stored = users.findByEmail(email).orElseThrow().getLastLoginAt();
+		assertThat(Instant.parse(json.readTree(second.getResponse().getContentAsByteArray())
+			.get("user")
+			.get("lastLoginAt")
+			.asString())).isEqualTo(stored);
+		assertThat(json.readTree(first.getResponse().getContentAsByteArray()).get("user").get("lastLoginAt").isNull())
+			.isFalse();
+	}
+
+	@Test
 	void registerReturnsATokenAndTheNewUser() {
 		String email = uniqueEmail();
 

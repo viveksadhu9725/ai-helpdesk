@@ -143,6 +143,53 @@ public class RefreshTokenService {
 	}
 
 	/**
+	 * Ends every session of the user: all their usable refresh tokens are revoked with the given
+	 * reason. Used when an admin disables a user or changes their role. Access tokens the user
+	 * already holds stay valid until they expire (at most 15 minutes).
+	 *
+	 * <p>Joins the caller's transaction, so the revocation commits or rolls back together with the
+	 * change that caused it.
+	 *
+	 * @return how many tokens were revoked
+	 */
+	@Transactional
+	public int endAllSessions(Long userId, RevokeReason reason) {
+		return revokeForUser(userId, null, reason);
+	}
+
+	/**
+	 * Ends every session of the user except the one the given refresh token belongs to, so the
+	 * device the user is working on stays signed in. Without a usable token of this user (no
+	 * cookie, unknown, expired, revoked, or someone else's) there is no current session to keep,
+	 * and every session ends.
+	 *
+	 * @return how many tokens were revoked
+	 */
+	@Transactional
+	public int endOtherSessions(Long userId, String rawCurrentToken, RevokeReason reason) {
+		Instant now = clock.instant();
+		UUID keep = null;
+		if (rawCurrentToken != null && !rawCurrentToken.isBlank()) {
+			keep = tokens.findByTokenHash(hash(rawCurrentToken))
+				.filter(token -> userId.equals(token.getUser().getId()))
+				.filter(token -> !token.isRevoked() && !token.isExpiredAt(now))
+				.map(RefreshToken::getFamilyId)
+				.orElse(null);
+		}
+		return revokeForUser(userId, keep, reason);
+	}
+
+	/**
+	 * Lock first, then revoke, as in {@link #revokeFamily}: a refresh of this user that is running
+	 * right now finishes first, and the update then also revokes the token it created.
+	 */
+	private int revokeForUser(Long userId, UUID keepFamilyId, RevokeReason reason) {
+		Instant now = clock.instant();
+		tokens.lockUsableForUser(userId, now);
+		return tokens.revokeActiveForUser(userId, keepFamilyId, now, reason);
+	}
+
+	/**
 	 * Deletes tokens that expired more than {@link #CLEANUP_DELAY} ago.
 	 *
 	 * @return how many were deleted

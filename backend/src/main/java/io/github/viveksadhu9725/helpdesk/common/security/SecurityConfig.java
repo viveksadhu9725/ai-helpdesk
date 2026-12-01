@@ -66,6 +66,9 @@ public class SecurityConfig {
 				.requestMatchers(API_DOCS).permitAll()
 				// Servlet error dispatches keep the status of the original failure.
 				.requestMatchers("/error").permitAll()
+				// User admin. Checked here, before the body is read, so other roles get a 403 and
+				// never a validation error. The controller's @PreAuthorize checks again.
+				.requestMatchers("/api/v1/users", "/api/v1/users/**").hasRole("ADMIN")
 				.anyRequest().authenticated())
 			.oauth2ResourceServer(resourceServer -> resourceServer
 				.bearerTokenResolver(bearerTokenResolver())

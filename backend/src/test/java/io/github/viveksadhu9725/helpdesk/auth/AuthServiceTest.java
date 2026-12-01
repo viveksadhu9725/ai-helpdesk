@@ -34,6 +34,7 @@ import org.springframework.transaction.support.TransactionOperations;
 import io.github.viveksadhu9725.helpdesk.MutableClock;
 import io.github.viveksadhu9725.helpdesk.auth.RefreshTokenService.IssuedRefreshToken;
 import io.github.viveksadhu9725.helpdesk.auth.RefreshTokenService.Rotation;
+import io.github.viveksadhu9725.helpdesk.auth.dto.ChangePasswordRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.auth.dto.RegisterRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ConflictException;
@@ -343,6 +344,116 @@ class AuthServiceTest {
 	@Test
 	void currentUserWithANonNumericSubjectIsUnauthorized() {
 		assertThatExceptionOfType(UnauthorizedException.class).isThrownBy(() -> service.currentUser("abc"));
+	}
+
+	// --- change password ---
+
+	private static final String NEW_PASSWORD = "Fresh-pass-2027";
+
+	@Test
+	void changePasswordStoresTheNewHashAndEndsTheOtherSessions() {
+		User user = lockableUser(PASSWORD, true);
+		AtomicBoolean hashedInTransaction = new AtomicBoolean();
+		doAnswer(invocation -> {
+			hashedInTransaction.compareAndSet(false, inTransaction.get());
+			return invocation.callRealMethod();
+		}).when(encoder).encode(any());
+
+		service.changePassword(7L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), "cookie-value", IP);
+
+		assertThat(encoder.matches(NEW_PASSWORD, user.getPasswordHash())).isTrue();
+		assertThat(encoder.matches(PASSWORD, user.getPasswordHash())).isFalse();
+		verify(refreshTokens).endOtherSessions(7L, "cookie-value", RevokeReason.PASSWORD_CHANGED);
+		assertThat(hashedInTransaction).as("BCrypt must run outside the transaction").isFalse();
+	}
+
+	@Test
+	void changePasswordWithoutACookiePassesNoCurrentSession() {
+		lockableUser(PASSWORD, true);
+
+		service.changePassword(7L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), null, IP);
+
+		verify(refreshTokens).endOtherSessions(7L, null, RevokeReason.PASSWORD_CHANGED);
+	}
+
+	@Test
+	void changePasswordWithAWrongCurrentPasswordIsUnauthorizedAndChangesNothing() {
+		User user = lockableUser(PASSWORD, true);
+		String before = user.getPasswordHash();
+
+		assertThatExceptionOfType(UnauthorizedException.class)
+			.isThrownBy(() -> service.changePassword(7L, new ChangePasswordRequest("Wrong-pass-1", NEW_PASSWORD), null,
+					IP))
+			.withMessage(AuthService.WRONG_CURRENT_PASSWORD);
+		assertThat(user.getPasswordHash()).isEqualTo(before);
+		verifyNoInteractions(refreshTokens);
+	}
+
+	@Test
+	void changePasswordRejectsAWeakNewPasswordBeforeCheckingTheCurrentOne() {
+		lockableUser(PASSWORD, true);
+
+		var ex = catchThrowableOfType(RequestValidationException.class,
+				() -> service.changePassword(7L, new ChangePasswordRequest(PASSWORD, "short"), null, IP));
+
+		assertThat(ex.getErrors()).extracting(FieldViolation::field).containsOnly("newPassword");
+		verify(encoder, never()).matches(any(), any());
+	}
+
+	@Test
+	void changePasswordRejectsANewPasswordEqualToTheCurrentOne() {
+		lockableUser(PASSWORD, true);
+
+		var ex = catchThrowableOfType(RequestValidationException.class,
+				() -> service.changePassword(7L, new ChangePasswordRequest(PASSWORD, PASSWORD), null, IP));
+
+		assertThat(ex.getErrors()).containsExactly(new FieldViolation("newPassword", AuthService.SAME_PASSWORD));
+	}
+
+	@Test
+	void changePasswordForADisabledOrMissingUserIsUnauthorized() {
+		lockableUser(PASSWORD, false);
+
+		assertThatExceptionOfType(UnauthorizedException.class)
+			.isThrownBy(() -> service.changePassword(7L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), null, IP))
+			.withMessage(AuthService.SESSION_INVALID);
+		assertThatExceptionOfType(UnauthorizedException.class)
+			.isThrownBy(() -> service.changePassword(8L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), null, IP))
+			.withMessage(AuthService.SESSION_INVALID);
+	}
+
+	@Test
+	void changePasswordSharesTheLoginRateLimit() {
+		lockableUser(PASSWORD, true);
+		for (int i = 0; i < LoginRateLimiter.MAX_ATTEMPTS; i++) {
+			assertThatExceptionOfType(UnauthorizedException.class).isThrownBy(
+					() -> service.changePassword(7L, new ChangePasswordRequest("Wrong-pass-1", NEW_PASSWORD), null, IP));
+		}
+
+		assertThatExceptionOfType(RateLimitedException.class)
+			.isThrownBy(() -> service.changePassword(7L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), null, IP));
+	}
+
+	@Test
+	void changePasswordFailsIfThePasswordChangedWhileTheHashWasComputed() {
+		User user = lockableUser(PASSWORD, true);
+		// Another request changes the password between the check and the write.
+		doAnswer(invocation -> {
+			user.changePasswordHash(encoder.encode("Parallel-pass-1"));
+			return invocation.callRealMethod();
+		}).when(encoder).encode(NEW_PASSWORD);
+
+		assertThatExceptionOfType(UnauthorizedException.class)
+			.isThrownBy(() -> service.changePassword(7L, new ChangePasswordRequest(PASSWORD, NEW_PASSWORD), null, IP))
+			.withMessage(AuthService.WRONG_CURRENT_PASSWORD);
+		assertThat(encoder.matches("Parallel-pass-1", user.getPasswordHash())).isTrue();
+		verifyNoInteractions(refreshTokens);
+	}
+
+	private User lockableUser(String password, boolean active) {
+		User user = existingUser("asha@example.com", password, active);
+		when(users.findByIdForUpdate(7L)).thenReturn(Optional.of(user));
+		return user;
 	}
 
 	private User existingUser(String email, String password, boolean active) {

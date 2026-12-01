@@ -65,6 +65,7 @@ Template:
 - Context: almost every table has `created_at` and `updated_at`. Setting them by hand in each service is easy to forget, and SLA and report logic later depends on these times being right and testable.
 - Decision: entities extend a `@MappedSuperclass` `AuditedEntity` whose fields carry `@CreatedDate` / `@LastModifiedDate` and are filled by Spring Data JPA auditing (`AuditingEntityListener`). `JpaAuditingConfig` enables auditing with `dateTimeProviderRef` pointing at a `DateTimeProvider` that reads the injected `Clock`. `created_at` is mapped `updatable = false`.
 - Why: one source of time for the whole app (D4: UTC `Clock`), so a test can freeze or move time and assert exact timestamps. The auditing config lives in its own class, not on the main application class, so web slice tests don't need JPA.
+- Update (2026-12-02, task H-008): the `Clock` bean now ticks in whole microseconds (`Clock.tick(Clock.systemUTC(), 1 µs)`). PostgreSQL stores `timestamptz` with microsecond precision and rounds anything finer, so a response built from the entity showed `...467879900Z` for a value stored as `...467880Z`. Now the two are always equal.
 - Trade-offs / alternatives: a database default (`DEFAULT now()`) or a trigger would also work, but the time would come from the database server and tests could not control it. Hibernate's `@CreationTimestamp` uses the JVM clock directly. Repository tests run as a `@DataJpaTest` slice (meta-annotation `@RepositoryTest`) with a movable test clock; that is a second cached Spring context with its own PostgreSQL container next to the `@IntegrationTest` one, which costs a few seconds per test run.
 
 ## D9: Emails are normalized in Java and checked by the database (2026-12-01, task H-005)
@@ -143,6 +144,7 @@ Template:
   - The server-side table costs one row per login and refresh, which the cleanup job bounds.
   - If the response to a successful refresh is lost on the network, the client still holds a used token, and the session ends when it retries more than 10 seconds later. That is the price of single-use tokens.
   - Disabling a user does not revoke their families at that moment. The next refresh does, and the access token expires within 15 minutes. The user admin task can revoke them directly.
+  - Update (2026-12-02, task H-008): deactivating a user, changing their role or changing their own password now revokes their families at once (D23, D24). The refresh-time check for disabled users stays as a second line of defence.
 
 ## D18: A 10-second grace window before a reused token counts as stolen (2026-12-01, task H-007)
 - Context: with strict rotation, two browser tabs that refresh at the same moment both send the same cookie. The row lock lets the first one rotate the token, and the second then finds it already used. Without special handling that looks like theft, and the user would be signed out for nothing.
@@ -171,3 +173,78 @@ Template:
   - `localStorage` would be simpler for the frontend but readable by any injected script.
   - `SameSite=Strict` means that a user who follows a link to the app from another site starts without a refresh cookie on that first navigation. That doesn't affect the app's own API calls, which are same-site.
   - If the frontend is ever served from another site than the API, the cookie and CORS setup have to be revisited.
+
+## D20: My own page format and an allow-list for sorting (2026-12-02, task H-008)
+- Context: the user list is the first list endpoint, and tickets will follow. Spring can bind `page`, `size` and `sort` into a `Pageable` and serialize a `Page` by itself.
+- Decision:
+  - Every list returns my own record `PageResponse` (`content`, `page`, `size`, `totalElements`, `totalPages`), built from a Spring `Page`.
+  - `PageRequests` parses the three parameters itself: `page` 0 or more, `size` 1 or more and capped at 100, and `sort` as `field` or `field,asc|desc`, where the field must be on the endpoint's allow-list. Every invalid value becomes `400 VALIDATION_FAILED` with all field errors at once.
+  - Every sort gets the id as a final tie-breaker in the same direction.
+- Why:
+  - Spring's `Page` JSON contains internal details and has changed shape between versions; my own record makes the response a fixed part of the API.
+  - With a bound `Pageable`, `sort=anything` reaches Hibernate, and an unknown property only fails inside the query, as a 500. The allow-list turns that into a clear 400 before any SQL runs, and a client can't sort by a column it should not see, such as the password hash.
+  - Without the id tie-breaker, rows with the same `createdAt` can come back in a different order on each query, so a row can show up on two pages or on none.
+  - A page number whose row offset (page x size) doesn't fit an `int` is a 400 too: Spring Data passes the offset to the query as an `int` and would otherwise fail with a 500.
+- Trade-offs / alternatives: only one sort field per request; enough for now. A size above 100 is capped rather than refused, and the response's `size` shows the size actually used. Validating the bound `Pageable` afterwards would also work but leaves Spring's quirks in place (for example a `sort` value with several commas).
+
+## D21: The last active admin is protected with row locks (2026-12-02, task H-008)
+- Context: if no active admin is left, nobody can manage users any more; the only way back is editing the database by hand. A plain check ("are there at least two active admins?") is not enough when two admins act at the same moment: under PostgreSQL's default isolation (READ COMMITTED) two admins demoting each other both count two admins, each updates a different row, both commit, and none is left. This is called write skew: the rule spans several rows, so no single row conflict stops it.
+- Decision:
+  - Before any change that touches a user's role or active flag, `UserService.update` locks every active admin row with `SELECT ... FOR UPDATE` (Hibernate uses `FOR NO KEY UPDATE` on PostgreSQL), always ordered by id, and then locks the target user's row.
+  - The change is refused with `409 CONFLICT` when it would remove an active admin and no *other* active admin is among the locked rows.
+  - Name-only changes don't take the admin locks.
+- Why:
+  - The second transaction waits for the first one's locks. When it gets them, PostgreSQL checks the locked rows again against the `WHERE` clause, so the admin who was just demoted is no longer returned, and the count is correct.
+  - Locking in id order means two transactions always ask for the same rows in the same order, so they can't wait for each other in a circle (a deadlock).
+  - I proved it with a test that holds the first demotion open until the second one waits for the lock, and with five plain parallel runs. With the lock removed, all six runs fail and no admin is left.
+- Trade-offs / alternatives:
+  - `SERIALIZABLE` isolation would also catch the write skew, but the losing transaction fails with a serialization error that needs a retry loop, and it changes the behaviour of the whole transaction.
+  - A database trigger that counts admins would protect even manual SQL, but it puts business rules in the database where they are harder to test and explain.
+  - An advisory lock is lighter but invisible in the schema and easy to forget in a new code path.
+  - Admin changes are rare, so making them wait for each other costs nothing in practice.
+  - A user promoted to admin by a transaction that commits while my lock statement runs is not counted. That can only cause a refusal that wasn't needed, never zero admins.
+
+## D22: Admins can't demote or deactivate themselves (2026-12-02, task H-008)
+- Context: an admin who removes their own admin role or disables their own account locks themselves out at once, and if they were the only admin, the whole system too.
+- Decision:
+  - `PATCH /users/{id}` on your own id with a different role or with `active: false` gets `409 CONFLICT` ("Ask another admin to do it"). Changing your own name, or sending your current role and `active: true` again, is allowed.
+  - User admin needs the role `ADMIN` twice: a URL rule in the security filter chain, and `@PreAuthorize("hasRole('ADMIN')")` on the controller.
+- Why:
+  - Demotion is easy to click by mistake and hard to undo alone, so it should need a second person.
+  - The URL rule runs before the request body is read, so an agent or customer always gets a `403` and never learns about validation rules from a `400`. The annotation keeps the controller safe if the URL rule is ever changed; a test calls the controller bean directly to prove it works on its own.
+- Trade-offs / alternatives: an organization with a single admin must first make a second admin to hand over the role. With this rule, the last-admin check (D21) can only fire in a race, or when the acting admin was demoted moments ago and still holds an access token saying ADMIN; a test covers that case. The order of the checks in `PATCH` is: unknown user (404), yourself (409), last admin (409), caller still an active admin (403). The last-admin check comes before the caller check so that in the race the loser gets the meaningful "last active admin" answer; both refuse the change either way.
+
+## D23: Deactivation and role changes end every session at once (2026-12-02, task H-008)
+- Context: a disabled user must not keep working, and a demoted admin must not keep admin rights. Access tokens carry the role and can't be revoked (D12); refresh tokens can (D17).
+- Decision:
+  - Deactivating a user revokes all their usable refresh tokens with reason `USER_DISABLED`. Changing their role revokes them with the new reason `ROLE_CHANGED` (migration V4 adds it, and `PASSWORD_CHANGED`, to the check constraint).
+  - The revocation runs in the same transaction as the change, so both commit together or not at all. Like a family revocation, it first locks the user's usable tokens and then runs one bulk update, so a refresh that is running at that moment can't slip a new token through.
+  - Reactivating a user revokes nothing; they sign in again with their password.
+- Why:
+  - The next refresh of any of the user's devices gets a `401`, so the change takes effect within the 15-minute lifetime of the access token they already hold, at most.
+  - After a role change the user signs in again, and the new token carries the new role. A promotion, too, only takes effect after a fresh password login.
+- Trade-offs / alternatives:
+  - An access token issued before the change keeps working for up to 15 minutes. I accept that, like D12: checking the database on every request would remove the main benefit of stateless JWTs, and the window is short.
+  - The user admin endpoints are the exception: every request there checks in the database that the caller is still an active admin (`403` otherwise). Without that, an admin deactivated a minute ago could reactivate themselves or create a new admin account with their old token, and the deactivation would be undone for good. It costs one primary-key lookup on rare admin requests; for role and active changes it reuses the locked admin rows from D21. `/auth/me` already reads the user from the database.
+  - A token blacklist or a per-user "tokens valid after" timestamp checked on every request would close the window, at the cost of a database or cache lookup per request. Worth it later if a customer needs instant lockout.
+
+## D24: Changing your own password keeps this session and ends the others (2026-12-02, task H-008)
+- Context: users need to change their password, often because they think someone else knows it. Then any session the other person has must end, but the user should not be thrown out of the page they are using.
+- Decision:
+  - `POST /api/v1/auth/change-password` needs an access token and `{currentPassword, newPassword}`.
+  - It checks, in order:
+    - the new password follows the password rules and differs from the current one (`400`, field `newPassword`);
+    - the account is still active (`401`);
+    - the login rate limit (`429`);
+    - the current password (`401` "Current password is incorrect").
+  - On success it stores the new hash and revokes every usable refresh token of the user with reason `PASSWORD_CHANGED`, except the family of the refresh-token cookie sent with the request, if that token is usable and belongs to this user. Without such a cookie every session ends.
+  - The BCrypt check and the new hash are computed outside any transaction (D16). The short write transaction locks the user's row and only writes if the stored hash is still the one the current password was checked against.
+- Why:
+  - The cookie travels to `/api/v1/auth/*` anyway, so it identifies the current session without any new client code.
+  - Sharing the login rate limiter (same key: client address and email) stops someone with a stolen access token from using this endpoint to guess the password, and they can't double their attempts by switching endpoints.
+  - The hash comparison in the write transaction means two parallel changes can't both win with the same old password.
+  - No `X-Requested-With` header is needed here: the request is authenticated by the bearer token, which a cross-site page can't send, and the cookie only decides which session survives.
+- Trade-offs / alternatives:
+  - The wrong-current-password answer is a `401`, like a failed login. A client that refreshes and retries on every `401` must treat this endpoint differently; the API docs say so. A `400` or `403` would avoid that, but would not match how a wrong password is answered elsewhere.
+  - Access tokens of the ended sessions work until they expire (at most 15 minutes), as in D23.
+  - No email is sent about the change yet; that belongs with notifications.

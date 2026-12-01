@@ -197,7 +197,7 @@ What happens on every startup:
 | No active admin, both settings set and valid | Creates an active `ADMIN` named "Administrator" with the email trimmed and lowercased, and logs `Created initial admin admin@example.com`. Only the BCrypt hash of the password is stored; the password itself is never logged. |
 | No active admin, a setting is missing | Logs one `WARN` line explaining how to set them, and starts normally without an admin. |
 | No active admin, password breaks the rules | **Refuses to start** and says which rule was broken. A weak admin password is never accepted quietly. |
-| No active admin, but the email belongs to an existing non-admin account | Logs a `WARN` and leaves that account alone. An existing account is never turned into an admin automatically; pick another `ADMIN_EMAIL`. |
+| No active admin, but the email belongs to an existing account that is not an active admin (a customer, an agent or a deactivated admin) | Logs a `WARN` and leaves that account alone. An existing account is never turned into an admin or reactivated automatically; pick another `ADMIN_EMAIL`, or delete that account (see below). |
 | `ADMIN_EMAIL` is not a valid email address | Refuses to start with a message naming `helpdesk.admin.email`. |
 
 To check the admin in the database:

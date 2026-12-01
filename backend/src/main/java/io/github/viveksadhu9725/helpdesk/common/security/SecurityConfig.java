@@ -10,7 +10,12 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
 import org.springframework.security.oauth2.server.resource.authentication.JwtGrantedAuthoritiesConverter;
+import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
+import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
+import org.springframework.security.web.util.matcher.OrRequestMatcher;
+import org.springframework.security.web.util.matcher.RequestMatcher;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
@@ -30,6 +35,11 @@ public class SecurityConfig {
 	private static final String[] API_DOCS = { "/v3/api-docs", "/v3/api-docs/**", "/swagger-ui/**",
 			"/swagger-ui.html" };
 
+	/** Sign-up and login: public, and they are how a client gets a token in the first place. */
+	private static final RequestMatcher PUBLIC_AUTH_ENDPOINTS = new OrRequestMatcher(
+			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/register"),
+			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/login"));
+
 	@Bean
 	public SecurityFilterChain securityFilterChain(HttpSecurity http,
 			@Qualifier("handlerExceptionResolver") HandlerExceptionResolver exceptionResolver) throws Exception {
@@ -44,13 +54,14 @@ public class SecurityConfig {
 			// No server-side session to end; logging out is an API endpoint of its own.
 			.logout(logout -> logout.disable())
 			.authorizeHttpRequests(auth -> auth
-				.requestMatchers(HttpMethod.POST, "/api/v1/auth/register", "/api/v1/auth/login").permitAll()
+				.requestMatchers(PUBLIC_AUTH_ENDPOINTS).permitAll()
 				.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()
 				.requestMatchers(API_DOCS).permitAll()
 				// Servlet error dispatches keep the status of the original failure.
 				.requestMatchers("/error").permitAll()
 				.anyRequest().authenticated())
 			.oauth2ResourceServer(resourceServer -> resourceServer
+				.bearerTokenResolver(bearerTokenResolver())
 				.jwt(jwt -> jwt.jwtAuthenticationConverter(jwtAuthenticationConverter()))
 				.authenticationEntryPoint(problemHandler)
 				.accessDeniedHandler(problemHandler))
@@ -58,6 +69,16 @@ public class SecurityConfig {
 				.authenticationEntryPoint(problemHandler)
 				.accessDeniedHandler(problemHandler));
 		return http.build();
+	}
+
+	/**
+	 * Reads the token from the {@code Authorization} header, except on sign-up and login. The
+	 * bearer filter runs before the URL rules, so without this a client that still sends its
+	 * expired token would get a 401 from the very endpoints that give it a new one.
+	 */
+	static BearerTokenResolver bearerTokenResolver() {
+		DefaultBearerTokenResolver headerResolver = new DefaultBearerTokenResolver();
+		return request -> PUBLIC_AUTH_ENDPOINTS.matches(request) ? null : headerResolver.resolve(request);
 	}
 
 	/**

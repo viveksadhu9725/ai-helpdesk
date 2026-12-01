@@ -159,6 +159,59 @@ class AuthApiTest {
 	}
 
 	@Test
+	void registerIgnoresARoleSentByTheClient() {
+		String email = uniqueEmail();
+
+		var result = mvc.post()
+			.uri("/api/v1/auth/register")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(
+					Map.of("email", email, "password", PASSWORD, "fullName", "Asha Rao", "role", "ADMIN")))
+			.exchange();
+
+		assertThat(result).hasStatus(HttpStatus.CREATED);
+		assertThat(result).bodyJson().extractingPath("$.user.role").isEqualTo("CUSTOMER");
+		assertThat(users.findByEmail(email).orElseThrow().getRole()).hasToString("CUSTOMER");
+	}
+
+	@Test
+	void blankLoginFieldsAreValidationErrors() {
+		var result = mvc.post().uri("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON).content("""
+				{"email": " "}
+				""").exchange();
+
+		assertProblem(result, HttpStatus.BAD_REQUEST, "VALIDATION_FAILED");
+		assertThat(result).bodyJson()
+			.extractingPath("$.errors[*].field")
+			.asArray()
+			.containsExactlyInAnyOrder("email", "password");
+	}
+
+	@Test
+	void loginAndRegisterIgnoreAStaleAuthorizationHeader() {
+		// A client may still send its expired token; that must not block getting a new one.
+		Instant past = Instant.now().minus(Duration.ofHours(1));
+		String expired = bearer(sign(jwtEncoder, MacAlgorithm.HS256, claims(past, past.plus(Duration.ofMinutes(15)))));
+		String email = uniqueEmail();
+
+		var registered = mvc.post()
+			.uri("/api/v1/auth/register")
+			.header(HttpHeaders.AUTHORIZATION, expired)
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD, "fullName", "Asha Rao")))
+			.exchange();
+		var loggedIn = mvc.post()
+			.uri("/api/v1/auth/login")
+			.header(HttpHeaders.AUTHORIZATION, "Bearer not-a-jwt")
+			.contentType(MediaType.APPLICATION_JSON)
+			.content(json.writeValueAsString(Map.of("email", email, "password", PASSWORD)))
+			.exchange();
+
+		assertThat(registered).hasStatus(HttpStatus.CREATED);
+		assertThat(loggedIn).hasStatusOk();
+	}
+
+	@Test
 	void meWithoutATokenIsUnauthorized() {
 		var result = mvc.get().uri("/api/v1/auth/me").exchange();
 

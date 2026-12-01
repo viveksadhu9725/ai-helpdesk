@@ -15,6 +15,11 @@ helpdesk:
   jwt:
     secret: aGVscGRlc2stdGVzdC1vbmx5LXNpZ25pbmcta2V5LTAxMjM0NTY3ODktbmV2ZXItdXNlLW91dHNpZGUtdGVzdHM=
     access-ttl: 15m
+  refresh-token:
+    # MockMvc requests are plain http.
+    cookie-secure: false
+    # The cleanup job never runs on its own in tests; tests call it directly.
+    cleanup-cron: "-"
 
 logging:
   level:

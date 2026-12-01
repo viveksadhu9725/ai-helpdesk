@@ -6,6 +6,11 @@ spring:
     # Real environment variables still win over values from the file.
     import: optional:file:../.env[.properties]
 
+helpdesk:
+  refresh-token:
+    # The dev server runs on plain http://localhost, where a Secure cookie would not be sent back.
+    cookie-secure: false
+
 logging:
   level:
     io.github.viveksadhu9725.helpdesk: DEBUG

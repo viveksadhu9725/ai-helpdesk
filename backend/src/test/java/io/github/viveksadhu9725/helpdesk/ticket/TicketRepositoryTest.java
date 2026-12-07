@@ -15,6 +15,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Direction;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.viveksadhu9725.helpdesk.MutableClock;
 import io.github.viveksadhu9725.helpdesk.RepositoryTest;
@@ -70,6 +71,26 @@ class TicketRepositoryTest {
 
 		assertThat(saved.getCreatedAt()).isEqualTo(CREATED);
 		assertThat(saved.getUpdatedAt()).isEqualTo(CREATED);
+	}
+
+	/** PostgreSQL refuses an update that mentions the generated number, so Hibernate must leave it out. */
+	@Test
+	void aChangedTicketKeepsItsNumberAndGetsANewVersionAndUpdateTime() {
+		Ticket ticket = save(Priority.LOW);
+		String number = ticket.getNumber();
+		clock.advance(Duration.ofHours(1));
+
+		// Tickets can't be edited yet, so there is no method for this.
+		ReflectionTestUtils.setField(ticket, "title", "Wi-Fi is slow");
+		tickets.saveAndFlush(ticket);
+		entityManager.clear();
+
+		Ticket changed = tickets.findById(ticket.getId()).orElseThrow();
+		assertThat(changed.getTitle()).isEqualTo("Wi-Fi is slow");
+		assertThat(changed.getNumber()).isEqualTo(number);
+		assertThat(changed.getVersion()).isEqualTo(1);
+		assertThat(changed.getCreatedAt()).isEqualTo(CREATED);
+		assertThat(changed.getUpdatedAt()).isEqualTo(CREATED.plus(Duration.ofHours(1)));
 	}
 
 	@Test

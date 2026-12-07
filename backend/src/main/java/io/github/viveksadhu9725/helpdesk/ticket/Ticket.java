@@ -46,9 +46,13 @@ public class Ticket {
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
 	private Long id;
 
-	/** {@code HD-<id>}, computed by the database; Hibernate reads it back with the insert. */
+	/**
+	 * {@code HD-<id>}, computed by the database; Hibernate reads it back with the insert.
+	 * {@code @Generated} only covers inserts, so {@code updatable = false} is needed as well:
+	 * PostgreSQL refuses any update that sets a generated column.
+	 */
 	@Generated
-	@Column(nullable = false, length = 30)
+	@Column(nullable = false, insertable = false, updatable = false, length = 30)
 	private String number;
 
 	@Column(nullable = false, length = 150)

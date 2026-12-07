@@ -362,7 +362,7 @@ Template:
 - Decision:
   - `q` is split at spaces. Every word must be somewhere in the title or the description (`ILIKE '%word%'`). A word that is a number, with or without `HD-`, also matches the start of the ticket number.
   - Migration V9 adds the PostgreSQL extension `pg_trgm`, one GIN index on the trigrams of title and description, and a `varchar_pattern_ops` index for the start of the number.
-  - `%`, `_` and `\` are escaped. `q` is limited to 100 characters, and a null character is a `400` because the database can't take it.
+  - `%`, `_` and `\` are escaped. `q` is limited to 100 characters and 10 words, and a null character is a `400` because the database can't take it.
 - Why:
   - Full-text search compares whole words after cutting them to a stem. It can match the beginning of a word (`rece:*`) but not the middle, it needs one language for the stems, and it splits codes like `err_0x8` in its own way. The PostgreSQL 17 documentation says a trigram index supports `LIKE` and `ILIKE` with the text anywhere, and that is what people expect from a search box.
   - Every word separately, because "hostel wi-fi" should find "Wi-Fi is down ... in the hostel".
@@ -371,7 +371,7 @@ Template:
 - Measured on PostgreSQL 17 with generated tickets: for one rare text in 50,000 tickets, 300 ms without the index and 1.5 ms with it. With 500 tickets PostgreSQL doesn't choose the index, because reading the whole small table is just as fast. So the test with 500 tickets switches the other ways off and checks that the index can answer the query Hibernate really sends.
 - Trade-offs / alternatives:
   - No word forms (`printing` doesn't find "printer"), no ranking by relevance, and `wifi` doesn't find "Wi-Fi". Full-text search would give the first two. The planned similar-ticket search with embeddings finds tickets by meaning.
-  - Words of one or two letters have no trigram to look up, so PostgreSQL reads the tickets one by one. I still allow them: "PC" and "TV" are real searches.
+  - Words of one or two letters have no trigram to look up, so PostgreSQL reads the tickets one by one. I still allow them: "PC" and "TV" are real searches. The limit of 10 words is for this case: 50 one-letter words took several seconds on 50,000 tickets.
   - The trigram index is large and makes writing a ticket a little slower. PostgreSQL's pending list (`fastupdate`, on by default) softens that.
 
 ## D37: Filter rules: staff filters are refused for customers, ids are not checked (2026-12-07, task H-011)
@@ -381,6 +381,8 @@ Template:
   - Unknown ids, and an `assigneeId` that is not an agent, give an empty page, not an error.
   - `unassigned` and `breached` have three states: `true`, `false` (the opposite) and left out.
   - `createdFrom` and `createdTo` are moments with a time zone, not dates. The start is included, the end is not.
+  - Only `status` and `priority` can be repeated. Any other parameter sent twice is a `400`; Spring would use the first of two ids and join two search texts with a comma.
+  - A badly encoded query string (`q=100%` with a bare percent sign) is a `400`. Tomcat throws its own exception for it, which ended as a `500` before. Only a test against a real Tomcat shows that; MockMvc has no such parser.
   - Filters that contradict each other (`createdFrom` after `createdTo`, `assigneeId` with `unassigned=true`) are a `400`.
 - Why:
   - The `400` is the same rule as in D32: an ignored filter would show a list that isn't what was asked for.
@@ -399,5 +401,5 @@ Template:
   - Priority has four values, so an index on it alone skips little. A queue also filters by status, and the status index leaves few tickets to check.
   - "Due next" lists look at open tickets. The status index finds those, and sorting a few hundred is fast. The job that looks for missed deadlines can bring its own index when its query exists.
   - The index on assignees is for all tickets, not only open ones, because an agent's history uses the same filter. It also counts the unassigned ones.
-- Proof: a test with 500 tickets runs `EXPLAIN` on the SQL that Hibernate sent and looks for the names of the indexes. It also checks that a page of 100 takes the same 3 statements as a page of 5.
+- Proof: a test with 500 tickets runs `EXPLAIN` on the SQL that Hibernate sent and looks for the names of the indexes. Reading the whole table is switched off for that check, because for 500 short tickets it costs about the same as an index, and the free choice changed from run to run. In a separate database PostgreSQL chose the status index by itself with 2,000 and with 50,000 tickets. It also checks that a page of 100 takes the same 3 statements as a page of 5.
 - Trade-offs / alternatives: with several statuses at once, PostgreSQL can't read the status index in list order; it sorts the matches or walks through the newest tickets instead. Both are fast for one page.

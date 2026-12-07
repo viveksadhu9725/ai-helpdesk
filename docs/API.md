@@ -46,7 +46,7 @@ A value of the wrong kind is reported on its field too, whether it is in the JSO
 | `{"firstResponseMinutes": 90.9}` | `firstResponseMinutes` | `Must be a whole number.` (decimals are refused, never cut) |
 | `{"resolutionMinutes": 99999999999}` | `resolutionMinutes` | `Is out of range.` |
 
-Only a body that is missing or is not JSON at all gets the general detail "Request body is missing or is not valid JSON." without an `errors` list.
+Two problems have no field, so they get a general detail without an `errors` list: a body that is missing or is not JSON at all ("Request body is missing or is not valid JSON.") and a badly encoded URL such as `?q=100%` ("The query string is not valid. Special characters must be encoded, for example % as %25.").
 
 | HTTP | `code` | Meaning |
 |---|---|---|
@@ -625,13 +625,13 @@ One [page](#lists-and-paging) of tickets, newest first by default. Customers get
 | `status` | all | `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED`, `CLOSED`; can be repeated |
 | `priority` | all | `LOW`, `MEDIUM`, `HIGH`, `URGENT`; can be repeated |
 | `categoryId` | all | tickets in this category, also an inactive one |
-| `q` | all | text search, see below; at most 100 characters |
+| `q` | all | text search, see below; at most 100 characters and 10 words |
 | `createdFrom` | all | created at or after this moment |
 | `createdTo` | all | created **before** this moment |
 | `assigneeId` | agent, admin | tickets assigned to this user, also a former agent |
 | `unassigned` | agent, admin | `true`: nobody is assigned; `false`: somebody is |
 | `customerId` | agent, admin | tickets of this customer, also a disabled one |
-| `breached` | agent, admin | `true`: missed the first-response or the resolution deadline (or both); `false`: missed neither |
+| `breached` | agent, admin | `true`: missed the first-response or the resolution deadline (or both); `false`: missed neither. Nothing marks missed deadlines yet, so for now `true` finds no tickets |
 | `sort` | all | `createdAt` (default, `desc`), `updatedAt`, `priority`, `status`, `number`, `firstResponseDueAt`, `resolutionDueAt` |
 
 **Combining.** A ticket must match every parameter that is sent (AND). Several values of `status` or `priority` mean any of them (OR): `status=OPEN&status=IN_PROGRESS` or `status=OPEN,IN_PROGRESS`. The other parameters take one value. An empty parameter (`status=`) counts as left out.
@@ -655,7 +655,8 @@ Unknown ids are not an error; they just match nothing. These are `400 VALIDATION
 | A date without time and time zone, or a year outside 1 to 9999 | `createdFrom` / `createdTo` "Must be a date and time with a time zone, for example 2026-12-01T00:00:00Z." |
 | The period ends before it starts | `createdFrom` "Must not be after createdTo." |
 | `assigneeId` together with `unassigned=true` | `unassigned` "Can't be combined with assigneeId." |
-| `q` is longer than 100 characters | `q` "Search text must be at most 100 characters long." |
+| `q` is longer than 100 characters, or has more than 10 words | `q` "Search text must be at most 100 characters long." / "Search for at most 10 words." |
+| A parameter other than `status` and `priority` is repeated | that field, "Must be sent only once." |
 | A null character in `q` | `q` "Search text must not contain invalid characters." |
 | A customer sends `assigneeId`, `unassigned`, `customerId` (even their own id) or `breached` | that field, "Only agents and admins can use this filter." |
 

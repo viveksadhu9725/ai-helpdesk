@@ -330,6 +330,41 @@ docker compose exec postgres psql -U helpdesk -d helpdesk -c "select id, user_id
 
 A daily job (03:30 UTC) deletes tokens that expired more than a day ago and logs how many it removed.
 
+### Scheduled jobs
+
+| Job | Default (UTC) | Setting | What it does |
+|---|---|---|---|
+| SLA breach job | every minute | `helpdesk.jobs.sla-breach-cron` | Marks missed deadlines and raises the priority |
+| Auto-close job | every hour at :10 | `helpdesk.jobs.auto-close-cron` | Closes tickets that have been resolved for `ticket.auto_close_days` |
+| Token cleanup | daily at 03:30 | `helpdesk.refresh-token.cleanup-cron` | Deletes expired refresh tokens |
+
+The rules are in [`docs/API.md`](API.md#deadlines-and-automatic-changes). The values are Spring cron expressions with six fields, seconds first. `"-"` turns a job off, as the test profile does for all of them.
+
+The jobs run on threads named `job-1`, `job-2` and so on. The two ticket jobs end each run with one summary line:
+
+```
+[job-1] TicketBatch : SLA breach job: checked 3, breached 3, escalated 2, busy 0, failed 0, 48 ms
+```
+
+`busy` are tickets somebody was changing at that moment, and `failed` are tickets with an error, which is logged above. The next run tries both again. A run that finds nothing logs its line at `DEBUG`, which the `dev` profile shows. `helpdesk.jobs.page-size` (100) is how many ticket ids a job loads at once.
+
+**Trying them locally.** Start the backend with shorter schedules:
+
+```powershell
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev" "-Dspring-boot.run.arguments='--helpdesk.jobs.sla-breach-cron=*/5 * * * * *' '--helpdesk.jobs.auto-close-cron=*/5 * * * * *'"
+```
+
+1. As admin, set a short policy: `PUT /api/v1/sla-policies/MEDIUM` with `{ "firstResponseMinutes": 1, "resolutionMinutes": 2 }`.
+2. Create a ticket, wait a minute and look at its events. Put the policy back to 480 / 4320 afterwards.
+3. `ticket.auto_close_days` is at least 1 day, so make a resolved ticket older in the database:
+
+   ```powershell
+   docker compose exec postgres psql -U helpdesk -d helpdesk -c "update tickets set resolved_at = resolved_at - interval '4 days' where number = 'HD-1042'"
+   ```
+
+In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.
+
 ## CI (GitHub Actions)
 
 Every pull request and every push to `main` runs the workflow in `.github/workflows/ci.yml`. Results show up on the PR page (the *Checks* section at the bottom) and under the repository's **Actions** tab. The README badge shows the latest result on `main`.

@@ -557,3 +557,57 @@ Template:
 - Decision: agents and admins only. The customer of the ticket gets a `403`, everybody else's ticket is the usual `404`, as with assigning (D41).
 - Why: the history shows internal comments, every assignee and what the team did with the priority. A filtered version for customers would be a second set of rules, and the ticket and its comments already tell them what they need.
 - Trade-offs / alternatives: a `404` for the customer's own ticket would hide that a history exists, but they can see that ticket, so "not found" would only confuse.
+
+## D52: How missed deadlines are found (2026-12-08, task H-015)
+
+- Decision:
+  - A job runs every minute. It searches for ids of active tickets with a missed deadline, 100 at a time in the order of the id. Then it handles each ticket in a transaction of its own.
+  - It loads the ticket with `FOR UPDATE SKIP LOCKED` and checks everything again. Between the search and the change somebody may have answered it.
+  - A deadline is missed from its exact moment on, the same rule as for removing a mark (D42). `SlaCalculator` holds it.
+  - An answer that comes too late sets the mark itself, in the request of the agent. So does leaving the active states, by resolving or cancelling. The event has no actor: nobody "did" the breach.
+- Why:
+  - One transaction per ticket keeps the history complete (D49), and one broken ticket doesn't undo the others. The id always moves on, so a ticket that fails every time can't block the ones after it.
+  - With `SKIP LOCKED` a job never waits for a person. The ticket is still there a minute later.
+  - The job looks for unanswered tickets, so it would never find one that was answered late between two runs. Comparing `firstRespondedAt` with the due time afterwards doesn't work either: the due time can have changed since.
+- Trade-offs / alternatives:
+  - A mark can come up to a minute late. An agent whose request hits the same moment as the job gets a `409` and tries again (D43).
+  - A reopened ticket keeps its due times, so it can be marked right after it is reopened, even if the first solution was in time. The clock runs from creation to a solution that holds. Stopping it while a ticket is resolved would be fairer and needs a second set of times.
+  - I first added indexes on the two due times. With 200,000 tickets PostgreSQL ignored them and read the whole table, about 106 to 136 ms. One small index on the ids of active tickets brings it to about 3 ms.
+
+## D53: A missed deadline raises the priority, apart from the customer's escalation (2026-12-08, task H-015)
+
+- Decision:
+  - Each missed deadline raises the priority by one level, up to `URGENT`. A ticket has two deadlines, so this happens at most twice, unless an agent moves a deadline back into the future by lowering the priority.
+  - It doesn't set `escalatedAt`. The customer can still escalate once.
+  - Both due times are counted again from `createdAt` (D42), but the raise never makes one later.
+  - A late answer or solution only sets the mark. The priority stays.
+  - A resolved or closed ticket keeps its due times and marks when its priority changes. This is new: until now a `RESOLVED` ticket got new due times.
+- Why:
+  - The customer's escalation says "this matters to me". The team being late must not take that away from them.
+  - If a relaxed policy could move the due time into the future, D42 would remove the mark. The ticket would then be marked and raised again for the same deadline.
+  - Raising the priority is there to get somebody's attention. When an agent is answering, it has that.
+  - The marks of finished tickets will feed the reports. Changing a priority later must not rewrite them.
+- Trade-offs / alternatives: an escalation can make the second deadline late at once, because a higher priority has less time. It is then marked in the same run. Raising only once per ticket would be calmer, but a ticket that is ignored for days should not stop at the second level. If the priority of a resolved ticket changes and the ticket is reopened, it keeps the old due times until the next change.
+
+## D54: Closing resolved tickets (2026-12-08, task H-015)
+
+- Decision:
+  - Once an hour, `RESOLVED` tickets are closed when `resolvedAt` is `ticket.auto_close_days` or more ago. The step goes through the state machine as `SYSTEM`.
+  - A ticket stays open when its customer commented after `resolvedAt`, whatever they wrote.
+  - The customer gets a public comment that says why. It has no author and the source `SYSTEM`, so V12 allows comments without an author, but only for that source.
+- Why:
+  - A comment doesn't reopen a ticket (D47). Closing over "still broken" would be the worst answer we can give. The lock makes sure: a reply that is being saved during the run is never closed over.
+  - A closed ticket can't be reopened, so the customer should know what happened and what to do next. A comment is where they look, and an invented "System" user would show up in user lists and could be given a role.
+  - Hourly instead of daily: a ticket that was busy waits an hour, not a day.
+- Trade-offs / alternatives: a "thank you" also keeps a ticket from closing. An agent has to resolve it again, which takes a reopen first, or an admin closes it. Reading the text to tell the two apart is a job for later. With the defaults the customer has 3 days to reopen, not the 7 of `ticket.reopen_window_days`, because the ticket is closed by then.
+
+## D55: One instance, no lock between servers, no extra metrics (2026-12-08, task H-015)
+
+- Decision:
+  - The jobs assume one running instance. There is no distributed lock. On one instance a second run of the same job doesn't start while the first one is running.
+  - Every run writes a summary line to the log: at `INFO` when it found something, at `DEBUG` when not.
+  - No counters of my own in Micrometer.
+- Why:
+  - The app runs on one server. With two, both would do the same search, but the row lock and the second check already keep a ticket from being handled twice. What is lost is work, not data.
+  - Spring Boot already times every scheduled method (`tasks.scheduled.execution`). Only `health` and `info` are reachable over HTTP, so nobody could read more counters. The numbers that matter, such as how many tickets are late, are in the database, where the reports will use them.
+- Trade-offs / alternatives: with several instances I would add ShedLock, which stores in a table who runs a job at the moment. If the app is down, deadlines are marked after the next start, with that later time in the history.

@@ -483,8 +483,8 @@ A few settings change how the helpdesk behaves without a deploy. Only these keys
 | Key | Type | Default | Allowed | Meaning |
 |---|---|---|---|---|
 | `ai.auto_apply_classification` | `BOOLEAN` | `false` | `true` / `false` | Apply the AI's suggested category and priority to new tickets at once, without an agent accepting them |
-| `ticket.auto_close_days` | `INTEGER` | `3` | 1 to 30 | Days after which a resolved ticket closes by itself if the customer does not react |
-| `ticket.reopen_window_days` | `INTEGER` | `7` | 1 to 30 | Days after resolution during which the customer can still reopen a ticket |
+| `ticket.auto_close_days` | `INTEGER` | `3` | 1 to 30 | Days after which a resolved ticket [closes by itself](#deadlines-and-automatic-changes) if the customer does not react |
+| `ticket.reopen_window_days` | `INTEGER` | `7` | 1 to 30 | Days after resolution during which the customer can still reopen a ticket. Once it has closed by itself it can't be reopened, so a value above `ticket.auto_close_days` only helps when the customer commented |
 
 Every endpoint needs an admin (`403` for anyone else, also for reading). A setting looks like this:
 
@@ -583,7 +583,8 @@ The role is read from the database on each request, not from the access token. A
 - **`category`** and **`assignee`** are `null` when there is none. A category stays on the ticket after it is deactivated.
 - **`firstResponseDueAt`** and **`resolutionDueAt`** are `createdAt` plus the minutes of the [SLA policy](#sla-policies) for the priority, at the moment the ticket is created or gets a new priority. A later change of the policy doesn't move them.
 - **`firstRespondedAt`** is when an agent or admin first changed the status or wrote a public [comment](#comments).
-- **`escalatedAt`** and **`escalationReason`** are set when the customer [escalates](#post-apiv1ticketsidescalate) the ticket.
+- **`firstResponseBreached`** and **`resolutionBreached`** say that a deadline was missed. See [deadlines](#deadlines-and-automatic-changes).
+- **`escalatedAt`** and **`escalationReason`** are set when the customer [escalates](#post-apiv1ticketsidescalate) the ticket. A missed deadline raises the priority without setting them.
 - **`commentCount`** is the number of comments the caller can read. Internal ones count only for agents and admins, so a customer and an agent can see different numbers.
 - **`version`** goes up with every change of the ticket, but not with a comment that only adds to the conversation. Send it back with your own changes, so you never overwrite [someone else's](#when-two-people-change-the-same-ticket).
 
@@ -657,6 +658,7 @@ These are all the moves there are. "Customer" is the customer the ticket belongs
 | `RESOLVED` | `CLOSED` | yes (confirm) | no | yes | `closedAt` is set |
 
 - A closed ticket stays closed.
+- The application closes a `RESOLVED` ticket itself [after some days](#deadlines-and-automatic-changes).
 - The customer can reopen until `resolvedAt` plus `ticket.reopen_window_days` days ([settings](#settings-admin-only), 7 by default). Agents and admins can always reopen.
 - Any agent can move any ticket, also one that a colleague is assigned to.
 - The first status change by an agent or admin sets `firstRespondedAt`, if it is still empty. It makes no difference whether it has a note, or whether the note is internal.
@@ -727,7 +729,7 @@ Asking for the current assignee changes nothing and is a `200`, also with an old
 
 A field that is missing or `null` stays as it is, so a category can be changed but not removed. Response `200 OK` with the ticket and its new `version`.
 
-**A new priority** counts both due times again: `createdAt` plus the minutes of the SLA policy as it is now. A breach mark (`firstResponseBreached`, `resolutionBreached`) is removed if its own new due time is still in the future; otherwise it stays. This request never sets a mark. Sending the current priority changes nothing.
+**A new priority** counts both due times again: `createdAt` plus the minutes of the SLA policy as it is now. A breach mark (`firstResponseBreached`, `resolutionBreached`) is removed if its own new due time is still in the future; otherwise it stays. This request never sets a mark; if a new due time is already in the past, the next check does. A `RESOLVED` ticket gets the new priority but keeps its due times and marks, because they say how it went. Sending the current priority changes nothing.
 
 | Problem | Answer |
 |---|---|
@@ -755,6 +757,25 @@ The priority goes up one level, the due times and breach marks follow as for a n
 | The ticket was escalated before | `409 CONFLICT` "This ticket has already been escalated." |
 | The ticket is `RESOLVED` or `CLOSED` | `409 CONFLICT` "A resolved or closed ticket can't be escalated." |
 
+### Deadlines and automatic changes
+
+**Missed deadlines.** Once a minute the application looks for `OPEN`, `IN_PROGRESS` and `WAITING_ON_CUSTOMER` tickets whose deadline has passed. A deadline is missed from the exact moment it is due.
+
+| Deadline | Missed when | Mark |
+|---|---|---|
+| First response | `firstResponseDueAt` has come and `firstRespondedAt` is empty | `firstResponseBreached` |
+| Resolution | `resolutionDueAt` has come and the ticket is not resolved | `resolutionBreached` |
+
+Each missed deadline also raises the priority by one level, until `URGENT`. The due times are counted again as for a new priority, but never get later. The customer can still escalate once themselves.
+
+- An answer, a solution or a cancellation that comes too late, but before the next check, sets the mark in that same request. The priority then stays.
+- `RESOLVED` and `CLOSED` tickets get no new marks.
+- A reopened ticket keeps its due times. If the resolution was due in the meantime, the next check marks it.
+
+**Closing.** Once an hour the application closes tickets that have been `RESOLVED` for `ticket.auto_close_days` days ([settings](#settings-admin-only), 3 by default). It adds a public comment that says why. A ticket stays `RESOLVED` when its customer commented after `resolvedAt`: it may say "still broken", so somebody has to read it. Confirm, reopen or resolve it again from there.
+
+All of this is in the [history](#events) with `actor: null`.
+
 ### When two people change the same ticket
 
 Every change in this chapter raises the ticket's `version`. A change is refused with `409 CONFLICT` "Someone else changed this in the meantime. Load it again and retry." and saves nothing
@@ -763,6 +784,8 @@ Every change in this chapter raises the ticket's `version`. A change is refused 
 - when two requests arrive at the same moment: the first one wins, whatever the two wanted to change.
 
 Read the ticket again, show the new state, and let the user decide.
+
+The [automatic changes](#deadlines-and-automatic-changes) count as well: they raise the `version`, and a request at the same moment can lose against them.
 
 [Comments](#comments) never get this error. They wait for a moment instead, and each one is saved. Most comments don't raise the `version`, so they don't get in the way of somebody who is editing the ticket. Two kinds do, because they change the ticket itself: the customer's answer that moves it back to `IN_PROGRESS`, and the first response.
 
@@ -783,7 +806,7 @@ One [page](#lists-and-paging) of tickets, newest first by default. Customers get
 | `assigneeId` | agent, admin | tickets assigned to this user, also a former agent |
 | `unassigned` | agent, admin | `true`: nobody is assigned; `false`: somebody is |
 | `customerId` | agent, admin | tickets of this customer, also a disabled one |
-| `breached` | agent, admin | `true`: missed the first-response or the resolution deadline (or both); `false`: missed neither. Nothing marks missed deadlines yet, so for now `true` finds no tickets |
+| `breached` | agent, admin | `true`: missed the first-response or the resolution deadline (or both); `false`: missed neither. See [deadlines](#deadlines-and-automatic-changes) |
 | `sort` | all | `createdAt` (default, `desc`), `updatedAt`, `priority`, `status`, `number`, `firstResponseDueAt`, `resolutionDueAt` |
 
 **Combining.** A ticket must match every parameter that is sent (AND). Several values of `status` or `priority` mean any of them (OR): `status=OPEN&status=IN_PROGRESS` or `status=OPEN,IN_PROGRESS`. The other parameters take one value. An empty parameter (`status=`) counts as left out.
@@ -850,7 +873,7 @@ Comments can't be edited or deleted.
 ```
 
 - **`author`** has a name and a role, but no email address: customers see who answered them, and can't write to that person outside the ticket. `role` is the author's role when they wrote the comment, so an answer from the team stays one after a colleague's role changes.
-- **`source`** is `HUMAN`. `AI_ASSISTED` is reserved for suggested replies, which don't exist yet.
+- **`source`** is `HUMAN` for people and `SYSTEM` for comments the application writes itself, for example when it closes a ticket. These have **`author: null`**. `AI_ASSISTED` is reserved for suggested replies, which don't exist yet.
 
 ### POST /api/v1/tickets/{id}/comments
 
@@ -929,14 +952,15 @@ Agents and admins only. One [page](#lists-and-paging) of events, oldest first. `
 | Type | When | `oldValue` | `newValue` |
 |---|---|---|---|
 | `CREATED` | The ticket was created. The actor is the customer, or the agent or admin who did it for them | `null` | `OPEN` |
-| `STATUS_CHANGED` | Any status change, also the one back to `IN_PROGRESS` when the customer answers. The actor is then the customer | status | status |
+| `STATUS_CHANGED` | Any status change, also the one back to `IN_PROGRESS` when the customer answers. The actor is then the customer. When a ticket closes by itself, the actor is `null` | status | status |
 | `ASSIGNED` | Assigned, reassigned or unassigned, also by starting work on a free ticket | person, or `null` for nobody | person, or `null` for nobody |
-| `PRIORITY_CHANGED` | Any change of the priority, also by an escalation | priority | priority |
+| `PRIORITY_CHANGED` | Any change of the priority, also by an escalation or a missed deadline | priority | priority |
 | `CATEGORY_CHANGED` | A new category | category, or `null` for none | category |
 | `FIELDS_CHANGED` | The customer edited the text | `null` | `title`, `description` or `title, description` |
 | `COMMENTED` | A comment or a status note | `null` | `PUBLIC` or `INTERNAL` |
-| `ESCALATED` | The customer escalated the ticket. The reason is on the ticket | `null` | `null` |
-| `SLA_BREACHED`, `AI_CLASSIFIED`, `AI_SUGGESTION_ACCEPTED`, `MARKED_DUPLICATE` | Reserved for features that don't exist yet | | |
+| `ESCALATED` | The customer escalated the ticket; the reason is on the ticket. With actor `null`: a missed deadline raised the priority | `null` | `null` |
+| `SLA_BREACHED` | A deadline was missed. The actor is always `null` | `null` | `FIRST_RESPONSE` or `RESOLUTION` |
+| `AI_CLASSIFIED`, `AI_SUGGESTION_ACCEPTED`, `MARKED_DUPLICATE` | Reserved for features that don't exist yet | | |
 
 One request can write several events, one for each fact. An agent who starts a free ticket with a note leaves `STATUS_CHANGED`, `ASSIGNED` and `COMMENTED`. A request that changes nothing, such as assigning the current assignee again, leaves none.
 

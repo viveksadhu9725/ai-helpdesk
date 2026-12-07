@@ -27,7 +27,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] Fixed status workflow (open → in progress → waiting on customer → resolved → closed) with assignment, reopening and customer escalation
 - [x] Public comments and internal notes
 - [x] Agent queue with filters, search, sorting and pagination
-- [ ] SLA deadlines per priority, breach detection and escalation
+- [x] SLA deadlines per priority: missed ones are marked and escalated automatically, and resolved tickets close themselves after some days
 - [ ] In-app and email notifications
 - [x] Audit trail for every ticket
 - [ ] Reports: volume, response and resolution times, breach rate, agent workload

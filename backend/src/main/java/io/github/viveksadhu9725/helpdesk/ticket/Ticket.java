@@ -34,8 +34,8 @@ import jakarta.persistence.Version;
  * the creation time must be known before the ticket is saved, while auditing only sets it during
  * the save.
  *
- * <p>The table also has columns for escalation, duplicates and AI suggestions (migration V8). They
- * are not mapped until a feature uses them.
+ * <p>The table also has columns for duplicates and AI suggestions (migration V8). They are not
+ * mapped until a feature uses them.
  */
 @Entity
 @Table(name = "tickets")
@@ -114,6 +114,12 @@ public class Ticket {
 	@Column(name = "resolution_breached", nullable = false)
 	private boolean resolutionBreached;
 
+	@Column(name = "escalated_at")
+	private Instant escalatedAt;
+
+	@Column(name = "escalation_reason", length = 500)
+	private String escalationReason;
+
 	@Version
 	@Column(nullable = false)
 	private long version;
@@ -155,6 +161,81 @@ public class Ticket {
 	@PrePersist
 	void startUnchanged() {
 		this.updatedAt = this.createdAt;
+	}
+
+	/**
+	 * Takes one step of the workflow, with its side effects. Whether the actor may take it was
+	 * decided by {@link TicketStateMachine#require}.
+	 *
+	 * @param actor null when the application itself takes the step
+	 */
+	void apply(TicketTransition step, User actor, Instant now) {
+		if (step.from() != status) {
+			throw new IllegalStateException("A step from " + step.from() + " does not fit " + this);
+		}
+		for (TicketTransition.Effect effect : step.effects()) {
+			switch (effect) {
+				case ASSIGN_ACTOR_IF_UNASSIGNED -> this.assignee = assignee == null ? actor : assignee;
+				case SET_RESOLVED_AT -> this.resolvedAt = now;
+				case REOPEN -> this.resolvedAt = null;
+				case SET_CLOSED_AT -> this.closedAt = now;
+			}
+		}
+		this.status = step.to();
+	}
+
+	/**
+	 * The one place that decides what counts as the first response: the first reaction by an agent
+	 * or admin. Call it for everything the customer can see, whoever did it; reactions by customers
+	 * and later ones change nothing.
+	 */
+	void recordResponse(User by, Instant now) {
+		if (firstRespondedAt == null && by.getRole().isStaff()) {
+			this.firstRespondedAt = now;
+		}
+	}
+
+	/** @param assignee null to unassign */
+	void assignTo(User assignee) {
+		this.assignee = assignee;
+	}
+
+	void changeTitle(String title) {
+		this.title = Objects.requireNonNull(title, "title must not be null");
+	}
+
+	void changeDescription(String description) {
+		this.description = Objects.requireNonNull(description, "description must not be null");
+	}
+
+	void changeCategory(Category category) {
+		this.category = Objects.requireNonNull(category, "category must not be null");
+	}
+
+	/**
+	 * Sets the priority and the due times that go with it. A breach mark is removed only when its new
+	 * due time is still ahead: the deadline it stood for no longer counts. This never sets a mark;
+	 * finding missed deadlines is a job of its own.
+	 *
+	 * @param dueTimes of the new priority, counted from {@code createdAt}
+	 */
+	void changePriority(Priority priority, SlaDueTimes dueTimes, Instant now) {
+		this.priority = Objects.requireNonNull(priority, "priority must not be null");
+		this.firstResponseDueAt = dueTimes.firstResponseDueAt();
+		this.resolutionDueAt = dueTimes.resolutionDueAt();
+		this.firstResponseBreached = firstResponseBreached && !firstResponseDueAt.isAfter(now);
+		this.resolutionBreached = resolutionBreached && !resolutionDueAt.isAfter(now);
+	}
+
+	/**
+	 * One priority level up, with the customer's reason. The caller checks that it is the first time.
+	 *
+	 * @param dueTimes of the raised priority, counted from {@code createdAt}
+	 */
+	void escalate(String reason, SlaDueTimes dueTimes, Instant now) {
+		changePriority(priority.oneLevelUp(), dueTimes, now);
+		this.escalatedAt = now;
+		this.escalationReason = reason;
 	}
 
 	public Long getId() {
@@ -219,6 +300,14 @@ public class Ticket {
 
 	public boolean isResolutionBreached() {
 		return resolutionBreached;
+	}
+
+	public Instant getEscalatedAt() {
+		return escalatedAt;
+	}
+
+	public String getEscalationReason() {
+		return escalationReason;
 	}
 
 	public long getVersion() {

@@ -35,6 +35,7 @@ import io.github.viveksadhu9725.helpdesk.common.error.FieldViolation;
 import io.github.viveksadhu9725.helpdesk.common.error.NotFoundException;
 import io.github.viveksadhu9725.helpdesk.common.error.RequestValidationException;
 import io.github.viveksadhu9725.helpdesk.common.error.UnauthorizedException;
+import io.github.viveksadhu9725.helpdesk.settings.SettingsService;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
 import io.github.viveksadhu9725.helpdesk.sla.SlaPolicyService;
@@ -63,7 +64,7 @@ class TicketServiceTest {
 	private final SlaPolicyService slaPolicies = mock(SlaPolicyService.class);
 
 	private final TicketService service = new TicketService(tickets, categories, users, new UserAccess(users),
-			slaPolicies, new MutableClock(NOW));
+			slaPolicies, mock(SettingsService.class), new MutableClock(NOW));
 
 	private final User customer = stored(10L, Role.CUSTOMER);
 

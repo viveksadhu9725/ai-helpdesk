@@ -1,0 +1,118 @@
+package io.github.viveksadhu9725.helpdesk.ticket;
+
+import java.time.Instant;
+import java.util.Objects;
+
+import io.github.viveksadhu9725.helpdesk.user.Role;
+import io.github.viveksadhu9725.helpdesk.user.User;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.EnumType;
+import jakarta.persistence.Enumerated;
+import jakarta.persistence.FetchType;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.GenerationType;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.Table;
+
+/** A message on a ticket, or an internal note of the team. Never changes once it is written. */
+@Entity
+@Table(name = "ticket_comments")
+public class TicketComment {
+
+	@Id
+	@GeneratedValue(strategy = GenerationType.IDENTITY)
+	private Long id;
+
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "ticket_id", nullable = false, updatable = false)
+	private Ticket ticket;
+
+	@ManyToOne(fetch = FetchType.LAZY, optional = false)
+	@JoinColumn(name = "author_id", nullable = false, updatable = false)
+	private User author;
+
+	/** The author's role when they wrote this. Their current role can be a different one. */
+	@Enumerated(EnumType.STRING)
+	@Column(name = "author_role", nullable = false, updatable = false, length = 20)
+	private Role authorRole;
+
+	@Column(nullable = false, updatable = false, length = 5000)
+	private String body;
+
+	@Column(nullable = false, updatable = false)
+	private boolean internal;
+
+	@Enumerated(EnumType.STRING)
+	@Column(nullable = false, updatable = false, length = 20)
+	private CommentSource source = CommentSource.HUMAN;
+
+	@Column(name = "created_at", nullable = false, updatable = false)
+	private Instant createdAt;
+
+	/** For JPA only. */
+	protected TicketComment() {
+	}
+
+	/**
+	 * @param body must already be trimmed
+	 * @param internal only for agents and admins; the database refuses it for a customer
+	 */
+	TicketComment(Ticket ticket, User author, String body, boolean internal, Instant createdAt) {
+		this.ticket = Objects.requireNonNull(ticket, "ticket must not be null");
+		this.author = Objects.requireNonNull(author, "author must not be null");
+		this.authorRole = author.getRole();
+		this.body = Objects.requireNonNull(body, "body must not be null");
+		this.internal = internal;
+		this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
+	}
+
+	public Long getId() {
+		return id;
+	}
+
+	public User getAuthor() {
+		return author;
+	}
+
+	public Role getAuthorRole() {
+		return authorRole;
+	}
+
+	public String getBody() {
+		return body;
+	}
+
+	public boolean isInternal() {
+		return internal;
+	}
+
+	public CommentSource getSource() {
+		return source;
+	}
+
+	public Instant getCreatedAt() {
+		return createdAt;
+	}
+
+	/** Two comments are equal when they are the same database row (see {@link User#equals}). */
+	@Override
+	public boolean equals(Object other) {
+		return this == other || (other instanceof TicketComment that && id != null && id.equals(that.getId()));
+	}
+
+	/** Constant on purpose: the id is only assigned on insert (see {@link User#hashCode}). */
+	@Override
+	public int hashCode() {
+		return TicketComment.class.hashCode();
+	}
+
+	/** Leaves out the text, so a comment can be logged safely. */
+	@Override
+	public String toString() {
+		return "TicketComment[id=" + id + ", internal=" + internal + "]";
+	}
+
+}

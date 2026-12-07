@@ -99,9 +99,11 @@ public class TicketController {
 	@Operation(summary = "Move a ticket to another status", description = "Agents and admins: OPEN to IN_PROGRESS "
 			+ "(assigns the caller if nobody is assigned), IN_PROGRESS to WAITING_ON_CUSTOMER and back, both to "
 			+ "RESOLVED, and RESOLVED back to IN_PROGRESS. The customer: OPEN or RESOLVED to CLOSED, and for some days "
-			+ "RESOLVED back to IN_PROGRESS. Admins can close OPEN and RESOLVED tickets too.")
+			+ "RESOLVED back to IN_PROGRESS. Admins can close OPEN and RESOLVED tickets too. A `note` is saved as a "
+			+ "comment together with the new status.")
 	@ApiResponse(responseCode = "200", description = "The changed ticket")
-	@ApiResponse(responseCode = "400", description = "Missing or unknown status, or a note (VALIDATION_FAILED)",
+	@ApiResponse(responseCode = "400", description = "Missing or unknown status, invalid note, or a customer asks for an "
+			+ "internal note (VALIDATION_FAILED)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))

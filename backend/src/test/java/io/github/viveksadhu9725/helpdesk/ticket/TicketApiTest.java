@@ -98,7 +98,7 @@ class TicketApiTest {
 		assertThat(created.propertyNames()).containsExactlyInAnyOrder("id", "number", "title", "description",
 				"status", "priority", "category", "customer", "assignee", "firstResponseDueAt", "resolutionDueAt",
 				"firstRespondedAt", "resolvedAt", "closedAt", "firstResponseBreached", "resolutionBreached",
-				"escalatedAt", "escalationReason", "createdAt", "updatedAt", "version");
+				"escalatedAt", "escalationReason", "commentCount", "createdAt", "updatedAt", "version");
 		assertThat(created.get("customer").propertyNames()).containsExactlyInAnyOrder("id", "fullName", "email");
 		for (String unset : List.of("category", "assignee", "firstRespondedAt", "resolvedAt", "closedAt", "escalatedAt",
 				"escalationReason")) {
@@ -394,8 +394,8 @@ class TicketApiTest {
 	}
 
 	/**
-	 * Ten tickets with ten different customers, assignees and categories must cost as many SQL
-	 * statements as two. If the list loaded those one by one, the larger page would need 24 more.
+	 * Ten tickets with ten different customers, assignees, categories and comments must cost as many SQL
+	 * statements as two. If the list loaded those one by one, the larger page would need 32 more.
 	 */
 	@Test
 	void listingMoreTicketsDoesNotRunMoreQueries() {
@@ -418,12 +418,14 @@ class TicketApiTest {
 	}
 
 	private void assertSameStatementsForTwoAndTenTickets(String token) {
-		// The caller, the page and the total count.
-		assertThat(statementsFor(token, URL + "?size=2", 2)).isEqualTo(3);
-		assertThat(statementsFor(token, URL + "?size=10", 10)).isEqualTo(3);
+		// The caller, the page, the total and the comment counts of the page.
+		assertThat(statementsFor(token, URL + "?size=2", 2)).isEqualTo(4);
+		assertThat(statementsFor(token, URL + "?size=10", 10)).isEqualTo(4);
 	}
 
 	private void assignAndCategorize(long ticketId) {
+		jdbc.update("insert into ticket_comments (ticket_id, author_id, author_role, body, created_at) "
+				+ "select id, customer_id, 'CUSTOMER', 'Any news?', now() from tickets where id = ?", ticketId);
 		jdbc.update("update tickets set assignee_id = ?, category_id = ? where id = ?",
 				testUsers.create(Role.AGENT).getId(), newCategory(), ticketId);
 	}

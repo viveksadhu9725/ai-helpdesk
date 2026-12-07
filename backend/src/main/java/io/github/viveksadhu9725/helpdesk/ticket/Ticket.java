@@ -5,6 +5,7 @@ import java.util.Objects;
 
 import org.hibernate.annotations.Formula;
 import org.hibernate.annotations.Generated;
+import org.hibernate.annotations.OptimisticLock;
 import org.springframework.data.annotation.LastModifiedDate;
 import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
@@ -127,6 +128,11 @@ public class Ticket {
 	@Column(name = "created_at", nullable = false, updatable = false)
 	private Instant createdAt;
 
+	/**
+	 * Alone it does not raise the version: a plain comment only changes this, and must not make the
+	 * change somebody is preparing with the current version fail.
+	 */
+	@OptimisticLock(excluded = true)
 	@LastModifiedDate
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
@@ -186,13 +192,18 @@ public class Ticket {
 
 	/**
 	 * The one place that decides what counts as the first response: the first reaction by an agent
-	 * or admin. Call it for everything the customer can see, whoever did it; reactions by customers
-	 * and later ones change nothing.
+	 * or admin. Call it for status changes and public comments, whoever made them; reactions by
+	 * customers and later ones change nothing.
 	 */
 	void recordResponse(User by, Instant now) {
 		if (firstRespondedAt == null && by.getRole().isStaff()) {
 			this.firstRespondedAt = now;
 		}
+	}
+
+	/** Counts as updated, for changes that are not in this row, such as a comment. */
+	void touch(Instant now) {
+		this.updatedAt = now;
 	}
 
 	/** @param assignee null to unassign */

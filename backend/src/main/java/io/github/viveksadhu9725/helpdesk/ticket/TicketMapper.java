@@ -13,15 +13,19 @@ public final class TicketMapper {
 	private TicketMapper() {
 	}
 
-	/** Reads category, customer and assignee, so they should already be loaded with the ticket. */
-	public static TicketResponse toResponse(Ticket ticket) {
+	/**
+	 * Reads category, customer and assignee, so they should already be loaded with the ticket.
+	 *
+	 * @param commentCount only the comments the caller may see
+	 */
+	public static TicketResponse toResponse(Ticket ticket, long commentCount) {
 		return new TicketResponse(ticket.getId(), ticket.getNumber(), ticket.getTitle(), ticket.getDescription(),
 				ticket.getStatus(), ticket.getPriority(), category(ticket.getCategory()),
 				customer(ticket.getCustomer()), assignee(ticket.getAssignee()), ticket.getFirstResponseDueAt(),
 				ticket.getResolutionDueAt(), ticket.getFirstRespondedAt(), ticket.getResolvedAt(),
 				ticket.getClosedAt(), ticket.isFirstResponseBreached(), ticket.isResolutionBreached(),
-				ticket.getEscalatedAt(), ticket.getEscalationReason(), ticket.getCreatedAt(), ticket.getUpdatedAt(),
-				ticket.getVersion());
+				ticket.getEscalatedAt(), ticket.getEscalationReason(), commentCount, ticket.getCreatedAt(),
+				ticket.getUpdatedAt(), ticket.getVersion());
 	}
 
 	private static CategoryRef category(Category category) {

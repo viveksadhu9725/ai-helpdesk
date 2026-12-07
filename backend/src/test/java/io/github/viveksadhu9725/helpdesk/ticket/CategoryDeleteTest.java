@@ -24,6 +24,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 import io.github.viveksadhu9725.helpdesk.TestUsers;
 import io.github.viveksadhu9725.helpdesk.category.CategoryService;
+import io.github.viveksadhu9725.helpdesk.category.dto.UpdateCategoryRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.RequestValidationException;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.CreateTicketRequest;
 import io.github.viveksadhu9725.helpdesk.user.Role;
@@ -111,6 +112,22 @@ class CategoryDeleteTest {
 
 		assertThatExceptionOfType(ExecutionException.class).isThrownBy(() -> create.get(30, TimeUnit.SECONDS))
 			.withCauseInstanceOf(RequestValidationException.class);
+	}
+
+	/**
+	 * The edit must read the category after the delete has committed. Working on an older copy, it
+	 * would write back "active" together with the new description.
+	 */
+	@Test
+	void anEditDuringADeleteDoesNotReactivateTheCategory() throws Exception {
+		createTicket();
+		UpdateCategoryRequest newText = new UpdateCategoryRequest(null, "New text", null);
+
+		runWhileUncommitted(() -> categoryService.delete(admin.getId(), categoryId),
+				() -> categoryService.update(admin.getId(), categoryId, newText))
+			.get(30, TimeUnit.SECONDS);
+
+		assertThat(categoryIsActive()).isFalse();
 	}
 
 	/**

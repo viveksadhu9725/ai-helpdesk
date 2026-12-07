@@ -105,7 +105,7 @@ public class CategoryService {
 	@Transactional
 	public CategoryResponse update(long actorId, long id, UpdateCategoryRequest request) {
 		adminAccess.requireActiveAdmin(actorId);
-		Category category = find(id);
+		Category category = findForUpdate(id);
 		List<String> changed = new ArrayList<>();
 		if (request.name() != null && !request.name().equals(category.getName())) {
 			if (categories.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
@@ -146,7 +146,7 @@ public class CategoryService {
 	@Transactional
 	public void delete(long actorId, long id) {
 		adminAccess.requireActiveAdmin(actorId);
-		Category category = categories.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException(NOT_FOUND));
+		Category category = findForUpdate(id);
 		if (usage.isInUse(id)) {
 			category.deactivate();
 			log.info("Admin {} deleted category {} ({}): still used by tickets, so it was deactivated instead",
@@ -155,6 +155,11 @@ public class CategoryService {
 		}
 		categories.delete(category);
 		log.info("Admin {} deleted category {} ({})", actorId, id, category.getName());
+	}
+
+	/** Locks the row, so an edit and a delete at the same moment run one after the other. */
+	private Category findForUpdate(long id) {
+		return categories.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException(NOT_FOUND));
 	}
 
 	private Category find(long id) {

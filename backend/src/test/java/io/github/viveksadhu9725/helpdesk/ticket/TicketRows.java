@@ -1,5 +1,7 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -26,13 +28,13 @@ final class TicketRows {
 		Map<String, Object> row = new LinkedHashMap<>(
 				Map.of("title", "Wi-Fi is down", "description", "No network in the hostel since morning."));
 		row.put("customer_id", customerId);
+		// Not the database's now(): the clock of the Docker machine can differ from the application's.
+		row.put("created_at", Timestamp.from(Instant.now()));
 		row.putAll(columns);
 		return jdbc.queryForObject("insert into tickets (" + String.join(", ", row.keySet())
-				+ ", first_response_due_at, resolution_due_at, updated_at"
-				+ (row.containsKey("created_at") ? "" : ", created_at") + ") overriding system value values ("
-				+ String.join(", ", Collections.nCopies(row.size(), "?")) + ", now(), now(), now()"
-				+ (row.containsKey("created_at") ? "" : ", now()") + ") returning id", Long.class,
-				row.values().toArray());
+				+ ", first_response_due_at, resolution_due_at, updated_at) overriding system value values ("
+				+ String.join(", ", Collections.nCopies(row.size(), "?")) + ", now(), now(), now()) returning id",
+				Long.class, row.values().toArray());
 	}
 
 }

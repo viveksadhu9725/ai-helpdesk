@@ -405,7 +405,7 @@ class TicketApiTest {
 		assertSameStatementsForTwoAndTenTickets(testUsers.bearer(Role.AGENT));
 	}
 
-	/** Customers have a query of their own, so it needs its own check. */
+	/** The same for a customer, whose list has one more condition. */
 	@Test
 	void listingMoreOfACustomersTicketsDoesNotRunMoreQueries() {
 		User customer = testUsers.create(Role.CUSTOMER);

@@ -47,7 +47,7 @@ class TicketListPerformanceTest {
 
 	private static final int PEOPLE = 25;
 
-	/** Of ten tickets, one each; the other six are closed. */
+	/** Of 25 tickets, one each; the other 21 are closed. */
 	private static final List<String> ACTIVE = List.of("OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER", "RESOLVED");
 
 	private static final String[] PRIORITIES = { "LOW", "MEDIUM", "HIGH", "URGENT" };
@@ -74,14 +74,14 @@ class TicketListPerformanceTest {
 	private long agentId;
 
 	/**
-	 * Ticket i is i minutes older than the newest one. Every tenth ticket is open and most are
-	 * closed, as in a real help desk; PostgreSQL picks an index by how many rows it expects. Every
-	 * 50th is about a projector (and open), every 100th missed a deadline.
+	 * Ticket i is i minutes older than the newest one. Every 25th ticket is open and most are
+	 * closed, as in a real help desk. Every 50th is about a projector (and open), every 100th missed
+	 * a deadline.
 	 */
 	@BeforeEach
 	void fiveHundredTickets() {
 		// Only inside this transaction: tickets of other tests would change the numbers above.
-		jdbc.update("delete from tickets");
+		jdbc.execute("truncate tickets cascade");
 		List<Long> customers = new ArrayList<>();
 		List<Long> agents = new ArrayList<>();
 		for (int i = 0; i < PEOPLE; i++) {
@@ -97,7 +97,7 @@ class TicketListPerformanceTest {
 			Timestamp createdAt = Timestamp.from(NEWEST.minus(Duration.ofMinutes(i)));
 			rows.add(new Object[] { i % 50 == 0 ? "Projector " + i + " is dark" : "Request " + i + " about my account",
 					"I noticed this on Monday and it still happens today. ".repeat(10) + "Reference " + i,
-					i % 10 < ACTIVE.size() ? ACTIVE.get(i % 10) : "CLOSED", PRIORITIES[i % PRIORITIES.length],
+					i % 25 < ACTIVE.size() ? ACTIVE.get(i % 25) : "CLOSED", PRIORITIES[i % PRIORITIES.length],
 					categories.get(i % categories.size()), customers.get(i % PEOPLE), agents.get(i % PEOPLE),
 					i % 100 == 0, createdAt, createdAt, createdAt, createdAt });
 		}
@@ -126,22 +126,27 @@ class TicketListPerformanceTest {
 		assertThat(statementsFor("status=OPEN&status=CLOSED&q=account&size=100", 100)).isEqualTo(3);
 	}
 
+	/**
+	 * Reading all of 500 short tickets is about as cheap as any index, so PostgreSQL's free choice
+	 * would be a coin toss here. The plan tests switch off reading the whole table. An index then
+	 * only shows up if it can really answer the query.
+	 */
 	@Test
-	void filteredListsUseTheirIndexes() {
+	void indexesReturnFilteredListsAlreadySorted() {
 		collectStatistics();
+		jdbc.execute("set local enable_seqscan = off");
+		jdbc.execute("set local enable_bitmapscan = off");
+		jdbc.execute("set local enable_sort = off");
 
-		// The index returns the tickets in list order, so nothing has to be sorted.
 		assertThat(planOf("status=OPEN", "OPEN")).contains("Index Scan using tickets_status_created_at_idx")
 			.doesNotContain("Sort");
-		assertThat(planOf("assigneeId=" + agentId, agentId)).contains("tickets_assignee_id_created_at_idx");
-		assertThat(planOf("breached=true")).contains("tickets_breached_idx");
+		assertThat(planOf("assigneeId=" + agentId, agentId))
+			.contains("Index Scan using tickets_assignee_id_created_at_idx")
+			.doesNotContain("Sort");
+		assertThat(planOf("breached=true")).contains("Index Scan using tickets_breached_idx").doesNotContain("Sort");
 	}
 
-	/**
-	 * Reading all of 500 short tickets is as cheap as using the text index, so PostgreSQL would not
-	 * choose it yet. With the other ways to read the table switched off, the index only shows up in
-	 * the plan if it can really answer the query.
-	 */
+	/** See above. Trigram indexes only support bitmap scans, so plain index scans are off as well. */
 	@Test
 	void theTextSearchCanUseItsIndexes() {
 		collectStatistics();
@@ -156,7 +161,8 @@ class TicketListPerformanceTest {
 
 	/** What autovacuum does in a running system: collect statistics and tidy the text index. */
 	private void collectStatistics() {
-		jdbc.execute("analyze tickets");
+		// The joined tables too: without their statistics the plan depends on whether autovacuum ran.
+		jdbc.execute("analyze tickets, users, categories");
 		jdbc.queryForObject("select gin_clean_pending_list('tickets_text_search_idx')", Long.class);
 	}
 

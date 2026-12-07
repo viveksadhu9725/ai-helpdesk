@@ -4,11 +4,10 @@ import java.util.Locale;
 
 import org.springframework.data.jpa.domain.PredicateSpecification;
 
+import io.github.viveksadhu9725.helpdesk.common.persistence.LikePatterns;
+
 /** The filters of the admin user list, as specifications that can be combined freely. */
 final class UserSpecifications {
-
-	/** The escape character for LIKE patterns, so a search for "50%" or "a_b" finds exactly that. */
-	private static final char ESCAPE = '\\';
 
 	private UserSpecifications() {
 	}
@@ -27,14 +26,9 @@ final class UserSpecifications {
 	 * is fine for the number of staff and customers one organization has.
 	 */
 	static PredicateSpecification<User> emailOrNameContains(String text) {
-		String pattern = "%" + escapeLike(text.toLowerCase(Locale.ROOT)) + "%";
-		return (user, builder) -> builder.or(builder.like(user.get("email"), pattern, ESCAPE),
-				builder.like(builder.lower(user.get("fullName")), pattern, ESCAPE));
-	}
-
-	/** {@code %} and {@code _} are wildcards in LIKE; the user means them literally. */
-	static String escapeLike(String text) {
-		return text.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
+		String pattern = LikePatterns.contains(text.toLowerCase(Locale.ROOT));
+		return (user, builder) -> builder.or(builder.like(user.get("email"), pattern, LikePatterns.ESCAPE),
+				builder.like(builder.lower(user.get("fullName")), pattern, LikePatterns.ESCAPE));
 	}
 
 }

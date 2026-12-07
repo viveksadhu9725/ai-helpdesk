@@ -345,18 +345,32 @@ class TicketApiTest {
 	@Test
 	void listingMoreTicketsDoesNotRunMoreQueries() {
 		for (int i = 0; i < 11; i++) {
-			long id = createFor(testUsers.create(Role.CUSTOMER));
-			jdbc.update("update tickets set assignee_id = ?, category_id = ? where id = ?",
-					testUsers.create(Role.AGENT).getId(), newCategory(), id);
+			assignAndCategorize(createFor(testUsers.create(Role.CUSTOMER)));
 		}
-		String agent = testUsers.bearer(Role.AGENT);
 
-		long forTwo = statementsFor(agent, URL + "?size=2", 2);
-		long forTen = statementsFor(agent, URL + "?size=10", 10);
+		assertSameStatementsForTwoAndTenTickets(testUsers.bearer(Role.AGENT));
+	}
 
+	/** Customers have a query of their own, so it needs its own check. */
+	@Test
+	void listingMoreOfACustomersTicketsDoesNotRunMoreQueries() {
+		User customer = testUsers.create(Role.CUSTOMER);
+		for (int i = 0; i < 11; i++) {
+			assignAndCategorize(createFor(customer));
+		}
+
+		assertSameStatementsForTwoAndTenTickets(testUsers.bearer(customer));
+	}
+
+	private void assertSameStatementsForTwoAndTenTickets(String token) {
 		// The caller, the page and the total count.
-		assertThat(forTwo).isEqualTo(3);
-		assertThat(forTen).isEqualTo(forTwo);
+		assertThat(statementsFor(token, URL + "?size=2", 2)).isEqualTo(3);
+		assertThat(statementsFor(token, URL + "?size=10", 10)).isEqualTo(3);
+	}
+
+	private void assignAndCategorize(long ticketId) {
+		jdbc.update("update tickets set assignee_id = ?, category_id = ? where id = ?",
+				testUsers.create(Role.AGENT).getId(), newCategory(), ticketId);
 	}
 
 	/** How many SQL statements Hibernate prepares for one list request. */

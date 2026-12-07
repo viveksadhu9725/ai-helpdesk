@@ -13,6 +13,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.RepeatedTest;
@@ -50,6 +51,12 @@ class TicketConcurrencyTest {
 
 	@Autowired
 	private TransactionTemplate transactions;
+
+	@Autowired
+	private SlaBreachService breaches;
+
+	@Autowired
+	private TicketAutoCloseService autoClose;
 
 	private User first;
 
@@ -193,6 +200,33 @@ class TicketConcurrencyTest {
 		assertThat(comments()).isEmpty();
 	}
 
+	// --- the jobs ---
+
+	@Test
+	void anAgentStartsWhileTheJobMarksTheMissedDeadline() throws Exception {
+		set("first_response_due_at = now() - interval '1 hour', resolution_due_at = now() + interval '1 day'");
+
+		Race race = race(job(() -> breaches.check(ticketId)), moveTo(first, "IN_PROGRESS"));
+
+		assertLostTheRace(race.second());
+		assertThat(column("first_response_breached")).isEqualTo(true);
+		assertThat(column("status")).isEqualTo("OPEN");
+		assertThat(column("version")).isEqualTo(1L);
+	}
+
+	/** The customer is told, so the text is not lost without a word. */
+	@Test
+	void theCustomerRepliesWhileTheJobClosesTheTicket() throws Exception {
+		set("status = 'RESOLVED', resolved_at = now() - interval '4 days'");
+
+		Race race = race(job(() -> autoClose.close(ticketId, 3)), comment(customer, "Still broken."));
+
+		assertThat(race.second()).hasStatus(409);
+		assertThat(race.second()).bodyJson().extractingPath("$.detail").isEqualTo(TicketCommentService.CLOSED);
+		assertThat(column("status")).isEqualTo("CLOSED");
+		assertThat(comments()).hasSize(1).doesNotContain("Still broken.");
+	}
+
 	/** Without any orchestration, started together; repeated because timing varies. */
 	@RepeatedTest(5)
 	void parallelTakesHaveExactlyOneWinner() throws Exception {
@@ -262,6 +296,14 @@ class TicketConcurrencyTest {
 			release.countDown();
 			threads.shutdownNow();
 		}
+	}
+
+	/** A job has no response. */
+	private static Callable<MvcTestResult> job(Supplier<List<TicketBatch.Outcome>> job) {
+		return () -> {
+			assertThat(job.get()).isNotEmpty().doesNotContain(TicketBatch.Outcome.BUSY);
+			return null;
+		};
 	}
 
 	private Callable<MvcTestResult> assignTo(User actor, User assignee) {

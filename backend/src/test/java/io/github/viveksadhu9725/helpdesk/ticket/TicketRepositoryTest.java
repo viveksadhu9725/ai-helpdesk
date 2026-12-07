@@ -14,6 +14,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Direction;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.util.ReflectionTestUtils;
 
@@ -136,7 +137,7 @@ class TicketRepositoryTest {
 
 	private List<Ticket> sortedBy(String field, Direction direction) {
 		return tickets
-			.findByCustomerId(customer.getId(),
+			.findAll(Specification.where(TicketSpecifications.hasCustomer(customer.getId())),
 					TicketSorting.toEntitySort(PageRequest.of(0, 20, Sort.by(direction, field, "id"))))
 			.getContent();
 	}

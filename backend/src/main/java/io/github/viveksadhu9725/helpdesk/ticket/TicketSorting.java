@@ -15,7 +15,8 @@ import org.springframework.data.domain.Sort;
 final class TicketSorting {
 
 	/** The names used in the {@code sort} parameter. Anything else is a 400. */
-	static final Set<String> SORTABLE_FIELDS = Set.of("createdAt", "updatedAt", "priority", "status", "number");
+	static final Set<String> SORTABLE_FIELDS = Set.of("createdAt", "updatedAt", "priority", "status", "number",
+			"firstResponseDueAt", "resolutionDueAt");
 
 	static final Sort DEFAULT_SORT = Sort.by(Sort.Direction.DESC, "createdAt");
 

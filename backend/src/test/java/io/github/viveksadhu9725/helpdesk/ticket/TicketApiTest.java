@@ -334,7 +334,8 @@ class TicketApiTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "createdAt", "updatedAt", "priority", "status", "number" })
+	@ValueSource(strings = { "createdAt", "updatedAt", "priority", "status", "number", "firstResponseDueAt",
+			"resolutionDueAt" })
 	void theListCanBeSortedByEachAllowedField(String field) {
 		User customer = testUsers.create(Role.CUSTOMER);
 		long first = createFor(customer);
@@ -371,6 +372,18 @@ class TicketApiTest {
 
 		assertThat(ids(get(token, URL))).containsExactly(second, first);
 		assertThat(ids(get(token, URL + "?sort=updatedAt,desc"))).containsExactly(first, second);
+	}
+
+	@Test
+	void sortingByDeadlinePutsTheTicketThatIsDueFirstOnTop() {
+		User customer = testUsers.create(Role.CUSTOMER);
+		long first = createFor(customer);
+		long second = createFor(customer);
+		jdbc.update("update tickets set resolution_due_at = resolution_due_at - interval '1 hour' where id = ?", second);
+		String token = testUsers.bearer(customer);
+
+		assertThat(ids(get(token, URL + "?sort=resolutionDueAt,asc"))).containsExactly(second, first);
+		assertThat(ids(get(token, URL + "?sort=firstResponseDueAt,asc"))).containsExactly(first, second);
 	}
 
 	@ParameterizedTest

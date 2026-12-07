@@ -43,7 +43,7 @@ public record CreateTicketRequest(
 	 * PostgreSQL can't store U+0000 in text. Half of a surrogate pair (an emoji cut in two) is not a
 	 * character either and would be saved as a question mark; whole emoji match.
 	 */
-	static final String STORABLE = "[^\\x00\\x{D800}-\\x{DFFF}]*";
+	public static final String STORABLE = "[^\\x00\\x{D800}-\\x{DFFF}]*";
 
 	public CreateTicketRequest {
 		title = title == null ? null : title.strip();

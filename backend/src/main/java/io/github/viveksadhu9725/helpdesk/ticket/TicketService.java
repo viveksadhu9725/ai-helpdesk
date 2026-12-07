@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.PredicateSpecification;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,6 +54,12 @@ public class TicketService {
 	static final String CUSTOMER_INVALID = "Must be the id of an active customer.";
 
 	static final String CATEGORY_INVALID = "Must be the id of an active category.";
+
+	static final String FILTER_NOT_ALLOWED = "Only agents and admins can use this filter.";
+
+	static final String UNASSIGNED_WITH_ASSIGNEE = "Can't be combined with assigneeId.";
+
+	static final String PERIOD_REVERSED = "Must not be after createdTo.";
 
 	private static final Logger log = LoggerFactory.getLogger(TicketService.class);
 
@@ -126,18 +134,54 @@ public class TicketService {
 	}
 
 	/**
-	 * A page of every ticket for staff, or of the caller's own tickets for a customer.
+	 * A page of the tickets that match the filter: out of all tickets for staff, out of their own
+	 * for a customer.
+	 *
+	 * <p>Ids are not checked: an unknown category, customer or assignee gives an empty page. That
+	 * way the tickets of a disabled customer, an inactive category or a former agent can still be
+	 * found.
 	 *
 	 * @param pageable sorted by API field names (see {@link TicketSorting})
 	 * @throws UnauthorizedException if the caller no longer exists or is disabled
+	 * @throws RequestValidationException if a customer uses a filter for staff, or filters contradict
+	 * each other
 	 */
 	@Transactional(readOnly = true)
-	public PageResponse<TicketResponse> list(long actorId, Pageable pageable) {
+	public PageResponse<TicketResponse> list(long actorId, TicketFilter filter, Pageable pageable) {
 		User actor = userAccess.requireActiveUser(actorId);
-		Pageable sorted = TicketSorting.toEntitySort(pageable);
-		Page<Ticket> page = actor.getRole().isStaff() ? tickets.findAll(sorted)
-				: tickets.findByCustomerId(actorId, sorted);
+		boolean staff = actor.getRole().isStaff();
+		checkFilter(filter, staff);
+		PredicateSpecification<Ticket> matching = TicketSpecifications.matching(filter);
+		PredicateSpecification<Ticket> visible = staff ? matching
+				: TicketSpecifications.hasCustomer(actorId).and(matching);
+		Page<Ticket> page = tickets.findAll(Specification.where(visible), TicketSorting.toEntitySort(pageable));
 		return PageResponse.from(page, TicketMapper::toResponse);
+	}
+
+	private static void checkFilter(TicketFilter filter, boolean staff) {
+		List<FieldViolation> errors = new ArrayList<>();
+		if (!staff) {
+			refuseIfSet("assigneeId", filter.assigneeId(), errors);
+			refuseIfSet("unassigned", filter.unassigned(), errors);
+			refuseIfSet("customerId", filter.customerId(), errors);
+			refuseIfSet("breached", filter.breached(), errors);
+		}
+		else if (filter.assigneeId() != null && Boolean.TRUE.equals(filter.unassigned())) {
+			errors.add(new FieldViolation("unassigned", UNASSIGNED_WITH_ASSIGNEE));
+		}
+		if (filter.createdFrom() != null && filter.createdTo() != null
+				&& filter.createdFrom().isAfter(filter.createdTo())) {
+			errors.add(new FieldViolation("createdFrom", PERIOD_REVERSED));
+		}
+		if (!errors.isEmpty()) {
+			throw new RequestValidationException(errors);
+		}
+	}
+
+	private static void refuseIfSet(String field, Object value, List<FieldViolation> errors) {
+		if (value != null) {
+			errors.add(new FieldViolation(field, FILTER_NOT_ALLOWED));
+		}
 	}
 
 	/** Who the new ticket belongs to. Adds an error when the caller sent an id they may not or can't use. */

@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -14,6 +15,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -21,7 +23,9 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.viveksadhu9725.helpdesk.MutableClock;
@@ -222,7 +226,7 @@ class TicketServiceTest {
 
 		assertThatExceptionOfType(UnauthorizedException.class).isThrownBy(() -> service.get(10L, 1001L));
 		assertThatExceptionOfType(UnauthorizedException.class)
-			.isThrownBy(() -> service.list(10L, PageRequest.of(0, 20)));
+			.isThrownBy(() -> service.list(10L, TicketFilter.NONE, PageRequest.of(0, 20)));
 		verifyNoInteractions(tickets);
 	}
 
@@ -250,26 +254,34 @@ class TicketServiceTest {
 	}
 
 	@Test
-	void aCustomersListContainsOnlyTheirOwnTickets() {
-		when(tickets.findByCustomerId(any(), any())).thenReturn(new PageImpl<>(List.of(ticket())));
+	void theListIsSortedByTheMeaningOfTheField() {
+		when(tickets.findAll(anyFilter(), any(Pageable.class))).thenReturn(new PageImpl<>(List.of(ticket())));
 
-		assertThat(service.list(10L, PageRequest.of(0, 20)).content()).hasSize(1);
-		verify(tickets).findByCustomerId(10L, PageRequest.of(0, 20));
+		var page = service.list(10L, TicketFilter.NONE, PageRequest.of(0, 20, Sort.by("priority")));
+
+		assertThat(page.content()).hasSize(1);
+		verify(tickets).findAll(anyFilter(), eq(PageRequest.of(0, 20, Sort.by("priorityRank"))));
 	}
 
 	@Test
-	void bothListsSortByTheMeaningOfTheField() {
-		stored(20L, Role.AGENT);
-		when(tickets.findByCustomerId(any(), any())).thenReturn(new PageImpl<>(List.of()));
-		when(tickets.findAll(any(PageRequest.class))).thenReturn(new PageImpl<>(List.of()));
-		PageRequest byPriority = PageRequest.of(0, 20, Sort.by("priority"));
+	void everyFilterProblemIsReportedAtOnce() {
+		TicketFilter everything = new TicketFilter(Set.of(), Set.of(), null, 20L, true, 10L, false, null, NOW,
+				NOW.minusSeconds(1));
 
-		service.list(10L, byPriority);
-		service.list(20L, byPriority);
+		RequestValidationException refused = catchThrowableOfType(RequestValidationException.class,
+				() -> service.list(10L, everything, PageRequest.of(0, 20)));
 
-		PageRequest byRank = PageRequest.of(0, 20, Sort.by("priorityRank"));
-		verify(tickets).findByCustomerId(10L, byRank);
-		verify(tickets).findAll(byRank);
+		assertThat(refused.getErrors()).containsExactly(
+				new FieldViolation("assigneeId", TicketService.FILTER_NOT_ALLOWED),
+				new FieldViolation("unassigned", TicketService.FILTER_NOT_ALLOWED),
+				new FieldViolation("customerId", TicketService.FILTER_NOT_ALLOWED),
+				new FieldViolation("breached", TicketService.FILTER_NOT_ALLOWED),
+				new FieldViolation("createdFrom", TicketService.PERIOD_REVERSED));
+		verifyNoInteractions(tickets);
+	}
+
+	private static Specification<Ticket> anyFilter() {
+		return any();
 	}
 
 	private void assertInvalidCustomer(long customerId) {

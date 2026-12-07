@@ -57,6 +57,7 @@ class TicketSchemaTest {
 	@Test
 	void aNumberCannotBeChosenByHand() {
 		assertThatExceptionOfType(DataAccessException.class).isThrownBy(() -> insert(Map.of("number", "HD-1")))
+			.havingRootCause()
 			.withMessageContaining("cannot insert a non-DEFAULT value into column \"number\"");
 	}
 
@@ -66,6 +67,7 @@ class TicketSchemaTest {
 
 		assertThatExceptionOfType(DataAccessException.class)
 			.isThrownBy(() -> jdbc.update("update tickets set number = 'HD-1' where id = ?", id))
+			.havingRootCause()
 			.withMessageContaining("column \"number\" can only be updated to DEFAULT");
 	}
 

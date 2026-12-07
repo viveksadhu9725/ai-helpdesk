@@ -2,7 +2,6 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -20,9 +19,6 @@ final class TicketSpecifications {
 
 	/** A ticket number or the start of one, with or without the letters. */
 	private static final Pattern NUMBER = Pattern.compile("(?:HD-)?(\\d+)", Pattern.CASE_INSENSITIVE);
-
-	/** Also splits at the non-breaking spaces that come along when text is copied from a web page. */
-	private static final Pattern SPACES = Pattern.compile("[\\s\\p{Z}]+");
 
 	private TicketSpecifications() {
 	}
@@ -57,11 +53,7 @@ final class TicketSpecifications {
 		if (filter.createdTo() != null) {
 			all.add(createdBefore(filter.createdTo()));
 		}
-		if (filter.q() != null) {
-			Arrays.stream(SPACES.split(filter.q()))
-				.filter(word -> !word.isEmpty())
-				.forEach(word -> all.add(containsWord(word)));
-		}
+		filter.words().forEach(word -> all.add(containsWord(word)));
 		return PredicateSpecification.allOf(all);
 	}
 

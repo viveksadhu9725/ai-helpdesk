@@ -61,6 +61,8 @@ public class TicketService {
 
 	static final String PERIOD_REVERSED = "Must not be after createdTo.";
 
+	static final String TOO_MANY_WORDS = "Search for at most " + TicketFilter.MAX_WORDS + " words.";
+
 	private static final Logger log = LoggerFactory.getLogger(TicketService.class);
 
 	private final TicketRepository tickets;
@@ -172,6 +174,9 @@ public class TicketService {
 		if (filter.createdFrom() != null && filter.createdTo() != null
 				&& filter.createdFrom().isAfter(filter.createdTo())) {
 			errors.add(new FieldViolation("createdFrom", PERIOD_REVERSED));
+		}
+		if (filter.words().size() > TicketFilter.MAX_WORDS) {
+			errors.add(new FieldViolation("q", TOO_MANY_WORDS));
 		}
 		if (!errors.isEmpty()) {
 			throw new RequestValidationException(errors);

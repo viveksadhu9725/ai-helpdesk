@@ -6,7 +6,7 @@
 CREATE EXTENSION IF NOT EXISTS pg_trgm;
 
 -- q=receipt: title ILIKE '%receipt%' OR description ILIKE '%receipt%'.
--- Needs three letters or digits in a row; shorter search texts read the tickets one by one.
+-- A search for only one or two letters has no trigram to look up and reads the tickets one by one.
 CREATE INDEX tickets_text_search_idx ON tickets USING gin (title gin_trgm_ops, description gin_trgm_ops);
 
 -- q=HD-104: number LIKE 'HD-104%'. The unique index on number is sorted by the rules of the

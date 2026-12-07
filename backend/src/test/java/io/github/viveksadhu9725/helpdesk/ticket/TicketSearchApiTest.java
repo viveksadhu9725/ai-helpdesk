@@ -224,6 +224,21 @@ class TicketSearchApiTest {
 		assertThat(ids(list(customerToken, "q=HD-" + foreign))).isEmpty();
 	}
 
+	/** The total comes from a query of its own, which must not count other customers' tickets. */
+	@Test
+	void aCustomersTotalCountsOnlyTheirOwnTickets() {
+		Map<String, Object> printer = Map.of("title", "Printer is jammed");
+		ticket(printer);
+		ticket(printer);
+		new TicketRows(jdbc).insert(testUsers.create(Role.CUSTOMER).getId(), printer);
+
+		// A full first page, because Spring Data only counts when there may be more.
+		JsonNode page = body(list(customerToken, "q=printer&size=1"));
+
+		assertThat(page.get("content")).hasSize(1);
+		assertThat(page.get("totalElements").asLong()).isEqualTo(2);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "assigneeId=1", "unassigned=true", "unassigned=false", "breached=true", "breached=false" })
 	void staffFiltersAreValidationErrorsForCustomers(String filter) {
@@ -291,10 +306,27 @@ class TicketSearchApiTest {
 		assertFieldError(list(agentToken, "q=wi%00fi"), "q", "Search text must not contain invalid characters.");
 	}
 
+	@Test
+	void searchTextWithMoreThanTenWordsIsAValidationError() {
+		assertThat(list(agentToken, "q=a%20b%20c%20d%20e%20f%20g%20h%20i%20j")).hasStatusOk();
+		assertFieldError(list(agentToken, "q=a%20b%20c%20d%20e%20f%20g%20h%20i%20j%20k"), "q", "Search for at most 10 words.");
+	}
+
+	/** Spring would use only the first number, and join two search texts with a comma. */
+	@ParameterizedTest
+	@ValueSource(strings = { "categoryId=1&categoryId=2", "categoryId=&categoryId=2", "assigneeId=1&assigneeId=2",
+			"unassigned=true&unassigned=false", "customerId=1&customerId=2", "breached=true&breached=false",
+			"q=printer&q=jam", "createdFrom=2026-12-01T00:00:00Z&createdFrom=2026-12-02T00:00:00Z",
+			"createdTo=2026-12-01T00:00:00Z&createdTo=2026-12-02T00:00:00Z", "page=0&page=1", "size=1&size=2",
+			"sort=priority&sort=desc" })
+	void parametersWithOneValueMustNotBeRepeated(String query) {
+		assertFieldError(list(agentToken, query), query.split("=")[0], "Must be sent only once.");
+	}
+
 	// --- text search ---
 
 	@ParameterizedTest
-	@ValueSource(strings = { "receipt", "RECEIPT", "ceip", "fee receipt", "receipt  fee", "hostel", "fee hostel",
+	@ValueSource(strings = { "receipt", "RECEIPT", "ceip", "fee receipt", "receipt  fee", "fee receipt", "hostel", "fee hostel",
 			"école", "ÉCOLE", "12,000" })
 	void everyWordMustAppearInTheTitleOrTheDescription(String text) {
 		long found = ticket(Map.of("title", "Fee receipt is wrong", "description",

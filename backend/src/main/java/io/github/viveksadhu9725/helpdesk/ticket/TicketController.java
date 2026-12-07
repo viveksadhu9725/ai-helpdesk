@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.RestController;
 import io.github.viveksadhu9725.helpdesk.common.security.CurrentUser;
 import io.github.viveksadhu9725.helpdesk.common.web.PageRequests;
 import io.github.viveksadhu9725.helpdesk.common.web.PageResponse;
+import io.github.viveksadhu9725.helpdesk.common.web.SingleParameters;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.CreateTicketRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse;
@@ -29,6 +30,7 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
@@ -95,7 +97,7 @@ public class TicketController {
 			@Parameter(description = "Agents and admins only: tickets that missed a deadline (true) or none (false)")
 			@RequestParam(required = false) Boolean breached,
 			@Parameter(description = "Words that must all appear in the title or description, ignoring case, also as "
-					+ "part of a longer word. Finds ticket numbers too: `HD-1042`, `1042` or `104`", example = "receipt")
+					+ "part of a longer word. At most 10 words. Finds ticket numbers too: `HD-1042`, `1042` or `104`", example = "receipt")
 			@RequestParam(required = false) @Size(max = 100, message = "Search text must be at most 100 characters long.")
 			@Pattern(regexp = CreateTicketRequest.STORABLE, message = "Search text must not contain invalid characters.") String q,
 			@Parameter(description = "Created at or after this moment", example = "2026-12-01T00:00:00Z")
@@ -107,7 +109,10 @@ public class TicketController {
 			@RequestParam(defaultValue = "" + PageRequests.DEFAULT_SIZE) int size,
 			@Parameter(description = "`field` or `field,asc|desc`. Fields: createdAt, updatedAt, priority (LOW to "
 					+ "URGENT), status (OPEN to CLOSED), number, firstResponseDueAt, resolutionDueAt", example = "priority,desc")
-			@RequestParam(required = false) String sort, @AuthenticationPrincipal Jwt jwt) {
+			@RequestParam(required = false) String sort, @AuthenticationPrincipal Jwt jwt,
+			HttpServletRequest request) {
+		SingleParameters.check(request, "categoryId", "assigneeId", "unassigned", "customerId", "breached", "q",
+				"createdFrom", "createdTo", "page", "size", "sort");
 		TicketFilter filter = new TicketFilter(TicketFilter.withoutNulls(status), TicketFilter.withoutNulls(priority),
 				categoryId, assigneeId, unassigned, customerId, breached, q, createdFrom, createdTo);
 		return ticketService.list(CurrentUser.id(jwt), filter,

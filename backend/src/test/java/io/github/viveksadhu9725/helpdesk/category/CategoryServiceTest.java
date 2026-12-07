@@ -36,7 +36,9 @@ class CategoryServiceTest {
 
 	private final AdminAccess adminAccess = mock(AdminAccess.class);
 
-	private final CategoryService service = new CategoryService(categories, adminAccess);
+	private final CategoryUsage usage = mock(CategoryUsage.class);
+
+	private final CategoryService service = new CategoryService(categories, adminAccess, usage);
 
 	@BeforeEach
 	void setUp() {
@@ -195,8 +197,8 @@ class CategoryServiceTest {
 	// --- delete ---
 
 	@Test
-	void deleteRemovesTheCategory() {
-		Category category = stored(7L, "Hostel", "");
+	void deleteRemovesAnUnusedCategory() {
+		Category category = storedForDelete(7L);
 
 		service.delete(ADMIN_ID, 7L);
 
@@ -204,8 +206,19 @@ class CategoryServiceTest {
 	}
 
 	@Test
+	void deleteDeactivatesACategoryInUse() {
+		Category category = storedForDelete(7L);
+		when(usage.isInUse(7L)).thenReturn(true);
+
+		service.delete(ADMIN_ID, 7L);
+
+		assertThat(category.isActive()).isFalse();
+		verify(categories, never()).delete(any());
+	}
+
+	@Test
 	void deleteOfAnUnknownCategoryIsNotFound() {
-		when(categories.findById(99L)).thenReturn(Optional.empty());
+		when(categories.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
 		assertThatExceptionOfType(NotFoundException.class).isThrownBy(() -> service.delete(ADMIN_ID, 99L));
 	}
@@ -230,6 +243,12 @@ class CategoryServiceTest {
 	private static Category category(long id, String name) {
 		Category category = new Category(name, "");
 		ReflectionTestUtils.setField(category, "id", id);
+		return category;
+	}
+
+	private Category storedForDelete(long id) {
+		Category category = category(id, "Hostel");
+		when(categories.findByIdForUpdate(id)).thenReturn(Optional.of(category));
 		return category;
 	}
 

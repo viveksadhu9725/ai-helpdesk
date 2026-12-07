@@ -53,10 +53,15 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		return ResponseEntity.status(ex.getStatus()).body(body);
 	}
 
-	/** Two requests changed the same row at the same moment, and this one came second. Nothing was saved. */
+	/**
+	 * Two requests changed the same row at the same moment, and this one came second. Nothing was
+	 * saved. If this is logged again and again for the same row, it is not a coincidence but a bug:
+	 * code that changes a row behind Hibernate's back and then saves the entity it loaded before.
+	 */
 	@ExceptionHandler(OptimisticLockingFailureException.class)
 	public ResponseEntity<ProblemDetail> handleOptimisticLock(OptimisticLockingFailureException ex) {
-		log.info("Refused a change that lost against a concurrent one: {}", ex.getMessage());
+		log.info("Refused an update because the row had changed since it was read: {}", ex.getMessage());
+		log.debug("Where the update was refused", ex);
 		return handleApiException(new ConflictException(ConflictException.CHANGED_MEANWHILE));
 	}
 

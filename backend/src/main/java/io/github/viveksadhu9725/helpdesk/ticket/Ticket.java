@@ -227,13 +227,8 @@ public class Ticket {
 		this.resolutionBreached = resolutionBreached && !resolutionDueAt.isAfter(now);
 	}
 
-	/**
-	 * One priority level up, with the customer's reason. The caller checks that it is the first time.
-	 *
-	 * @param dueTimes of the raised priority, counted from {@code createdAt}
-	 */
-	void escalate(String reason, SlaDueTimes dueTimes, Instant now) {
-		changePriority(priority.oneLevelUp(), dueTimes, now);
+	/** Remembers when and why the customer escalated. The caller raises the priority. */
+	void markEscalated(String reason, Instant now) {
 		this.escalatedAt = now;
 		this.escalationReason = reason;
 	}

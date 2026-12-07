@@ -135,9 +135,11 @@ class TicketWorkflowApiTest {
 
 	@Test
 	void theReopenWindowDoesNotBindStaff() {
-		long id = ticket(Map.of("status", "RESOLVED", "resolved_at", ago(Duration.ofDays(100))));
+		for (String staff : List.of(agentToken, admin)) {
+			long id = ticket(Map.of("status", "RESOLVED", "resolved_at", ago(Duration.ofDays(100))));
 
-		ok(status(agentToken, id, "IN_PROGRESS"));
+			ok(status(staff, id, "IN_PROGRESS"));
+		}
 	}
 
 	@Test
@@ -196,6 +198,17 @@ class TicketWorkflowApiTest {
 		assertThat(ok(assign(admin, id, null)).get("assignee").isNull()).isTrue();
 	}
 
+	@ParameterizedTest
+	@EnumSource(value = TicketStatus.class, names = "CLOSED", mode = EnumSource.Mode.EXCLUDE)
+	void aTicketCanBeHandedOverUntilItIsClosedAndKeepsItsStatus(TicketStatus status) {
+		long id = ticket(Map.of("status", status.name(), "assignee_id", testUsers.create(Role.AGENT).getId()));
+
+		JsonNode handedOver = ok(assign(admin, id, agent.getId()));
+
+		assertThat(handedOver.get("assignee").get("id").asLong()).isEqualTo(agent.getId());
+		assertThat(handedOver.get("status").asString()).isEqualTo(status.name());
+	}
+
 	@Test
 	void anAdminAssignsAdminsTooButOnlyActiveStaff() {
 		long id = ticket(Map.of());
@@ -216,6 +229,9 @@ class TicketWorkflowApiTest {
 		JsonNode before = read(id);
 
 		assertThat(ok(assign(agentToken, id, agent.getId()))).isEqualTo(before);
+		// Also with an old version, so a client can safely repeat a request.
+		assertThat(ok(send(HttpMethod.POST, agentToken, URL + id + "/assign",
+				Map.of("assigneeId", agent.getId(), "version", 99)))).isEqualTo(before);
 		// Also when the assignee has left: the admin's request asks for nothing new.
 		jdbc.update("update users set active = false where id = ?", agent.getId());
 		assertThat(ok(assign(admin, id, agent.getId()))).isEqualTo(before);
@@ -245,6 +261,22 @@ class TicketWorkflowApiTest {
 		long id = ticket(Map.of("assignee_id", agent.getId()));
 
 		assertFieldErrors(send(HttpMethod.POST, admin, URL + id + "/assign", Map.of()), "assigneeId");
+		assertThat(read(id).get("assignee").get("id").asLong()).isEqualTo(agent.getId());
+	}
+
+	/** Text is not read as a number or as null: an empty form field must not unassign anyone. */
+	@ParameterizedTest
+	@ValueSource(strings = { "", "  ", "null", "3" })
+	void textInsteadOfAnAssigneeOrVersionIsAnErrorAndChangesNothing(String text) {
+		long id = ticket(Map.of("assignee_id", agent.getId()));
+		long colleague = testUsers.create(Role.AGENT).getId();
+
+		assertFieldErrors(send(HttpMethod.POST, admin, URL + id + "/assign", Map.of("assigneeId", text)),
+				"assigneeId");
+		assertFieldErrors(
+				send(HttpMethod.POST, admin, URL + id + "/assign", Map.of("assigneeId", colleague, "version", text)),
+				"version");
+		assertFieldErrors(patch(admin, id, Map.of("categoryId", text, "version", 0)), "categoryId");
 		assertThat(read(id).get("assignee").get("id").asLong()).isEqualTo(agent.getId());
 	}
 
@@ -363,6 +395,15 @@ class TicketWorkflowApiTest {
 		assertThat(read(id)).isEqualTo(escalated);
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "IN_PROGRESS", "WAITING_ON_CUSTOMER" })
+	void aTicketCanStillBeEscalatedWhileSomeoneWorksOnIt(String status) {
+		JsonNode escalated = ok(escalate(owner, ticket(Map.of("status", status)), REASON));
+
+		assertThat(escalated.get("priority").asString()).isEqualTo("HIGH");
+		assertThat(escalated.get("status").asString()).isEqualTo(status);
+	}
+
 	@Test
 	void anUrgentTicketStaysUrgentWhenEscalated() {
 		JsonNode escalated = ok(escalate(owner, ticket(Map.of("priority", "URGENT")), REASON));
@@ -424,7 +465,9 @@ class TicketWorkflowApiTest {
 		assertProblem(status(agentToken, id, "IN_PROGRESS"), HttpStatus.NOT_FOUND, "NOT_FOUND");
 
 		jdbc.update("update users set role = 'AGENT', active = false where id = ?", agent.getId());
-		assertProblem(status(agentToken, id, "IN_PROGRESS"), HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+		for (MvcTestResult result : everyChange(agentToken, id)) {
+			assertProblem(result, HttpStatus.UNAUTHORIZED, "UNAUTHORIZED");
+		}
 	}
 
 	// --- helpers ---

@@ -227,7 +227,8 @@ public class TicketService {
 		ticket.apply(step, actor, now);
 		ticket.recordResponse(actor, now);
 		TicketResponse changed = save(ticket);
-		log.info("User {} moved ticket {} from {} to {}", actorId, ticket.getNumber(), from, step.to());
+		log.info("User {} moved ticket {} from {} to {} (assignee: {})", actorId, ticket.getNumber(), from, step.to(),
+				ticket.getAssignee() == null ? null : ticket.getAssignee().getId());
 		return changed;
 	}
 
@@ -244,7 +245,8 @@ public class TicketService {
 	 *
 	 * @throws UnauthorizedException if the caller no longer exists or is disabled
 	 * @throws NotFoundException if there is no such ticket, or the caller may not see it
-	 * @throws ForbiddenException if the caller is a customer, or an agent assigning someone else
+	 * @throws ForbiddenException if the caller is a customer, or an agent assigning or unassigning
+	 * someone else
 	 * @throws RequestValidationException if the new assignee is not an active agent or admin
 	 * @throws ConflictException if the ticket is closed, taken, or changed since the version sent
 	 */
@@ -301,36 +303,42 @@ public class TicketService {
 			throw new ConflictException(NO_LONGER_OPEN);
 		}
 
-		if (request.title() != null) {
+		List<String> changes = new ArrayList<>();
+		if (request.title() != null && !request.title().equals(ticket.getTitle())) {
 			ticket.changeTitle(request.title());
+			changes.add("title");
 		}
-		if (request.description() != null) {
+		if (request.description() != null && !request.description().equals(ticket.getDescription())) {
 			ticket.changeDescription(request.description());
+			changes.add("description");
 		}
 		// The current category may have been deactivated since; sending it again is no change.
-		if (request.categoryId() != null && !hasCategory(ticket, request.categoryId())) {
+		Long categoryBefore = ticket.getCategory() == null ? null : ticket.getCategory().getId();
+		if (request.categoryId() != null && !request.categoryId().equals(categoryBefore)) {
 			List<FieldViolation> errors = new ArrayList<>();
 			Category category = activeCategory(request.categoryId(), errors);
 			if (!errors.isEmpty()) {
 				throw new RequestValidationException(errors);
 			}
 			ticket.changeCategory(category);
+			changes.add("category " + categoryBefore + " to " + category.getId());
 		}
 		Priority before = ticket.getPriority();
 		if (request.priority() != null && request.priority() != before) {
-			ticket.changePriority(request.priority(),
-					slaPolicies.dueTimes(request.priority(), ticket.getCreatedAt()), clock.instant());
+			changePriority(ticket, request.priority(), clock.instant());
+			changes.add("priority " + before + " to " + request.priority());
 		}
 		TicketResponse changed = save(ticket);
-		log.info("User {} updated ticket {} (priority before: {}, now: {})", actorId, ticket.getNumber(), before,
-				ticket.getPriority());
+		if (!changes.isEmpty()) {
+			log.info("User {} changed ticket {}: {}", actorId, ticket.getNumber(), String.join(", ", changes));
+		}
 		return changed;
 	}
 
 	/**
-	 * The customer says the ticket can't wait: one priority level up (URGENT stays URGENT) and new
-	 * due times, counted from the creation of the ticket. Once per ticket, and only while it is not
-	 * resolved or closed.
+	 * The customer says the ticket can't wait: one priority level up and new due times, counted from
+	 * the creation of the ticket. An URGENT ticket keeps its priority and its due times. Once per
+	 * ticket, and only while it is not resolved or closed.
 	 *
 	 * @throws UnauthorizedException if the caller no longer exists or is disabled
 	 * @throws NotFoundException if there is no such ticket, or the caller may not see it
@@ -351,8 +359,9 @@ public class TicketService {
 			throw new ConflictException(ALREADY_ESCALATED);
 		}
 		Priority before = ticket.getPriority();
-		ticket.escalate(request.reason(), slaPolicies.dueTimes(before.oneLevelUp(), ticket.getCreatedAt()),
-				clock.instant());
+		Instant now = clock.instant();
+		changePriority(ticket, before.oneLevelUp(), now);
+		ticket.markEscalated(request.reason(), now);
 		TicketResponse changed = save(ticket);
 		log.info("Customer {} escalated ticket {} from {} to {}", actorId, ticket.getNumber(), before,
 				ticket.getPriority());
@@ -421,8 +430,11 @@ public class TicketService {
 		}
 	}
 
-	private static boolean hasCategory(Ticket ticket, Long categoryId) {
-		return ticket.getCategory() != null && ticket.getCategory().getId().equals(categoryId);
+	/** The same priority again keeps the due times, even if the SLA policy has changed since. */
+	private void changePriority(Ticket ticket, Priority priority, Instant now) {
+		if (priority != ticket.getPriority()) {
+			ticket.changePriority(priority, slaPolicies.dueTimes(priority, ticket.getCreatedAt()), now);
+		}
 	}
 
 	private static void checkFilter(TicketFilter filter, boolean staff) {

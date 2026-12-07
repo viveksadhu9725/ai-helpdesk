@@ -25,6 +25,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 import io.github.viveksadhu9725.helpdesk.TestUsers;
+import io.github.viveksadhu9725.helpdesk.common.error.ConflictException;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 
@@ -157,6 +158,10 @@ class TicketConcurrencyTest {
 			assertThat(won.get(30, TimeUnit.SECONDS)).hasStatusOk();
 			assertThat(lost.get(30, TimeUnit.SECONDS)).hasStatus(409);
 			assertThat(lost.get()).bodyJson().extractingPath("$.code").isEqualTo("CONFLICT");
+			// Not "already taken" or "already escalated": the loser must not have seen the winner's change.
+			assertThat(lost.get()).bodyJson()
+				.extractingPath("$.detail")
+				.isEqualTo(ConflictException.CHANGED_MEANWHILE);
 			assertThat(column("version")).isEqualTo(1L);
 		}
 		finally {

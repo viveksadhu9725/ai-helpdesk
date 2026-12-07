@@ -172,6 +172,8 @@ class TicketWorkflowTest {
 		assertThat(changed.firstResponseDueAt()).isEqualTo(at(11));
 		assertThat(changed.resolutionDueAt()).isEqualTo(at(13));
 		assertThat(changed.firstResponseBreached()).as("only the breach job sets marks").isFalse();
+		assertThat(changed.resolutionBreached()).as("only the breach job sets marks").isFalse();
+		assertThat(changed.firstRespondedAt()).as("the customer has not heard anything yet").isNull();
 	}
 
 	@Test
@@ -209,6 +211,29 @@ class TicketWorkflowTest {
 			.isEqualTo(slaPolicies.dueTimes(before.oneLevelUp(), CREATED).resolutionDueAt());
 		assertThat(escalated.escalatedAt()).isEqualTo(at(11));
 		assertThat(escalated.firstRespondedAt()).isNull();
+	}
+
+	/** Otherwise a policy relaxed in the meantime would give the team more time because of the escalation. */
+	@Test
+	void escalatingAnUrgentTicketKeepsItsDueTimesAndBreachMarks() {
+		ticket.changePriority(Priority.URGENT, new SlaDueTimes(at(10), at(11)), CREATED);
+		ReflectionTestUtils.setField(ticket, "resolutionBreached", true);
+		clock.setInstant(at(12));
+
+		TicketResponse escalated = service.escalate(CUSTOMER, TICKET, new EscalateTicketRequest("Still no answer."));
+
+		assertThat(escalated.resolutionDueAt()).isEqualTo(at(11));
+		assertThat(escalated.resolutionBreached()).isTrue();
+		assertThat(escalated.escalatedAt()).isEqualTo(at(12));
+	}
+
+	@Test
+	void aFormerCustomerActsAsStaffOnTheirOwnOldTicket() {
+		ReflectionTestUtils.setField(ticket.getCustomer(), "role", Role.AGENT);
+		assertThat(TicketActor.of(ticket.getCustomer(), ticket)).isEqualTo(TicketActor.AGENT);
+
+		ReflectionTestUtils.setField(ticket.getCustomer(), "role", Role.ADMIN);
+		assertThat(TicketActor.of(ticket.getCustomer(), ticket)).isEqualTo(TicketActor.ADMIN);
 	}
 
 	@Test

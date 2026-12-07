@@ -119,7 +119,7 @@ public class TicketController {
 	@ApiResponse(responseCode = "200", description = "The ticket with its assignee")
 	@ApiResponse(responseCode = "400", description = "assigneeId is missing or not an active agent or admin (VALIDATION_FAILED)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
-	@ApiResponse(responseCode = "403", description = "A customer, or an agent assigning someone else (FORBIDDEN)",
+	@ApiResponse(responseCode = "403", description = "A customer, or an agent assigning or unassigning someone else (FORBIDDEN)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
@@ -132,7 +132,7 @@ public class TicketController {
 
 	@PostMapping("/{id}/escalate")
 	@Operation(summary = "Escalate a ticket", description = "For the customer, once per ticket, until it is resolved: "
-			+ "raises the priority by one level and sets the due times of that priority.")
+			+ "raises the priority by one level and sets the due times of that priority. URGENT tickets stay as they are.")
 	@ApiResponse(responseCode = "200", description = "The escalated ticket")
 	@ApiResponse(responseCode = "400", description = "Missing, too short or too long reason (VALIDATION_FAILED)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))

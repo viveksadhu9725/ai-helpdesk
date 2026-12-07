@@ -305,7 +305,7 @@ Template:
 
 ## D31: The database builds the ticket number from the id (2026-12-07, task H-010)
 - Context: people need a readable number ("HD-1042") to talk about a ticket. It must be unique and never missing.
-- Decision: `number` is a stored generated column, `GENERATED ALWAYS AS ('HD-' || id::text) STORED`, with a unique constraint, and the identity starts at 1001. I checked on PostgreSQL 17.12 that it works with an identity column, comes back with the `INSERT ... RETURNING`, and that a hand-written number is refused in an insert and in an update. Hibernate reads it with `@Generated`.
+- Decision: `number` is a stored generated column, `GENERATED ALWAYS AS ('HD-' || id::text) STORED`, with a unique constraint, and the identity starts at 1001. I checked on PostgreSQL 17.12 that it works with an identity column, comes back with the `INSERT ... RETURNING`, and that a hand-written number is refused in an insert and in an update. Hibernate reads it with `@Generated`. That annotation only covers inserts, so the column is also `updatable = false`; otherwise every later change of a ticket would send the number and fail.
 - Why: my first idea was to set the number in a second statement after the insert. That needs a nullable column and an extra update, and every other way to insert a ticket could forget it. A generated column is right by definition and costs no second statement. Starting at 1001 makes the first numbers look real.
 - Trade-offs / alternatives:
   - A default from a separate sequence would let number and id differ, but then a number could be written by hand, and there would be two counters to explain.
@@ -318,7 +318,8 @@ Template:
   - A customer's ticket is always their own and `MEDIUM`. If a customer sends `priority` or `customerId`, even their own id, the answer is `400` on that field.
   - Staff must send `customerId`, and it must be an active user with the role `CUSTOMER`. They may send a priority.
   - Both deadlines are set at creation from the SLA policy of the priority, counted from exactly the stored `createdAt`. That is why `Ticket` sets its own creation time instead of using `AuditedEntity`, which only knows it during the insert.
-  - Lengths are counted in code points (`@CodePointLength`), and a null character is refused.
+  - Lengths are counted in code points (`@CodePointLength`). Null characters and half emoji (a lone surrogate) are refused, because the database can't store them.
+  - Enum values in JSON are names only. Jackson would also read a number as a position in the enum, so `"priority": 1` would quietly mean MEDIUM; `fail-on-numbers-for-enums` turns that into a field error everywhere. Unknown JSON fields are still ignored, as on every other endpoint.
 - Why:
   - Ignoring the extra fields would be simpler for clients, but then a customer could believe that "URGENT" was accepted. An error is honest and shows client bugs early.
   - If customers could choose the priority, everything would be urgent. They will be able to ask for an escalation instead.
@@ -349,9 +350,9 @@ Template:
 - Decision:
   - `DELETE` deactivates a category that any ticket has as its category or as a suggestion, open or closed. Otherwise it deletes the row. Both answer `204`, and the log says which happened.
   - `CategoryService` asks the interface `CategoryUsage`, which the `ticket` package implements.
-  - Creating a ticket takes a shared lock on the category row (`FOR SHARE`); deleting takes an exclusive one before it looks for tickets.
+  - Creating a ticket takes a shared lock on the category row (`FOR SHARE`); deleting takes an exclusive one before it looks for tickets. Editing a category takes the exclusive lock too, so an edit that started earlier can't write an old `active = true` over the delete.
 - Why:
   - Old tickets keep their category, also for reports.
   - With the interface, `ticket` depends on `category` but not the other way round, the same idea as in D26.
-  - Without the locks, a delete and a new ticket at the same moment both pass their checks, and one of them fails on the foreign key as a `500`. With them, the second one waits and then gives the right answer. A test holds one transaction open in each direction to prove it. Shared locks don't block each other, so tickets in the same category don't wait for each other.
+  - Without the locks, a delete and a new ticket at the same moment both pass their checks, and one of them fails on the foreign key as a `500`. With them, the second one waits and then gives the right answer. Tests hold one transaction open while the other one waits to prove it. Shared locks don't block each other, so tickets in the same category don't wait for each other.
 - Trade-offs / alternatives: trying the delete and catching the foreign-key error is shorter, but the failed statement aborts the PostgreSQL transaction, so the deactivation would need a new one.

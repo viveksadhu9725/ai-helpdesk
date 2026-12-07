@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every ticket gets a number like `HD-1001` and first-response and resolution deadlines from the SLA policy of its priority.
 
 ### Changed
+- A number sent for a named value in a JSON body (for example `"role": 1`) is now refused with `400` instead of being read as a position in the list.
 - Deleting a category that tickets refer to now deactivates it instead, so those tickets keep their category.
 - A JSON value of the wrong type (for example an unknown role, or text where a number belongs) and a path or query value that can't be converted now return `400 VALIDATION_FAILED` with the field name and what it accepts, instead of a general message. The rejected value is never repeated in the answer.
 - A decimal number sent for a whole-number field (for example `90.9` minutes) is now refused with `400` instead of being cut to `90`, and a number too large for its field is reported as out of range on that field.

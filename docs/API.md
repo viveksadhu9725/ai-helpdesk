@@ -598,7 +598,7 @@ An agent or admin, for a customer:
 | `priority` | Agents and admins only. Optional, `MEDIUM` by default |
 | `customerId` | Agents and admins only, and required for them; an active user with the role `CUSTOMER` |
 
-Surrounding spaces and line breaks are removed from both texts first. An emoji counts as one character.
+Surrounding spaces and line breaks are removed from both texts first. An emoji counts as one character. Null characters and broken emoji are refused.
 
 Response `201 Created` with `Location: /api/v1/tickets/{id}` and the ticket. Every problem is `400 VALIDATION_FAILED` on its field:
 

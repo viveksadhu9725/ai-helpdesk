@@ -36,7 +36,9 @@ class CategoryServiceTest {
 
 	private final AdminAccess adminAccess = mock(AdminAccess.class);
 
-	private final CategoryService service = new CategoryService(categories, adminAccess);
+	private final CategoryUsage usage = mock(CategoryUsage.class);
+
+	private final CategoryService service = new CategoryService(categories, adminAccess, usage);
 
 	@BeforeEach
 	void setUp() {
@@ -176,7 +178,7 @@ class CategoryServiceTest {
 
 	@Test
 	void updateOfAnUnknownCategoryIsNotFound() {
-		when(categories.findById(99L)).thenReturn(Optional.empty());
+		when(categories.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
 		assertThatExceptionOfType(NotFoundException.class)
 			.isThrownBy(() -> service.update(ADMIN_ID, 99L, new UpdateCategoryRequest("X", null, null)))
@@ -195,7 +197,7 @@ class CategoryServiceTest {
 	// --- delete ---
 
 	@Test
-	void deleteRemovesTheCategory() {
+	void deleteRemovesAnUnusedCategory() {
 		Category category = stored(7L, "Hostel", "");
 
 		service.delete(ADMIN_ID, 7L);
@@ -204,8 +206,19 @@ class CategoryServiceTest {
 	}
 
 	@Test
+	void deleteDeactivatesACategoryInUse() {
+		Category category = stored(7L, "Hostel", "");
+		when(usage.isInUse(7L)).thenReturn(true);
+
+		service.delete(ADMIN_ID, 7L);
+
+		assertThat(category.isActive()).isFalse();
+		verify(categories, never()).delete(any());
+	}
+
+	@Test
 	void deleteOfAnUnknownCategoryIsNotFound() {
-		when(categories.findById(99L)).thenReturn(Optional.empty());
+		when(categories.findByIdForUpdate(99L)).thenReturn(Optional.empty());
 
 		assertThatExceptionOfType(NotFoundException.class).isThrownBy(() -> service.delete(ADMIN_ID, 99L));
 	}
@@ -236,7 +249,7 @@ class CategoryServiceTest {
 	private Category stored(long id, String name, String description) {
 		Category category = new Category(name, description);
 		ReflectionTestUtils.setField(category, "id", id);
-		when(categories.findById(id)).thenReturn(Optional.of(category));
+		when(categories.findByIdForUpdate(id)).thenReturn(Optional.of(category));
 		return category;
 	}
 

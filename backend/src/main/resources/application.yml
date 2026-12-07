@@ -27,6 +27,11 @@ spring:
       # Jackson would quietly cut 90.9 to 90 for a whole-number field. Refuse it instead, so the
       # client gets a 400 on that field rather than a value it did not send.
       accept-float-as-int: false
+    datatype:
+      enum:
+        # Jackson would read a number as the position of an enum constant: "priority": 1 would mean
+        # MEDIUM. Only names are accepted.
+        fail-on-numbers-for-enums: true
 
   flyway:
     enabled: true

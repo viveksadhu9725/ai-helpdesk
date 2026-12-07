@@ -14,6 +14,11 @@ public enum Role {
 	AGENT,
 
 	/** Everything an agent can do, plus managing users and settings. */
-	ADMIN
+	ADMIN;
+
+	/** Agents and admins: they work on every ticket, not just their own. */
+	public boolean isStaff() {
+		return this == AGENT || this == ADMIN;
+	}
 
 }

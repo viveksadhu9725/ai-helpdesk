@@ -108,8 +108,9 @@ public class CategoryController {
 
 	@DeleteMapping("/{id}")
 	@PreAuthorize("hasRole('ADMIN')")
-	@Operation(summary = "Delete a category (admin)")
-	@ApiResponse(responseCode = "204", description = "Deleted")
+	@Operation(summary = "Delete a category (admin)",
+			description = "A category that tickets still refer to is deactivated instead, so those tickets keep it.")
+	@ApiResponse(responseCode = "204", description = "Deleted, or deactivated because it is in use")
 	@ApiResponse(responseCode = "403", description = "The caller is not, or no longer, an active admin (FORBIDDEN)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "404", description = "No such category (NOT_FOUND)",

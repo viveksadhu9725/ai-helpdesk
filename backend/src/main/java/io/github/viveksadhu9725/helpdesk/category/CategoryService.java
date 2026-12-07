@@ -47,9 +47,12 @@ public class CategoryService {
 
 	private final AdminAccess adminAccess;
 
-	public CategoryService(CategoryRepository categories, AdminAccess adminAccess) {
+	private final CategoryUsage usage;
+
+	public CategoryService(CategoryRepository categories, AdminAccess adminAccess, CategoryUsage usage) {
 		this.categories = categories;
 		this.adminAccess = adminAccess;
+		this.usage = usage;
 	}
 
 	/**
@@ -102,7 +105,7 @@ public class CategoryService {
 	@Transactional
 	public CategoryResponse update(long actorId, long id, UpdateCategoryRequest request) {
 		adminAccess.requireActiveAdmin(actorId);
-		Category category = find(id);
+		Category category = findForUpdate(id);
 		List<String> changed = new ArrayList<>();
 		if (request.name() != null && !request.name().equals(category.getName())) {
 			if (categories.existsByNameIgnoreCaseAndIdNot(request.name(), id)) {
@@ -133,11 +136,9 @@ public class CategoryService {
 	}
 
 	/**
-	 * Deletes a category.
-	 *
-	 * <p>No table refers to categories yet, so this always deletes the row. Once tickets refer to
-	 * categories, a category that is in use must be deactivated here instead of deleted, so old
-	 * tickets keep their category; that check belongs right after {@code find(id)}.
+	 * Deletes a category, or deactivates it when a ticket refers to it, so that old tickets keep
+	 * their category. The row is locked first: a ticket created with this category at the same
+	 * moment is either seen here or refused there.
 	 *
 	 * @throws ForbiddenException if the caller is no longer an active admin
 	 * @throws NotFoundException if there is no such category
@@ -145,9 +146,20 @@ public class CategoryService {
 	@Transactional
 	public void delete(long actorId, long id) {
 		adminAccess.requireActiveAdmin(actorId);
-		Category category = find(id);
+		Category category = findForUpdate(id);
+		if (usage.isInUse(id)) {
+			category.deactivate();
+			log.info("Admin {} deleted category {} ({}): still used by tickets, so it was deactivated instead",
+					actorId, id, category.getName());
+			return;
+		}
 		categories.delete(category);
 		log.info("Admin {} deleted category {} ({})", actorId, id, category.getName());
+	}
+
+	/** Locks the row, so an edit and a delete at the same moment run one after the other. */
+	private Category findForUpdate(long id) {
+		return categories.findByIdForUpdate(id).orElseThrow(() -> new NotFoundException(NOT_FOUND));
 	}
 
 	private Category find(long id) {

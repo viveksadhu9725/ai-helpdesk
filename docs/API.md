@@ -42,6 +42,7 @@ A value of the wrong kind is reported on its field too, whether it is in the JSO
 | `{"role": "BOSS"}` | `role` | `Must be one of: CUSTOMER, AGENT, ADMIN.` |
 | `{"active": "yes"}` | `active` | `Must be true or false.` |
 | `{"firstResponseMinutes": "soon"}` | `firstResponseMinutes` | `Must be a whole number.` |
+| `{"firstResponseMinutes": "30"}`, `""` | `firstResponseMinutes` | `Must be a whole number.` (text is never read as a number or a boolean, and empty text is not `null`) |
 | `PUT /api/v1/sla-policies/CRITICAL` | `priority` | `Must be one of: LOW, MEDIUM, HIGH, URGENT.` |
 | `{"firstResponseMinutes": 90.9}` | `firstResponseMinutes` | `Must be a whole number.` (decimals are refused, never cut) |
 | `{"resolutionMinutes": 99999999999}` | `resolutionMinutes` | `Is out of range.` |
@@ -54,7 +55,8 @@ Two problems have no field, so they get a general detail without an `errors` lis
 | 401 | `UNAUTHORIZED` | No valid access token, wrong email / password, or the session (refresh token) has ended |
 | 403 | `FORBIDDEN` | Signed in, but not allowed (role), the account is disabled, or the `X-Requested-With` header is missing on refresh / logout |
 | 404 | `NOT_FOUND` | No such resource |
-| 409 | `CONFLICT` | Clashes with existing data or a safety rule, for example an email that is already registered, or removing the last active admin |
+| 409 | `CONFLICT` | Clashes with existing data or a safety rule, for example an email that is already registered, removing the last active admin, or a ticket that someone else has changed meanwhile |
+| 409 | `INVALID_STATUS_TRANSITION` | The [workflow](#status-workflow) doesn't allow this status change; the detail says what is allowed |
 | 429 | `RATE_LIMITED` | Too many requests; wait the number of seconds in the `Retry-After` header |
 | 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the server log |
 
@@ -543,6 +545,7 @@ Every signed-in user can use these endpoints. What they see and may set depends 
 |---|---|---|
 | See | only their own tickets | every ticket, also those of disabled customers |
 | Create | for themselves, always with priority `MEDIUM` | for an active customer (`customerId` is required), with any priority |
+| Change | title and description while `OPEN`; cancel, confirm, reopen and escalate | priority, category, assignee and status |
 
 The role is read from the database on each request, not from the access token. A disabled user gets `401 UNAUTHORIZED` at once, and a demoted agent sees only their own tickets, even while their old token is still valid.
 
@@ -564,6 +567,8 @@ The role is read from the database on each request, not from the access token. A
   "closedAt": null,
   "firstResponseBreached": false,
   "resolutionBreached": false,
+  "escalatedAt": null,
+  "escalationReason": null,
   "createdAt": "2026-12-07T09:30:00Z",
   "updatedAt": "2026-12-07T09:30:00Z",
   "version": 0
@@ -571,10 +576,12 @@ The role is read from the database on each request, not from the access token. A
 ```
 
 - **`number`** is what people use: `HD-` and the ticket's id. Numbers start at HD-1001, are unique and never change. They go up, but a number can be skipped.
-- **`status`** is `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED` or `CLOSED`. New tickets are `OPEN`.
+- **`status`** is `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED` or `CLOSED`. New tickets are `OPEN`. See the [workflow](#status-workflow).
 - **`category`** and **`assignee`** are `null` when there is none. A category stays on the ticket after it is deactivated.
-- **`firstResponseDueAt`** and **`resolutionDueAt`** are `createdAt` plus the minutes of the [SLA policy](#sla-policies) for the priority, at the moment the ticket is created. A later change of the policy doesn't move them.
-- **`version`** goes up with every change of the ticket.
+- **`firstResponseDueAt`** and **`resolutionDueAt`** are `createdAt` plus the minutes of the [SLA policy](#sla-policies) for the priority, at the moment the ticket is created or gets a new priority. A later change of the policy doesn't move them.
+- **`firstRespondedAt`** is when an agent or admin first changed the status.
+- **`escalatedAt`** and **`escalationReason`** are set when the customer [escalates](#post-apiv1ticketsidescalate) the ticket.
+- **`version`** goes up with every change of the ticket. Send it back with your own changes, so you never overwrite [someone else's](#when-two-people-change-the-same-ticket).
 
 ### POST /api/v1/tickets
 
@@ -615,6 +622,133 @@ A field that is `null` counts as left out.
 ### GET /api/v1/tickets/{id}
 
 One ticket, by its `id` (not its number). For a customer, someone else's ticket gives the same `404 NOT_FOUND` "Ticket not found" as one that doesn't exist.
+
+### Status workflow
+
+```mermaid
+stateDiagram-v2
+    [*] --> OPEN
+    OPEN --> IN_PROGRESS: agent starts
+    OPEN --> CLOSED: customer cancels
+    IN_PROGRESS --> WAITING_ON_CUSTOMER: agent needs an answer
+    WAITING_ON_CUSTOMER --> IN_PROGRESS: work goes on
+    IN_PROGRESS --> RESOLVED: agent solved it
+    WAITING_ON_CUSTOMER --> RESOLVED: agent solved it
+    RESOLVED --> IN_PROGRESS: reopened
+    RESOLVED --> CLOSED: customer confirms
+    CLOSED --> [*]
+```
+
+These are all the moves there are. "Customer" is the customer the ticket belongs to.
+
+| From | To | Customer | Agent | Admin | What else changes |
+|---|---|---|---|---|---|
+| `OPEN` | `IN_PROGRESS` | no | yes | yes | Nobody assigned yet: the caller becomes the assignee |
+| `OPEN` | `CLOSED` | yes (cancel) | no | yes | `closedAt` is set |
+| `IN_PROGRESS` | `WAITING_ON_CUSTOMER` | no | yes | yes | |
+| `IN_PROGRESS` | `RESOLVED` | no | yes | yes | `resolvedAt` is set |
+| `WAITING_ON_CUSTOMER` | `IN_PROGRESS` | no | yes | yes | |
+| `WAITING_ON_CUSTOMER` | `RESOLVED` | no | yes | yes | `resolvedAt` is set |
+| `RESOLVED` | `IN_PROGRESS` | yes, for some days | yes | yes | Reopened: `resolvedAt` is cleared |
+| `RESOLVED` | `CLOSED` | yes (confirm) | no | yes | `closedAt` is set |
+
+- A closed ticket stays closed.
+- The customer can reopen until `resolvedAt` plus `ticket.reopen_window_days` days ([settings](#settings-admin-only), 7 by default). Agents and admins can always reopen.
+- Any agent can move any ticket, also one that a colleague is assigned to.
+- The first status change by an agent or admin sets `firstRespondedAt`, if it is still empty.
+
+### POST /api/v1/tickets/{id}/status
+
+```json
+{ "status": "IN_PROGRESS" }
+```
+
+Response `200 OK` with the ticket.
+
+| Problem | Answer |
+|---|---|
+| `status` is missing or unknown | `400 VALIDATION_FAILED` on `status` |
+| `note` is sent | `400 VALIDATION_FAILED` on `note` "Notes are not supported yet. Leave this field out." It will become a comment once tickets have comments |
+| The workflow has no such move, or not for the caller (the current status again, too) | `409 INVALID_STATUS_TRANSITION`, for example "You can't move a ticket from OPEN to CLOSED. From OPEN you can move it to: IN_PROGRESS." |
+| The customer reopens too late | `409 INVALID_STATUS_TRANSITION` "A ticket can only be reopened within 7 days after it was resolved. Please create a new ticket instead." |
+| Someone else changed the ticket at the same moment | `409 CONFLICT`, see [below](#when-two-people-change-the-same-ticket) |
+
+### POST /api/v1/tickets/{id}/assign
+
+```json
+{ "assigneeId": 3, "version": 0 }
+```
+
+`assigneeId: null` unassigns the ticket. The field must be sent: an empty body `{}` is an error and does not unassign. `version` is optional here. Response `200 OK` with the ticket. The status does not change.
+
+| Who | May |
+|---|---|
+| Agent | take a free ticket (their own id) and give back their own (`null`) |
+| Admin | assign any active agent or admin, also when someone else has the ticket, and unassign anyone |
+
+Asking for the current assignee changes nothing and is a `200`, also with an old `version`, so a request can safely be repeated.
+
+| Problem | Answer |
+|---|---|
+| A customer calls this | `403 FORBIDDEN` (`404` for someone else's ticket) |
+| An agent assigns or unassigns somebody else | `403 FORBIDDEN` "Agents can only assign tickets to themselves or give back their own." |
+| `assigneeId` is missing or a text, even an empty one | `400 VALIDATION_FAILED` on `assigneeId` |
+| Unknown or disabled user, or a customer | `400 VALIDATION_FAILED` on `assigneeId` "Must be the id of an active agent or admin." |
+| An agent takes a ticket that a colleague has | `409 CONFLICT` "This ticket is already assigned to someone else. An admin can reassign it." |
+| The ticket is `CLOSED` | `409 CONFLICT` "A closed ticket can't be changed." |
+| The `version` is old | `409 CONFLICT`, see [below](#when-two-people-change-the-same-ticket) |
+
+### PATCH /api/v1/tickets/{id}
+
+```json
+{ "priority": "HIGH", "categoryId": 2, "version": 3 }
+```
+
+| Field | Who | When | Rules |
+|---|---|---|---|
+| `title`, `description` | the customer | while `OPEN` | as for a new ticket |
+| `priority` | agent, admin | until `CLOSED` | sets new due times |
+| `categoryId` | agent, admin | until `CLOSED` | an active category; the current one may stay |
+| `version` | everyone | | **Required**: the `version` of the ticket you last read |
+
+A field that is missing or `null` stays as it is, so a category can be changed but not removed. Response `200 OK` with the ticket and its new `version`.
+
+**A new priority** counts both due times again: `createdAt` plus the minutes of the SLA policy as it is now. A breach mark (`firstResponseBreached`, `resolutionBreached`) is removed if its own new due time is still in the future; otherwise it stays. This request never sets a mark. Sending the current priority changes nothing.
+
+| Problem | Answer |
+|---|---|
+| `version` is missing | `400 VALIDATION_FAILED` on `version` |
+| A customer sends `priority` or `categoryId`, or an agent or admin sends `title` or `description` | `400 VALIDATION_FAILED` on each of these fields |
+| Unknown or inactive category | `400 VALIDATION_FAILED` on `categoryId` |
+| The `version` is old | `409 CONFLICT`, see [below](#when-two-people-change-the-same-ticket) |
+| The customer edits a ticket that is no longer `OPEN` | `409 CONFLICT` "You can only edit a ticket while it is OPEN." |
+| The ticket is `CLOSED` | `409 CONFLICT` "A closed ticket can't be changed." |
+
+### POST /api/v1/tickets/{id}/escalate
+
+For the customer, when a ticket can't wait:
+
+```json
+{ "reason": "The exam is tomorrow and I still can't log in." }
+```
+
+The priority goes up one level, the due times and breach marks follow as for a new priority, and `escalatedAt` and `escalationReason` are set. An `URGENT` ticket keeps its priority and due times; the team still sees the reason. Response `200 OK` with the ticket.
+
+| Problem | Answer |
+|---|---|
+| `reason` is missing, or not 10 to 500 characters | `400 VALIDATION_FAILED` on `reason` |
+| An agent or admin calls this | `403 FORBIDDEN` "Only the customer can escalate a ticket." They change the priority instead |
+| The ticket was escalated before | `409 CONFLICT` "This ticket has already been escalated." |
+| The ticket is `RESOLVED` or `CLOSED` | `409 CONFLICT` "A resolved or closed ticket can't be escalated." |
+
+### When two people change the same ticket
+
+Every change raises the ticket's `version`. A change is refused with `409 CONFLICT` "Someone else changed this in the meantime. Load it again and retry." and saves nothing
+
+- when the `version` in the request is not the current one (`PATCH` always, `assign` if it is sent), or
+- when two requests arrive at the same moment: the first one wins, whatever the two wanted to change.
+
+Read the ticket again, show the new state, and let the user decide. All changes answer `404 NOT_FOUND` for an unknown ticket and, to a customer, for someone else's.
 
 ### GET /api/v1/tickets
 

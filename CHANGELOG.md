@@ -43,8 +43,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Every ticket gets a number like `HD-1001` and first-response and resolution deadlines from the SLA policy of its priority.
 - The ticket list filters by status, priority, category, assignee, unassigned, customer, missed deadlines and creation time, and can also be sorted by deadline. Filters combine; the ones about customers, assignees and deadlines are for agents and admins.
 - Text search over ticket numbers, titles and descriptions (`q`), ignoring case and also inside words, backed by trigram indexes (PostgreSQL extension `pg_trgm`).
+- Status workflow (`POST /api/v1/tickets/{id}/status`): agents start, pause, resolve and reopen tickets; customers cancel, confirm and, within `ticket.reopen_window_days`, reopen their own. Any other move is a `409 INVALID_STATUS_TRANSITION` that says what is allowed.
+- Assignment (`POST /api/v1/tickets/{id}/assign`): agents take free tickets and give back their own, admins assign any active agent or admin. Starting work on a free ticket assigns it too.
+- `PATCH /api/v1/tickets/{id}`: customers edit title and description while the ticket is open; agents and admins change priority and category until it is closed. A new priority sets new deadlines.
+- Escalation (`POST /api/v1/tickets/{id}/escalate`): once per ticket, the customer raises the priority by one level and says why. Tickets show `escalatedAt` and `escalationReason`.
+- The first status change by an agent or admin is recorded as the first response.
+- Nobody overwrites someone else's change: ticket updates carry the `version` they are based on, and the second of two simultaneous changes gets a `409 CONFLICT`.
 
 ### Changed
+- JSON numbers and booleans must be real ones: text such as `"3"`, `"true"` or `""` in their place is a `400` instead of being converted or read as `null`.
 - A badly encoded query string (for example `?q=100%`) now returns `400 VALIDATION_FAILED` instead of `500`.
 - A number sent for a named value in a JSON body (for example `"role": 1`) is now refused with `400` instead of being read as a position in the list.
 - Deleting a category that tickets refer to now deactivates it instead, so those tickets keep their category.

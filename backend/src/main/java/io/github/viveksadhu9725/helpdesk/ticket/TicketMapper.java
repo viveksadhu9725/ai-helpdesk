@@ -20,7 +20,8 @@ public final class TicketMapper {
 				customer(ticket.getCustomer()), assignee(ticket.getAssignee()), ticket.getFirstResponseDueAt(),
 				ticket.getResolutionDueAt(), ticket.getFirstRespondedAt(), ticket.getResolvedAt(),
 				ticket.getClosedAt(), ticket.isFirstResponseBreached(), ticket.isResolutionBreached(),
-				ticket.getCreatedAt(), ticket.getUpdatedAt(), ticket.getVersion());
+				ticket.getEscalatedAt(), ticket.getEscalationReason(), ticket.getCreatedAt(), ticket.getUpdatedAt(),
+				ticket.getVersion());
 	}
 
 	private static CategoryRef category(Category category) {

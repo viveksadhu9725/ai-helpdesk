@@ -53,11 +53,17 @@ public record TicketResponse(
 		@Schema(description = "Whether the resolution deadline was missed")
 		boolean resolutionBreached,
 
+		@Schema(nullable = true, description = "When the customer escalated the ticket, or null")
+		Instant escalatedAt,
+
+		@Schema(nullable = true, example = "The exam is tomorrow and I still can't log in.")
+		String escalationReason,
+
 		Instant createdAt,
 
 		Instant updatedAt,
 
-		@Schema(example = "0", description = "Goes up with every change")
+		@Schema(example = "0", description = "Goes up with every change. Send it back when you change the ticket.")
 		long version) {
 
 	@Schema(name = "TicketCategory")

@@ -19,8 +19,8 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
 
 	/**
 	 * Finds a category and keeps it from being changed or deleted until the transaction ends. Used
-	 * when a ticket is created with it. It is a shared lock: tickets created at the same moment with
-	 * the same category don't wait for each other, only an admin changing the category does.
+	 * when a ticket gets this category. It is a shared lock: tickets that get the same category at the
+	 * same moment don't wait for each other, only an admin changing the category does.
 	 */
 	@Lock(LockModeType.PESSIMISTIC_READ)
 	@Query("select c from Category c where c.id = :id")
@@ -28,7 +28,7 @@ public interface CategoryRepository extends JpaRepository<Category, Long> {
 
 	/**
 	 * Finds a category and locks it until the transaction ends, for every edit and delete. Waits for
-	 * tickets that are being created with it (see {@link #findByIdForShare}), so a delete sees them.
+	 * tickets that are just getting it (see {@link #findByIdForShare}), so a delete sees them.
 	 */
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select c from Category c where c.id = :id")

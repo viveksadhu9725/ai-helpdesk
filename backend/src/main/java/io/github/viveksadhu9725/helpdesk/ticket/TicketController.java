@@ -10,6 +10,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -22,8 +23,12 @@ import io.github.viveksadhu9725.helpdesk.common.web.PageRequests;
 import io.github.viveksadhu9725.helpdesk.common.web.PageResponse;
 import io.github.viveksadhu9725.helpdesk.common.web.SingleParameters;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.AssignTicketRequest;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.ChangeStatusRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.CreateTicketRequest;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.EscalateTicketRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.UpdateTicketRequest;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -71,6 +76,75 @@ public class TicketController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public TicketResponse get(@PathVariable long id, @AuthenticationPrincipal Jwt jwt) {
 		return ticketService.get(CurrentUser.id(jwt), id);
+	}
+
+	@PatchMapping("/{id}")
+	@Operation(summary = "Change a ticket", description = "Missing fields stay as they are. The customer edits title "
+			+ "and description while the ticket is OPEN; agents and admins change priority and category until it is "
+			+ "CLOSED. `version` must be the one you last read.")
+	@ApiResponse(responseCode = "200", description = "The changed ticket")
+	@ApiResponse(responseCode = "400", description = "Invalid fields, or fields the caller may not change (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "The ticket has changed since that version, or its status no longer "
+			+ "allows the change (CONFLICT)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public TicketResponse update(@PathVariable long id, @Valid @RequestBody UpdateTicketRequest request,
+			@AuthenticationPrincipal Jwt jwt) {
+		return ticketService.update(CurrentUser.id(jwt), id, request);
+	}
+
+	@PostMapping("/{id}/status")
+	@Operation(summary = "Move a ticket to another status", description = "Agents and admins: OPEN to IN_PROGRESS "
+			+ "(assigns the caller if nobody is assigned), IN_PROGRESS to WAITING_ON_CUSTOMER and back, both to "
+			+ "RESOLVED, and RESOLVED back to IN_PROGRESS. The customer: OPEN or RESOLVED to CLOSED, and for some days "
+			+ "RESOLVED back to IN_PROGRESS. Admins can close OPEN and RESOLVED tickets too.")
+	@ApiResponse(responseCode = "200", description = "The changed ticket")
+	@ApiResponse(responseCode = "400", description = "Missing or unknown status, or a note (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "The workflow does not allow this move; the message says what is "
+			+ "allowed (INVALID_STATUS_TRANSITION). Or someone else changed the ticket at the same moment (CONFLICT)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public TicketResponse changeStatus(@PathVariable long id, @Valid @RequestBody ChangeStatusRequest request,
+			@AuthenticationPrincipal Jwt jwt) {
+		return ticketService.changeStatus(CurrentUser.id(jwt), id, request);
+	}
+
+	@PostMapping("/{id}/assign")
+	@Operation(summary = "Assign or unassign a ticket", description = "Agents take a free ticket for themselves or "
+			+ "give back their own. Admins assign any active agent or admin. `assigneeId: null` unassigns.")
+	@ApiResponse(responseCode = "200", description = "The ticket with its assignee")
+	@ApiResponse(responseCode = "400", description = "assigneeId is missing or not an active agent or admin (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "403", description = "A customer, or an agent assigning or unassigning someone else (FORBIDDEN)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "The ticket is closed, already taken, or has changed meanwhile (CONFLICT)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public TicketResponse assign(@PathVariable long id, @Valid @RequestBody AssignTicketRequest request,
+			@AuthenticationPrincipal Jwt jwt) {
+		return ticketService.assign(CurrentUser.id(jwt), id, request);
+	}
+
+	@PostMapping("/{id}/escalate")
+	@Operation(summary = "Escalate a ticket", description = "For the customer, once per ticket, until it is resolved: "
+			+ "raises the priority by one level and sets the due times of that priority. URGENT tickets stay as they are.")
+	@ApiResponse(responseCode = "200", description = "The escalated ticket")
+	@ApiResponse(responseCode = "400", description = "Missing, too short or too long reason (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "403", description = "Agents and admins can't escalate (FORBIDDEN)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "404", description = "No such ticket, or it belongs to another customer (NOT_FOUND)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	@ApiResponse(responseCode = "409", description = "Already escalated, resolved or closed, or changed at the same moment (CONFLICT)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
+	public TicketResponse escalate(@PathVariable long id, @Valid @RequestBody EscalateTicketRequest request,
+			@AuthenticationPrincipal Jwt jwt) {
+		return ticketService.escalate(CurrentUser.id(jwt), id, request);
 	}
 
 	@GetMapping

@@ -98,9 +98,10 @@ class TicketApiTest {
 		assertThat(created.propertyNames()).containsExactlyInAnyOrder("id", "number", "title", "description",
 				"status", "priority", "category", "customer", "assignee", "firstResponseDueAt", "resolutionDueAt",
 				"firstRespondedAt", "resolvedAt", "closedAt", "firstResponseBreached", "resolutionBreached",
-				"createdAt", "updatedAt", "version");
+				"escalatedAt", "escalationReason", "createdAt", "updatedAt", "version");
 		assertThat(created.get("customer").propertyNames()).containsExactlyInAnyOrder("id", "fullName", "email");
-		for (String unset : List.of("category", "assignee", "firstRespondedAt", "resolvedAt", "closedAt")) {
+		for (String unset : List.of("category", "assignee", "firstRespondedAt", "resolvedAt", "closedAt", "escalatedAt",
+				"escalationReason")) {
 			assertThat(created.get(unset).isNull()).as(unset).isTrue();
 		}
 		assertThat(created.get("firstResponseBreached").asBoolean()).isFalse();

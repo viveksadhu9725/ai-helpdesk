@@ -403,3 +403,64 @@ Template:
   - The index on assignees is for all tickets, not only open ones, because an agent's history uses the same filter. It also counts the unassigned ones.
 - Proof: a test with 500 tickets runs `EXPLAIN` on the SQL that Hibernate sent and looks for the names of the indexes. Reading the whole table is switched off for that check, because for 500 short tickets it costs about the same as an index, and the free choice changed from run to run. In a separate database PostgreSQL chose the status index by itself with 2,000 and with 50,000 tickets. It also checks that a page of 100 takes the same 3 statements as a page of 5.
 - Trade-offs / alternatives: with several statuses at once, PostgreSQL can't read the status index in list order; it sorts the matches or walks through the newest tickets instead. Both are fast for one page.
+
+## D39: The ticket workflow is a table, not if-statements (2026-12-07, task H-012)
+
+- Context: tickets have five statuses and only eight allowed moves, each with its own rules about who may do it and what else changes.
+- Decision: `TicketStateMachine` holds one list. Each entry says from, to, who (`OWNER`, `AGENT`, `ADMIN`, `SYSTEM`) and which side effects. Everything not in the list is a `409 INVALID_STATUS_TRANSITION`, and the message lists the moves this caller does have.
+- Why:
+  - I can read the whole workflow in one place, and the error message comes from the same data, so it can't be out of date.
+  - The test has its own table, written by hand, and goes through every pair of statuses for every kind of caller (125 combinations). A new status fails the test until I decide about each of its moves.
+  - `SYSTEM` is in the list for two moves that come later: back to `IN_PROGRESS` when the customer comments, and closing after `ticket.auto_close_days`.
+- Trade-offs / alternatives:
+  - Spring Statemachine is a whole framework for eight rows.
+  - The reopen window is not in the table, because it needs the time and a setting. The service checks it for the `REOPEN` effect. A customer can reopen up to and including `resolvedAt` plus the window; agents and admins at any time, because they reopen for a reason and not out of habit.
+  - Any agent can move any ticket, also a colleague's. A small team covers for each other, and the assignee stays the same.
+
+## D40: A note with a status change is refused until comments exist (2026-12-07, task H-012)
+
+- Context: `POST /tickets/{id}/status` should accept a `note` that becomes a comment, but there is no comments table yet.
+- Decision: the field is part of the request, and any value gets a `400` on `note`.
+- Why: unknown JSON fields are ignored in this API, so without the field a note would disappear and the agent would think the customer got it. When comments arrive, the check is replaced by saving the comment. No data has to be moved.
+- Trade-offs / alternatives: a temporary `note` column or table would need a migration now and another one to move the notes later.
+
+## D41: Who may assign a ticket (2026-12-07, task H-012)
+
+- Decision:
+  - Agents take free tickets and give back their own. Assigning or unassigning anyone else is a `403`.
+  - An agent can't take a ticket that a colleague already has (`409`). An admin can hand it over.
+  - Admins assign any active agent or admin, and unassign anyone.
+  - The current assignee again is a `200` without a change, even if that person has been disabled since.
+  - A closed ticket can't be assigned (`409`), because there is nothing left to do on it and the reports should show who really worked on it.
+  - `assigneeId` must be in the JSON. `null` means unassign; leaving it out is a `400`.
+  - For the whole API: text is no longer read as a number or a boolean (`JsonConfig`). Jackson turned `"assigneeId": ""`, which an empty form field sends, into `null`, and the ticket lost its assignee. Clients that send numbers as text (`"3"`) now get a `400`.
+- Why: if agents could take tickets from each other, the second of two agents who click "take" would win and the first one would not notice.
+- Trade-offs / alternatives: when an agent is ill, an admin has to reassign their tickets. Colleagues can still move them through the workflow. Giving back a ticket in progress leaves it `IN_PROGRESS` without an assignee; the filter `unassigned=true` finds it.
+
+## D42: A new priority means new due times, and when a breach mark goes away (2026-12-07, task H-012)
+
+- Decision:
+  - Changing the priority or escalating counts both due times again from `createdAt`, with the SLA policy as it is now.
+  - Each breach mark is looked at separately. It is removed only if its own new due time is later than now. Exactly now or earlier keeps it.
+  - These requests never set a mark. The job that looks for missed deadlines will do that.
+  - Escalation works once per ticket, only for its customer, and not for `RESOLVED` or `CLOSED` tickets. An `URGENT` ticket can be escalated too: priority and due times stay, but the team sees the reason. Counting again could even move the deadline back if the policy was relaxed in the meantime.
+- Why: counting from `createdAt` means nobody gains time by changing the priority back and forth. A mark for a deadline that is now in the future would be wrong, and a mark for one that has passed is still true.
+- Trade-offs / alternatives: after an escalation a due time can already be in the past. That is honest: an urgent ticket from yesterday is late. A first response that came after the old deadline but before the new one keeps its mark if the new deadline has passed as well.
+
+## D43: Optimistic locking instead of row locks for ticket changes (2026-12-07, task H-012)
+
+- Context: two people can change the same ticket at the same moment, or one of them works with an old page.
+- Decision:
+  - `Ticket` has a JPA `@Version`. Every update says "only if the version is still the one I read". The second of two simultaneous requests updates nothing, and `GlobalExceptionHandler` turns that into `409 CONFLICT`.
+  - `PATCH` requires the client's `version` in the body. `assign` accepts one. Status changes and escalation need none: the workflow and "once per ticket" already refuse a request that comes too late.
+- Why:
+  - All ticket changes touch one row, so the version is enough. With a row lock the second of two admins would wait and then overwrite the first one's choice without knowing. Counting admins (D21) is different: that rule is about several rows, so it needs locks.
+  - In the body rather than in an `If-Match` header: it is part of the ticket JSON anyway, it shows up in Swagger like any other field, and a missing one is a normal validation error.
+- Proof: `TicketConcurrencyTest` holds one request open in a real PostgreSQL while a second one changes the same ticket. Without `@Version` all its tests fail.
+- Trade-offs / alternatives: now and then somebody gets a `409` although the two changes had nothing to do with each other, and has to try again.
+
+## D44: What counts as the first response (2026-12-07, task H-012)
+
+- Decision: the first status change by an agent or admin sets `firstRespondedAt`. Later ones don't move it. The rule is one method, `Ticket.recordResponse`, and public comments will call the same method. Assigning a ticket or changing its priority doesn't count.
+- Why: the customer sees a status change, so they know that somebody is on it. The assignee or the priority is for the team.
+- Trade-offs / alternatives: an agent can stop the first-response clock with one click and without a word to the customer. Counting only comments would be stricter; then I only have to remove one call.

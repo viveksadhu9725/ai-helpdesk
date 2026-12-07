@@ -9,7 +9,7 @@ import io.github.viveksadhu9725.helpdesk.common.error.UnauthorizedException;
 /** Reads the signed-in user's id from their access token. */
 public final class CurrentUser {
 
-	static final String SESSION_INVALID = "Your session is no longer valid. Please sign in again.";
+	public static final String SESSION_INVALID = "Your session is no longer valid. Please sign in again.";
 
 	private static final Logger log = LoggerFactory.getLogger(CurrentUser.class);
 

@@ -1,5 +1,7 @@
 package io.github.viveksadhu9725.helpdesk.user;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -14,6 +16,8 @@ import io.github.viveksadhu9725.helpdesk.common.security.CurrentUser;
 @Component
 public class UserAccess {
 
+	private static final Logger log = LoggerFactory.getLogger(UserAccess.class);
+
 	private final UserRepository users;
 
 	public UserAccess(UserRepository users) {
@@ -23,9 +27,10 @@ public class UserAccess {
 	/** @throws UnauthorizedException if the user no longer exists or is disabled */
 	@Transactional(readOnly = true)
 	public User requireActiveUser(long id) {
-		return users.findById(id)
-			.filter(User::isActive)
-			.orElseThrow(() -> new UnauthorizedException(CurrentUser.SESSION_INVALID));
+		return users.findById(id).filter(User::isActive).orElseThrow(() -> {
+			log.warn("Refused a request from user {}, who no longer exists or is disabled", id);
+			return new UnauthorizedException(CurrentUser.SESSION_INVALID);
+		});
 	}
 
 }

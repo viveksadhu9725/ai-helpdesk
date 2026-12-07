@@ -197,11 +197,25 @@ class TicketApiTest {
 	}
 
 	@Test
-	void textsWithANullCharacterAreValidationErrors() {
-		// PostgreSQL can't store U+0000 in text.
-		assertFieldErrors(post(testUsers.bearer(Role.CUSTOMER),
-				Map.of("title", "Wi-Fi\u0000down", "description", "No network\u0000since morning.")), "title",
-				"description");
+	void textsThatCannotBeStoredAreValidationErrors() {
+		String token = testUsers.bearer(Role.CUSTOMER);
+		// PostgreSQL has no U+0000 in text, and half an emoji would be stored as a question mark.
+		for (String escape : List.of("\\u0000", "\\ud83d")) {
+			String body = "{\"title\": \"Wi-Fi ? down\", \"description\": \"No network ? since morning.\"}";
+
+			assertFieldErrors(post(token, body.replace("?", escape)), "title", "description");
+		}
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "3", "\"3\"" })
+	void aPriorityIsANameNeverANumber(String priority) {
+		long customerId = testUsers.create(Role.CUSTOMER).getId();
+		String body = "{\"title\": \"Wi-Fi is down\", \"description\": \"No network since morning.\", "
+				+ "\"customerId\": " + customerId + ", \"priority\": " + priority + "}";
+
+		// Read as a position, 3 would be URGENT.
+		assertFieldErrors(post(testUsers.bearer(Role.AGENT), body), "priority");
 	}
 
 	@Test
@@ -332,6 +346,33 @@ class TicketApiTest {
 		assertThat(ids(get(token, URL + "?sort=" + field + ",desc"))).containsExactly(second, first);
 	}
 
+	@Test
+	void sortingByPriorityPutsUrgentTicketsFirst() {
+		User customer = testUsers.create(Role.CUSTOMER);
+		String agent = testUsers.bearer(Role.AGENT);
+		for (String priority : List.of("HIGH", "LOW", "URGENT", "MEDIUM")) {
+			post(agent, valid(Map.of("customerId", customer.getId(), "priority", priority)));
+		}
+
+		List<String> priorities = new ArrayList<>();
+		body(get(testUsers.bearer(customer), URL + "?sort=priority,desc")).get("content")
+			.forEach(ticket -> priorities.add(ticket.get("priority").asString()));
+
+		assertThat(priorities).containsExactly("URGENT", "HIGH", "MEDIUM", "LOW");
+	}
+
+	@Test
+	void creationAndUpdateTimeAreDifferentSortFields() {
+		User customer = testUsers.create(Role.CUSTOMER);
+		long first = createFor(customer);
+		long second = createFor(customer);
+		jdbc.update("update tickets set updated_at = updated_at + interval '1 hour' where id = ?", first);
+		String token = testUsers.bearer(customer);
+
+		assertThat(ids(get(token, URL))).containsExactly(second, first);
+		assertThat(ids(get(token, URL + "?sort=updatedAt,desc"))).containsExactly(first, second);
+	}
+
 	@ParameterizedTest
 	@ValueSource(strings = { "title", "customer.passwordHash", "priorityRank", "id" })
 	void otherSortFieldsAreValidationErrors(String field) {
@@ -428,11 +469,15 @@ class TicketApiTest {
 	}
 
 	private MvcTestResult post(String token, Map<String, Object> body) {
+		return post(token, json.writeValueAsString(body));
+	}
+
+	private MvcTestResult post(String token, String body) {
 		return mvc.post()
 			.uri(URL)
 			.header(HttpHeaders.AUTHORIZATION, token)
 			.contentType(MediaType.APPLICATION_JSON)
-			.content(json.writeValueAsString(body))
+			.content(body)
 			.exchange();
 	}
 

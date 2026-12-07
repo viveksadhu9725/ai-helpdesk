@@ -21,6 +21,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.viveksadhu9725.helpdesk.MutableClock;
@@ -254,6 +255,21 @@ class TicketServiceTest {
 
 		assertThat(service.list(10L, PageRequest.of(0, 20)).content()).hasSize(1);
 		verify(tickets).findByCustomerId(10L, PageRequest.of(0, 20));
+	}
+
+	@Test
+	void bothListsSortByTheMeaningOfTheField() {
+		stored(20L, Role.AGENT);
+		when(tickets.findByCustomerId(any(), any())).thenReturn(new PageImpl<>(List.of()));
+		when(tickets.findAll(any(PageRequest.class))).thenReturn(new PageImpl<>(List.of()));
+		PageRequest byPriority = PageRequest.of(0, 20, Sort.by("priority"));
+
+		service.list(10L, byPriority);
+		service.list(20L, byPriority);
+
+		PageRequest byRank = PageRequest.of(0, 20, Sort.by("priorityRank"));
+		verify(tickets).findByCustomerId(10L, byRank);
+		verify(tickets).findAll(byRank);
 	}
 
 	private void assertInvalidCustomer(long customerId) {

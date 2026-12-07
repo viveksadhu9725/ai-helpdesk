@@ -19,14 +19,13 @@ public record CreateTicketRequest(
 		@Schema(example = "Fee receipt shows the wrong amount", minLength = 5, maxLength = 150)
 		@NotNull(message = "Title is required.")
 		@CodePointLength(min = 5, max = 150, message = "Title must be 5 to 150 characters long.")
-		@Pattern(regexp = CreateTicketRequest.NO_NULL_CHARACTER, message = "Title must not contain null characters.")
+		@Pattern(regexp = CreateTicketRequest.STORABLE, message = "Title must not contain invalid characters.")
 		String title,
 
 		@Schema(example = "I paid 12,000 on 1 December, but the receipt says 10,000.", minLength = 10, maxLength = 5000)
 		@NotNull(message = "Description is required.")
 		@CodePointLength(min = 10, max = 5000, message = "Description must be 10 to 5000 characters long.")
-		@Pattern(regexp = CreateTicketRequest.NO_NULL_CHARACTER,
-				message = "Description must not contain null characters.")
+		@Pattern(regexp = CreateTicketRequest.STORABLE, message = "Description must not contain invalid characters.")
 		String description,
 
 		@Schema(example = "2", nullable = true, description = "An active category. Leave it out when unsure.")
@@ -40,8 +39,11 @@ public record CreateTicketRequest(
 				+ "active customer the ticket is for. A customer who sends it gets a 400.")
 		Long customerId) {
 
-	/** PostgreSQL can't store U+0000 in text. */
-	static final String NO_NULL_CHARACTER = "[^\\x00]*";
+	/**
+	 * PostgreSQL can't store U+0000 in text. Half of a surrogate pair (an emoji cut in two) is not a
+	 * character either and would be saved as a question mark; whole emoji match.
+	 */
+	static final String STORABLE = "[^\\x00\\x{D800}-\\x{DFFF}]*";
 
 	public CreateTicketRequest {
 		title = title == null ? null : title.strip();

@@ -36,13 +36,14 @@ public class TicketComment implements TicketChangeSource {
 	@JoinColumn(name = "ticket_id", nullable = false, updatable = false)
 	private Ticket ticket;
 
-	@ManyToOne(fetch = FetchType.LAZY, optional = false)
-	@JoinColumn(name = "author_id", nullable = false, updatable = false)
+	/** Null when the application itself wrote it, like {@link #authorRole}. */
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "author_id", updatable = false)
 	private User author;
 
 	/** The author's role when they wrote this. Their current role can be a different one. */
 	@Enumerated(EnumType.STRING)
-	@Column(name = "author_role", nullable = false, updatable = false, length = 20)
+	@Column(name = "author_role", updatable = false, length = 20)
 	private Role authorRole;
 
 	@Column(nullable = false, updatable = false, length = 5000)
@@ -75,6 +76,18 @@ public class TicketComment implements TicketChangeSource {
 		this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
 	}
 
+	private TicketComment(Ticket ticket, String body, Instant createdAt) {
+		this.ticket = Objects.requireNonNull(ticket, "ticket must not be null");
+		this.body = Objects.requireNonNull(body, "body must not be null");
+		this.source = CommentSource.SYSTEM;
+		this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
+	}
+
+	/** A public comment of the application itself. */
+	static TicketComment bySystem(Ticket ticket, String body, Instant createdAt) {
+		return new TicketComment(ticket, body, createdAt);
+	}
+
 	/** Called once, after the insert: a comment is never updated. */
 	@Override
 	public List<TicketChange> takeChanges() {
@@ -86,6 +99,7 @@ public class TicketComment implements TicketChangeSource {
 		return id;
 	}
 
+	/** Null when the application itself wrote it. */
 	public User getAuthor() {
 		return author;
 	}

@@ -1,5 +1,6 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
+import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +29,12 @@ public interface TicketCommentRepository extends Repository<TicketComment, Long>
 			select c from TicketComment c where c.id = :id and c.ticket.id = :ticketId
 			and (c.internal = false or :withInternal = true)""")
 	Optional<TicketComment> findVisibleById(Long ticketId, Long id, boolean withInternal);
+
+	/** Whether the customer of the ticket wrote something after this moment. Theirs are never internal. */
+	@Query("""
+			select count(c) > 0 from TicketComment c
+			where c.ticket.id = :ticketId and c.author = c.ticket.customer and c.createdAt > :after""")
+	boolean customerRepliedAfter(Long ticketId, Instant after);
 
 	/** One query for a whole page of tickets. Tickets without comments are missing from the result. */
 	@Query("""

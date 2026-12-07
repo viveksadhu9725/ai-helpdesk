@@ -19,6 +19,7 @@ public record CommentResponse(
 
 		CommentSource source,
 
+		@Schema(nullable = true, description = "Null when the source is SYSTEM")
 		AuthorRef author,
 
 		Instant createdAt) {

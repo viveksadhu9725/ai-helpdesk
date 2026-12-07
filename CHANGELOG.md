@@ -41,8 +41,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Category, SLA and settings changes are refused (`403`) for an admin whose admin access ended after their token was issued, and every admin change is logged.
 - Tickets (`/api/v1/tickets`): customers raise tickets and see only their own; agents and admins see all of them and create tickets for a customer, with a priority. Someone else's ticket looks like a missing one (`404`). Lists are paged and sort by creation or update time, priority, status or number.
 - Every ticket gets a number like `HD-1001` and first-response and resolution deadlines from the SLA policy of its priority.
+- The ticket list filters by status, priority, category, assignee, unassigned, customer, missed deadlines and creation time, and can also be sorted by deadline. Filters combine; the ones about customers, assignees and deadlines are for agents and admins.
+- Text search over ticket numbers, titles and descriptions (`q`), ignoring case and also inside words, backed by trigram indexes (PostgreSQL extension `pg_trgm`).
 
 ### Changed
+- A badly encoded query string (for example `?q=100%`) now returns `400 VALIDATION_FAILED` instead of `500`.
 - A number sent for a named value in a JSON body (for example `"role": 1`) is now refused with `400` instead of being read as a position in the list.
 - Deleting a category that tickets refer to now deactivates it instead, so those tickets keep their category.
 - A JSON value of the wrong type (for example an unknown role, or text where a number belongs) and a path or query value that can't be converted now return `400 VALIDATION_FAILED` with the field name and what it accepts, instead of a general message. The rejected value is never repeated in the answer.

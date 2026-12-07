@@ -7,6 +7,8 @@ import java.time.Duration;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
@@ -27,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.github.viveksadhu9725.helpdesk.common.config.JsonConfig;
 import io.github.viveksadhu9725.helpdesk.common.security.SecurityConfig;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -38,7 +41,7 @@ import jakarta.validation.constraints.NotBlank;
  * {@code jwt()}, which skips decoding, so the decoder is only a placeholder here.
  */
 @WebMvcTest(GlobalExceptionHandlerTest.ErrorTestController.class)
-@Import({ SecurityConfig.class, GlobalExceptionHandlerTest.ErrorTestController.class })
+@Import({ SecurityConfig.class, JsonConfig.class, GlobalExceptionHandlerTest.ErrorTestController.class })
 class GlobalExceptionHandlerTest {
 
 	@Autowired
@@ -234,6 +237,17 @@ class GlobalExceptionHandlerTest {
 		assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
 		assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo("flag");
 		assertThat(result).bodyJson().extractingPath("$.errors[0].message").isEqualTo("Must be true or false.");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "  ", "null", "true", "3" })
+	void textIsNeverReadAsANumberOrABoolean(String text) {
+		for (String field : List.of("count", "flag")) {
+			var result = postTyped("{\"" + field + "\": \"" + text + "\"}");
+
+			assertThat(result).hasStatus(HttpStatus.BAD_REQUEST);
+			assertThat(result).bodyJson().extractingPath("$.errors[0].field").isEqualTo(field);
+		}
 	}
 
 	@Test

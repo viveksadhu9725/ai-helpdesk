@@ -45,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Text search over ticket numbers, titles and descriptions (`q`), ignoring case and also inside words, backed by trigram indexes (PostgreSQL extension `pg_trgm`).
 
 ### Changed
+- A badly encoded query string (for example `?q=100%`) now returns `400 VALIDATION_FAILED` instead of `500`.
 - A number sent for a named value in a JSON body (for example `"role": 1`) is now refused with `400` instead of being read as a position in the list.
 - Deleting a category that tickets refer to now deactivates it instead, so those tickets keep their category.
 - A JSON value of the wrong type (for example an unknown role, or text where a number belongs) and a path or query value that can't be converted now return `400 VALIDATION_FAILED` with the field name and what it accepts, instead of a general message. The rejected value is never repeated in the answer.

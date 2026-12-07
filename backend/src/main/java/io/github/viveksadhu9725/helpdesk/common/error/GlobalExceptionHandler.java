@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
+import org.apache.tomcat.util.http.InvalidParameterException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
@@ -55,6 +56,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	@ExceptionHandler(RequestValidationException.class)
 	public ResponseEntity<ProblemDetail> handleRequestValidation(RequestValidationException ex) {
 		return ResponseEntity.badRequest().body(validationProblem(ex.getErrors()));
+	}
+
+	/**
+	 * Tomcat could not decode the query string, for example {@code ?q=100%} with a bare percent sign.
+	 * Its own message repeats what was sent, so the client gets a fixed one.
+	 */
+	@ExceptionHandler(InvalidParameterException.class)
+	public ResponseEntity<ProblemDetail> handleInvalidQueryString(InvalidParameterException ex) {
+		log.debug("Query string could not be decoded");
+		return ResponseEntity.badRequest()
+			.body(problem(HttpStatus.BAD_REQUEST,
+					"The query string is not valid. Special characters must be encoded, for example % as %25.",
+					ErrorCode.VALIDATION_FAILED));
 	}
 
 	/** Adds {@code Retry-After} (in seconds), so clients know when to try again. */

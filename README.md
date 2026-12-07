@@ -25,7 +25,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] Admin-managed ticket categories, SLA targets per priority and app settings
 - [x] Tickets with numbers like `HD-1042`, categories and priorities
 - [x] Fixed status workflow (open → in progress → waiting on customer → resolved → closed) with assignment, reopening and customer escalation
-- [ ] Public comments and internal notes
+- [x] Public comments and internal notes
 - [x] Agent queue with filters, search, sorting and pagination
 - [ ] SLA deadlines per priority, breach detection and escalation
 - [ ] In-app and email notifications

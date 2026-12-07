@@ -67,8 +67,8 @@ public record TicketResponse(
 
 		Instant updatedAt,
 
-		@Schema(example = "0", description = "Goes up with every change, but not with a plain comment. Send it back when you "
-				+ "change the ticket.")
+		@Schema(example = "0", description = "Goes up with every change of the ticket. A comment raises it only if it is the "
+				+ "first response or moves the ticket back to IN_PROGRESS. Send it back when you change the ticket.")
 		long version) {
 
 	@Schema(name = "TicketCategory")

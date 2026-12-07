@@ -22,6 +22,7 @@ public record ChangeStatusRequest(
 				description = "Saved as a comment. The customer can read it unless `internal` is true.")
 		@CodePointLength(min = 1, max = 5000, message = "Note must be 1 to 5000 characters long.")
 		@Pattern(regexp = CreateTicketRequest.STORABLE, message = "Note must not contain invalid characters.")
+		@Pattern(regexp = CreateCommentRequest.NOT_INVISIBLE, message = "Note must not be blank.")
 		String note,
 
 		@Schema(example = "false", nullable = true, description = "true hides the note from the customer. Agents and "

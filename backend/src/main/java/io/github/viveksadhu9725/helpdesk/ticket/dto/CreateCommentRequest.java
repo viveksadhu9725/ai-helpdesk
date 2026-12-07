@@ -12,11 +12,19 @@ public record CreateCommentRequest(
 		@NotNull(message = "Comment is required.")
 		@CodePointLength(min = 1, max = 5000, message = "Comment must be 1 to 5000 characters long.")
 		@Pattern(regexp = CreateTicketRequest.STORABLE, message = "Comment must not contain invalid characters.")
+		@Pattern(regexp = CreateCommentRequest.NOT_INVISIBLE, message = "Comment must not be blank.")
 		String body,
 
 		@Schema(example = "false", nullable = true, description = "true hides the comment from the customer. Agents "
 				+ "and admins only; a customer who sends true gets a 400.")
 		Boolean internal) {
+
+	/**
+	 * At least one character that people can see. {@code strip()} leaves non-breaking and zero-width
+	 * spaces, and one of them alone would otherwise count as an answer. An empty text passes, because
+	 * the length rule already reports it.
+	 */
+	static final String NOT_INVISIBLE = "(?s)|.*[^\\s\\p{Z}\\p{Cc}\\p{Cf}].*";
 
 	public CreateCommentRequest {
 		body = body == null ? null : body.strip();

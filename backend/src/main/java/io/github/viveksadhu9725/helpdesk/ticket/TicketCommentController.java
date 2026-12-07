@@ -57,7 +57,8 @@ public class TicketCommentController {
 	@PostMapping
 	@Operation(summary = "Comment on a ticket", description = "Customers write public comments on their own tickets; a "
 			+ "ticket that was waiting for them goes back to IN_PROGRESS. Agents and admins can also write internal "
-			+ "comments. Their first public comment counts as the first response.")
+			+ "comments. Their first public comment counts as the first response. Both effects change the ticket and its "
+			+ "`version`, so read it again before you change it.")
 	@ApiResponse(responseCode = "201", description = "Created; Location points to the new comment")
 	@ApiResponse(responseCode = "400", description = "Invalid body, or a customer asks for an internal comment "
 			+ "(VALIDATION_FAILED)", content = @Content(mediaType = TicketController.PROBLEM_JSON,

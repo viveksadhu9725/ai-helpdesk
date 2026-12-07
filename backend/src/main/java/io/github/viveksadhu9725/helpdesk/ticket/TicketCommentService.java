@@ -89,17 +89,18 @@ public class TicketCommentService {
 
 		Instant now = clock.instant();
 		TicketComment comment = comments.save(new TicketComment(ticket, author, request.body(), internal, now));
-		log.info("User {} added {} comment {} to ticket {}", actorId, internal ? "internal" : "public",
-				comment.getId(), ticket.getNumber());
 		if (!internal) {
 			ticket.recordResponse(author, now);
 		}
-		if (!staff && ticket.getStatus() == TicketStatus.WAITING_ON_CUSTOMER) {
+		boolean answered = !staff && ticket.getStatus() == TicketStatus.WAITING_ON_CUSTOMER;
+		if (answered) {
 			ticket.apply(TicketStateMachine.require(ticket.getStatus(), TicketStatus.IN_PROGRESS, TicketActor.SYSTEM),
 					null, now);
-			log.info("Ticket {} is IN_PROGRESS again because the customer answered", ticket.getNumber());
 		}
 		ticket.touch(now);
+		tickets.saveAndFlush(ticket);
+		log.info("User {} added {} comment {} to ticket {}{}", actorId, internal ? "internal" : "public",
+				comment.getId(), ticket.getNumber(), answered ? ", which is IN_PROGRESS again" : "");
 		return TicketCommentMapper.toResponse(comment);
 	}
 

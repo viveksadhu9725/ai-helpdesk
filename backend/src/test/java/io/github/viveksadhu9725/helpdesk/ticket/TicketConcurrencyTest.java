@@ -2,6 +2,9 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -122,6 +125,10 @@ class TicketConcurrencyTest {
 		assertThat(race.first()).hasStatus(201);
 		assertThat(race.second()).hasStatus(201);
 		assertThat(comments()).containsExactly("We are on it.", "Me too.");
+		assertThat(jdbc.queryForObject("select max(created_at) from ticket_comments where ticket_id = ?",
+				Timestamp.class, ticketId).toInstant())
+			.as("a comment that waited is dated after the one it waited for")
+			.isAfterOrEqualTo(race.released());
 		assertThat(column("first_responded_at")).isEqualTo(jdbc.queryForMap(
 				"select created_at from ticket_comments where ticket_id = ? and author_id = ?", ticketId, first.getId())
 			.get("created_at"));
@@ -223,7 +230,8 @@ class TicketConcurrencyTest {
 		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo(ConflictException.CHANGED_MEANWHILE);
 	}
 
-	private record Race(MvcTestResult first, MvcTestResult second) {
+	/** @param released when the second request could go on */
+	private record Race(MvcTestResult first, MvcTestResult second, Instant released) {
 	}
 
 	/**
@@ -245,9 +253,10 @@ class TicketConcurrencyTest {
 			Future<MvcTestResult> two = threads.submit(secondRequest);
 			waitUntilDoneOrWaitingForALock(two);
 			assertThat(two.isDone()).as("the second request must have waited for the first one").isFalse();
+			Instant released = Instant.now().truncatedTo(ChronoUnit.MICROS);
 			release.countDown();
 
-			return new Race(one.get(30, TimeUnit.SECONDS), two.get(30, TimeUnit.SECONDS));
+			return new Race(one.get(30, TimeUnit.SECONDS), two.get(30, TimeUnit.SECONDS), released);
 		}
 		finally {
 			release.countDown();

@@ -7,14 +7,17 @@ import java.util.Optional;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.EntityGraph;
-import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.Repository;
 
 /**
  * Comments. Every read takes {@code withInternal}, so no caller can forget to decide whether internal
- * notes belong in the answer. Authors come with the comments in one joined query.
+ * notes belong in the answer. That is why this is not a {@code JpaRepository}: its {@code findAll} and
+ * {@code findById} would return them to everyone. Authors come with the comments in one joined query.
  */
-public interface TicketCommentRepository extends JpaRepository<TicketComment, Long> {
+public interface TicketCommentRepository extends Repository<TicketComment, Long> {
+
+	TicketComment save(TicketComment comment);
 
 	@EntityGraph(attributePaths = "author")
 	@Query("select c from TicketComment c where c.ticket.id = :ticketId and (c.internal = false or :withInternal = true)")

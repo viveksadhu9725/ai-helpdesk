@@ -130,6 +130,18 @@ class TicketCommentApiTest {
 		created(comment(owner, id, Map.of("body", "😀".repeat(5000))));
 	}
 
+	/** An "empty" rich-text box often sends one non-breaking space. It must not count as an answer. */
+	@ParameterizedTest
+	@ValueSource(strings = { " ", "​", "﻿", "  ​ " })
+	void aTextWithNothingToSeeIsBlank(String invisible) {
+		long id = ticket(Map.of());
+
+		assertFieldErrors(comment(agentToken, id, Map.of("body", invisible)), "body");
+		assertFieldErrors(status(agentToken, id, Map.of("status", "IN_PROGRESS", "note", invisible)), "note");
+		assertThat(read(id).get("firstRespondedAt").isNull()).isTrue();
+		created(comment(agentToken, id, Map.of("body", "Line one\n" + invisible + "\nline two")));
+	}
+
 	@Test
 	void nobodyCommentsOnAClosedTicket() {
 		long id = ticket(Map.of("status", "CLOSED"));
@@ -180,13 +192,16 @@ class TicketCommentApiTest {
 	@Test
 	void everyCommentMovesTheTicketUpInTheQueue() {
 		Timestamp yesterday = Timestamp.from(Instant.now().minus(Duration.ofDays(1)));
-		for (Map<String, Object> request : List.<Map<String, Object>>of(Map.of("body", "Public"),
-				Map.of("body", "Internal", "internal", true))) {
+		record Case(String token, Map<String, ?> request) {
+		}
+		for (Case one : List.of(new Case(owner, Map.of("body", "Hello?")),
+				new Case(agentToken, Map.of("body", "Public")),
+				new Case(agentToken, Map.of("body", "Internal", "internal", true)))) {
 			long quiet = ticket(Map.of());
 			long busy = ticket(Map.of("first_responded_at", yesterday));
 			jdbc.update("update tickets set updated_at = ? where id in (?, ?)", yesterday, quiet, busy);
 
-			JsonNode comment = created(comment(agentToken, busy, request));
+			JsonNode comment = created(comment(one.token(), busy, one.request()));
 
 			assertThat(Instant.parse(read(busy).get("updatedAt").asString()))
 				.isAfterOrEqualTo(Instant.parse(comment.get("createdAt").asString()));
@@ -350,8 +365,10 @@ class TicketCommentApiTest {
 	void staffCanMakeTheNoteInternal() {
 		long id = ticket(Map.of());
 
-		ok(status(agentToken, id, Map.of("status", "IN_PROGRESS", "note", "Router again.", "internal", true)));
+		JsonNode started = ok(
+				status(agentToken, id, Map.of("status", "IN_PROGRESS", "note", "Router again.", "internal", true)));
 
+		assertThat(started.get("firstRespondedAt").isNull()).as("the customer sees the new status").isFalse();
 		assertThat(bodies(owner, id)).isEmpty();
 		assertThat(bodies(admin, id)).containsExactly("Router again.");
 	}
@@ -362,12 +379,22 @@ class TicketCommentApiTest {
 
 		assertFieldErrors(status(owner, id, Map.of("status", "CLOSED", "note", "Secret", "internal", true)),
 				"internal");
-		ok(status(owner, id, Map.of("status", "IN_PROGRESS", "note", "Broken again.")));
-		ok(status(agentToken, id, Map.of("status", "RESOLVED")));
+		ok(status(owner, id, Map.of("status", "IN_PROGRESS", "note", "Broken again.", "internal", false)));
+		// A form with an unticked box and an empty text field left out.
+		ok(status(agentToken, id, Map.of("status", "RESOLVED", "internal", false)));
 		JsonNode closed = ok(status(owner, id, Map.of("status", "CLOSED", "note", "Thank you!")));
 
 		assertThat(closed.get("commentCount").asLong()).isEqualTo(2);
 		assertThat(bodies(owner, id)).containsExactly("Broken again.", "Thank you!");
+	}
+
+	@Test
+	void aNoteCanBeAsLongAsAComment() {
+		long id = ticket(Map.of());
+
+		ok(status(agentToken, id, Map.of("status", "IN_PROGRESS", "note", "😀".repeat(5000))));
+
+		assertThat(bodies(owner, id)).containsExactly("😀".repeat(5000));
 	}
 
 	@Test

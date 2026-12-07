@@ -1,12 +1,14 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.Objects;
 
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.EntityListeners;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
 import jakarta.persistence.FetchType;
@@ -17,10 +19,14 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.Table;
 
-/** A message on a ticket, or an internal note of the team. Never changes once it is written. */
+/**
+ * A message on a ticket, or an internal note of the team. Never changes once it is written. Saving one
+ * also adds it to the ticket's history.
+ */
 @Entity
 @Table(name = "ticket_comments")
-public class TicketComment {
+@EntityListeners(TicketChangePublisher.class)
+public class TicketComment implements TicketChangeSource {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -67,6 +73,13 @@ public class TicketComment {
 		this.body = Objects.requireNonNull(body, "body must not be null");
 		this.internal = internal;
 		this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
+	}
+
+	/** Called once, after the insert: a comment is never updated. */
+	@Override
+	public List<TicketChange> takeChanges() {
+		return List.of(TicketChange.of(ticket.getId(), TicketEventType.COMMENTED, author, null,
+				internal ? "INTERNAL" : "PUBLIC", createdAt));
 	}
 
 	public Long getId() {

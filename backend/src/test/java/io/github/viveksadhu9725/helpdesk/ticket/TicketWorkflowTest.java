@@ -74,8 +74,8 @@ class TicketWorkflowTest {
 			Instant from = invocation.getArgument(1);
 			return new SlaDueTimes(from.plus(Duration.ofHours(8 >> level)), from.plus(Duration.ofHours(24 >> level)));
 		});
-		ticket = new Ticket("Wi-Fi is down", "No network since morning.", Priority.MEDIUM, null, customer, CREATED,
-				slaPolicies.dueTimes(Priority.MEDIUM, CREATED));
+		ticket = new Ticket("Wi-Fi is down", "No network since morning.", Priority.MEDIUM, null, customer, customer,
+				CREATED, slaPolicies.dueTimes(Priority.MEDIUM, CREATED));
 		ReflectionTestUtils.setField(ticket, "id", TICKET);
 		when(tickets.findWithDetailsById(TICKET)).thenReturn(Optional.of(ticket));
 		when(tickets.findByIdAndCustomerId(TICKET, CUSTOMER)).thenReturn(Optional.of(ticket));
@@ -118,7 +118,7 @@ class TicketWorkflowTest {
 	@Test
 	void startingATicketKeepsItsAssignee() {
 		User colleague = stored(21L, Role.AGENT);
-		ticket.assignTo(colleague);
+		ticket.assignTo(colleague, colleague, CREATED);
 
 		assertThat(move(AGENT, TicketStatus.IN_PROGRESS).assignee().id()).isEqualTo(21L);
 	}
@@ -179,8 +179,7 @@ class TicketWorkflowTest {
 
 	@Test
 	void theSamePriorityKeepsTheDueTimes() {
-		SlaDueTimes old = new SlaDueTimes(at(20), at(21));
-		ticket.changePriority(Priority.MEDIUM, old, CREATED);
+		ReflectionTestUtils.setField(ticket, "firstResponseDueAt", at(20));
 
 		assertThat(changePriority(Priority.MEDIUM).firstResponseDueAt()).isEqualTo(at(20));
 	}
@@ -202,7 +201,7 @@ class TicketWorkflowTest {
 	@ParameterizedTest
 	@EnumSource(Priority.class)
 	void escalatingRaisesThePriorityOneLevel(Priority before) {
-		ticket.changePriority(before, slaPolicies.dueTimes(before, CREATED), CREATED);
+		ticket.changePriority(before, slaPolicies.dueTimes(before, CREATED), null, CREATED);
 		clock.setInstant(at(11));
 
 		TicketResponse escalated = service.escalate(CUSTOMER, TICKET, new EscalateTicketRequest("Still no answer."));
@@ -217,7 +216,7 @@ class TicketWorkflowTest {
 	/** Otherwise a policy relaxed in the meantime would give the team more time because of the escalation. */
 	@Test
 	void escalatingAnUrgentTicketKeepsItsDueTimesAndBreachMarks() {
-		ticket.changePriority(Priority.URGENT, new SlaDueTimes(at(10), at(11)), CREATED);
+		ticket.changePriority(Priority.URGENT, new SlaDueTimes(at(10), at(11)), null, CREATED);
 		ReflectionTestUtils.setField(ticket, "resolutionBreached", true);
 		clock.setInstant(at(12));
 

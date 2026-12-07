@@ -40,8 +40,8 @@ class TicketTest {
 
 	private static Ticket withId(Long id) {
 		User customer = new User("asha@example.com", "hash", "Asha", Role.CUSTOMER);
-		Ticket ticket = new Ticket("A secret title", "A secret description", Priority.LOW, null, customer, NOW,
-				new SlaDueTimes(NOW, NOW));
+		Ticket ticket = new Ticket("A secret title", "A secret description", Priority.LOW, null, customer, customer,
+				NOW, new SlaDueTimes(NOW, NOW));
 		ReflectionTestUtils.setField(ticket, "id", id);
 		return ticket;
 	}

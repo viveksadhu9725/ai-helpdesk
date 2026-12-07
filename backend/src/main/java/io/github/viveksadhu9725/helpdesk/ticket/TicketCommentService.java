@@ -95,7 +95,7 @@ public class TicketCommentService {
 		boolean answered = !staff && ticket.getStatus() == TicketStatus.WAITING_ON_CUSTOMER;
 		if (answered) {
 			ticket.apply(TicketStateMachine.require(ticket.getStatus(), TicketStatus.IN_PROGRESS, TicketActor.SYSTEM),
-					null, now);
+					author, now);
 		}
 		ticket.touch(now);
 		tickets.saveAndFlush(ticket);

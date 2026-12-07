@@ -16,7 +16,6 @@ import org.springframework.data.domain.Sort;
 import org.springframework.data.domain.Sort.Direction;
 import org.springframework.data.jpa.domain.Specification;
 import org.springframework.jdbc.core.JdbcTemplate;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.viveksadhu9725.helpdesk.MutableClock;
 import io.github.viveksadhu9725.helpdesk.RepositoryTest;
@@ -81,8 +80,7 @@ class TicketRepositoryTest {
 		String number = ticket.getNumber();
 		clock.advance(Duration.ofHours(1));
 
-		// Tickets can't be edited yet, so there is no method for this.
-		ReflectionTestUtils.setField(ticket, "title", "Wi-Fi is slow");
+		ticket.changeText("Wi-Fi is slow", ticket.getDescription(), customer, clock.instant());
 		tickets.saveAndFlush(ticket);
 		entityManager.clear();
 
@@ -144,7 +142,7 @@ class TicketRepositoryTest {
 
 	private Ticket save(Priority priority) {
 		return tickets.saveAndFlush(new Ticket("Wi-Fi is down", "No network since morning.", priority, null, customer,
-				CREATED, new SlaDueTimes(CREATED, CREATED)));
+				customer, CREATED, new SlaDueTimes(CREATED, CREATED)));
 	}
 
 }

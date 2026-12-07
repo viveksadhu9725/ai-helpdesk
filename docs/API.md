@@ -547,6 +547,7 @@ Every signed-in user can use these endpoints. What they see and may set depends 
 | Create | for themselves, always with priority `MEDIUM` | for an active customer (`customerId` is required), with any priority |
 | Change | title and description while `OPEN`; cancel, confirm, reopen and escalate | priority, category, assignee and status |
 | [Comment](#comments) | publicly, on their own tickets | publicly or internally, on every ticket |
+| [History](#events) | no | of every ticket |
 
 The role is read from the database on each request, not from the access token. A disabled user gets `401 UNAUTHORIZED` at once, and a demoted agent sees only their own tickets, even while their old token is still valid.
 
@@ -901,4 +902,51 @@ curl -s "$TICKET/comments?size=50" -H "Authorization: Bearer $TOKEN"
 # As an agent: ask the customer something and wait for the answer
 curl -s -X POST $TICKET/status -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"status":"WAITING_ON_CUSTOMER","note":"Can you send me a photo of the receipt?"}'
+```
+
+## Events
+
+The history of a ticket: what happened, when and by whom. The application writes an event together with every change, so there is never one without the other. Nobody can add, edit or delete events.
+
+### GET /api/v1/tickets/{id}/events
+
+Agents and admins only. One [page](#lists-and-paging) of events, oldest first. `sort=createdAt,desc` puts the newest first; there are no other sort fields.
+
+```json
+{
+  "id": 512,
+  "type": "ASSIGNED",
+  "actor": { "id": 4, "fullName": "Meera Joshi", "role": "ADMIN" },
+  "oldValue": "Ravi Shah (#3)",
+  "newValue": "Meera Joshi (#4)",
+  "createdAt": "2026-12-08T10:05:00Z"
+}
+```
+
+- **`actor`** is who did it, with the role they had at that moment. It is `null` when the system did it.
+- **`oldValue`** and **`newValue`** depend on the type. People and categories are written as `name (#id)`, with the name they had at that moment.
+
+| Type | When | `oldValue` | `newValue` |
+|---|---|---|---|
+| `CREATED` | The ticket was created. The actor is the customer, or the agent or admin who did it for them | `null` | `OPEN` |
+| `STATUS_CHANGED` | Any status change, also the one back to `IN_PROGRESS` when the customer answers. The actor is then the customer | status | status |
+| `ASSIGNED` | Assigned, reassigned or unassigned, also by starting work on a free ticket | person, or `null` for nobody | person, or `null` for nobody |
+| `PRIORITY_CHANGED` | Any change of the priority, also by an escalation | priority | priority |
+| `CATEGORY_CHANGED` | A new category | category, or `null` for none | category |
+| `FIELDS_CHANGED` | The customer edited the text | `null` | `title`, `description` or `title, description` |
+| `COMMENTED` | A comment or a status note | `null` | `PUBLIC` or `INTERNAL` |
+| `ESCALATED` | The customer escalated the ticket. The reason is on the ticket | `null` | `null` |
+| `SLA_BREACHED`, `AI_CLASSIFIED`, `AI_SUGGESTION_ACCEPTED`, `MARKED_DUPLICATE` | Reserved for features that don't exist yet | | |
+
+One request can write several events, one for each fact. An agent who starts a free ticket with a note leaves `STATUS_CHANGED`, `ASSIGNED` and `COMMENTED`. A request that changes nothing, such as assigning the current assignee again, leaves none.
+
+Events never contain the text of a ticket or a comment. Tickets from before this feature have no events for what happened to them earlier.
+
+| Problem | Answer |
+|---|---|
+| A customer asks for the history of their own ticket | `403 FORBIDDEN` "Only agents and admins can read the history of a ticket." |
+| Unknown ticket or, for a customer, someone else's | `404 NOT_FOUND` "Ticket not found" |
+
+```bash
+curl -s "http://localhost:8080/api/v1/tickets/1042/events?size=50" -H "Authorization: Bearer $TOKEN"
 ```

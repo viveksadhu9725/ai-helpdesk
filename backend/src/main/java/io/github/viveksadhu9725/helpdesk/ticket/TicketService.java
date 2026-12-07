@@ -5,8 +5,10 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -50,7 +52,7 @@ import io.github.viveksadhu9725.helpdesk.user.UserRepository;
  * one in the access token: tickets are private, and a token still says AGENT for up to 15 minutes
  * after the agent was demoted or deactivated.
  *
- * <p>No change locks the ticket it reads. If two requests change the same ticket at the same moment,
+ * <p>No change in this class locks the ticket it reads. If two requests change the same ticket at the same moment,
  * its version lets only the first one through; the other one gets a 409 and has changed nothing.
  */
 @Service
@@ -77,7 +79,7 @@ public class TicketService {
 
 	static final String TOO_MANY_WORDS = "Search for at most " + TicketFilter.MAX_WORDS + " words.";
 
-	static final String NOTE_NOT_SUPPORTED = "Notes are not supported yet. Leave this field out.";
+	static final String INTERNAL_WITHOUT_NOTE = "Only allowed together with a note.";
 
 	static final String ASSIGN_STAFF_ONLY = "Only agents and admins can assign tickets.";
 
@@ -105,6 +107,8 @@ public class TicketService {
 
 	private final TicketRepository tickets;
 
+	private final TicketCommentRepository comments;
+
 	private final CategoryRepository categories;
 
 	private final UserRepository users;
@@ -117,9 +121,11 @@ public class TicketService {
 
 	private final Clock clock;
 
-	public TicketService(TicketRepository tickets, CategoryRepository categories, UserRepository users,
-			UserAccess userAccess, SlaPolicyService slaPolicies, SettingsService settings, Clock clock) {
+	public TicketService(TicketRepository tickets, TicketCommentRepository comments, CategoryRepository categories,
+			UserRepository users, UserAccess userAccess, SlaPolicyService slaPolicies, SettingsService settings,
+			Clock clock) {
 		this.tickets = tickets;
+		this.comments = comments;
 		this.categories = categories;
 		this.users = users;
 		this.userAccess = userAccess;
@@ -158,7 +164,7 @@ public class TicketService {
 				now, slaPolicies.dueTimes(priority, now)));
 		log.info("User {} created ticket {} for customer {} with priority {}", actorId, ticket.getNumber(),
 				customer.getId(), priority);
-		return TicketMapper.toResponse(ticket);
+		return TicketMapper.toResponse(ticket, 0);
 	}
 
 	/**
@@ -170,7 +176,8 @@ public class TicketService {
 	 */
 	@Transactional(readOnly = true)
 	public TicketResponse get(long actorId, long id) {
-		return TicketMapper.toResponse(visibleTicket(userAccess.requireActiveUser(actorId), id));
+		User actor = userAccess.requireActiveUser(actorId);
+		return toResponse(visibleTicket(actor, id), actor);
 	}
 
 	/**
@@ -195,7 +202,9 @@ public class TicketService {
 		PredicateSpecification<Ticket> visible = staff ? matching
 				: TicketSpecifications.hasCustomer(actorId).and(matching);
 		Page<Ticket> page = tickets.findAll(Specification.where(visible), TicketSorting.toEntitySort(pageable));
-		return PageResponse.from(page, TicketMapper::toResponse);
+		Map<Long, Long> commentCounts = commentCounts(page.getContent(), staff);
+		return PageResponse.from(page,
+				ticket -> TicketMapper.toResponse(ticket, commentCounts.getOrDefault(ticket.getId(), 0L)));
 	}
 
 	/**
@@ -204,9 +213,13 @@ public class TicketService {
 	 * <p>A status change by an agent or admin counts as a response to the customer. Customers can
 	 * reopen a resolved ticket only for {@code ticket.reopen_window_days} days; staff always can.
 	 *
+	 * <p>A note is saved as a comment in the same transaction: either both happen or neither. That is
+	 * also the only way to leave a last word while closing a ticket.
+	 *
 	 * @throws UnauthorizedException if the caller no longer exists or is disabled
 	 * @throws NotFoundException if there is no such ticket, or the caller may not see it
-	 * @throws RequestValidationException if the request has a note
+	 * @throws RequestValidationException if a customer wants an internal note, or {@code internal} is
+	 * true without a note
 	 * @throws InvalidStatusTransitionException if the workflow does not allow the move, or the
 	 * customer reopens too late
 	 */
@@ -214,9 +227,8 @@ public class TicketService {
 	public TicketResponse changeStatus(long actorId, long id, ChangeStatusRequest request) {
 		User actor = userAccess.requireActiveUser(actorId);
 		Ticket ticket = visibleTicket(actor, id);
-		if (request.note() != null) {
-			throw new RequestValidationException(List.of(new FieldViolation("note", NOTE_NOT_SUPPORTED)));
-		}
+		boolean internal = Boolean.TRUE.equals(request.internal());
+		checkNote(request.note(), internal, actor.getRole().isStaff());
 		TicketStatus from = ticket.getStatus();
 		TicketActor role = TicketActor.of(actor, ticket);
 		TicketTransition step = TicketStateMachine.require(from, request.status(), role);
@@ -226,10 +238,15 @@ public class TicketService {
 		}
 		ticket.apply(step, actor, now);
 		ticket.recordResponse(actor, now);
-		TicketResponse changed = save(ticket);
-		log.info("User {} moved ticket {} from {} to {} (assignee: {})", actorId, ticket.getNumber(), from, step.to(),
-				ticket.getAssignee() == null ? null : ticket.getAssignee().getId());
-		return changed;
+		// Before the note is written: a change that lost against another one ends here.
+		tickets.saveAndFlush(ticket);
+		if (request.note() != null) {
+			comments.save(new TicketComment(ticket, actor, request.note(), internal, now));
+		}
+		log.info("User {} moved ticket {} from {} to {} (assignee: {}, note: {})", actorId, ticket.getNumber(), from,
+				step.to(), ticket.getAssignee() == null ? null : ticket.getAssignee().getId(),
+				request.note() == null ? "none" : internal ? "internal" : "public");
+		return toResponse(ticket, actor);
 	}
 
 	/**
@@ -261,7 +278,7 @@ public class TicketService {
 			throw new ConflictException(CLOSED);
 		}
 		if (Objects.equals(current, wanted)) {
-			return TicketMapper.toResponse(ticket);
+			return toResponse(ticket, actor);
 		}
 		if (request.version() != null) {
 			checkVersion(ticket, request.version());
@@ -270,7 +287,7 @@ public class TicketService {
 			throw new ConflictException(ALREADY_TAKEN);
 		}
 		ticket.assignTo(wanted == null ? null : activeStaff(wanted));
-		TicketResponse changed = save(ticket);
+		TicketResponse changed = save(ticket, actor);
 		log.info("User {} changed the assignee of ticket {} from {} to {}", actorId, ticket.getNumber(), current,
 				wanted);
 		return changed;
@@ -328,7 +345,7 @@ public class TicketService {
 			changePriority(ticket, request.priority(), clock.instant());
 			changes.add("priority " + before + " to " + request.priority());
 		}
-		TicketResponse changed = save(ticket);
+		TicketResponse changed = save(ticket, actor);
 		if (!changes.isEmpty()) {
 			log.info("User {} changed ticket {}: {}", actorId, ticket.getNumber(), String.join(", ", changes));
 		}
@@ -362,7 +379,7 @@ public class TicketService {
 		Instant now = clock.instant();
 		changePriority(ticket, before.oneLevelUp(), now);
 		ticket.markEscalated(request.reason(), now);
-		TicketResponse changed = save(ticket);
+		TicketResponse changed = save(ticket, actor);
 		log.info("Customer {} escalated ticket {} from {} to {}", actorId, ticket.getNumber(), before,
 				ticket.getPriority());
 		return changed;
@@ -376,8 +393,34 @@ public class TicketService {
 	}
 
 	/** Writes now, not at commit, so the response has the new version and {@code updatedAt}. */
-	private TicketResponse save(Ticket ticket) {
-		return TicketMapper.toResponse(tickets.saveAndFlush(ticket));
+	private TicketResponse save(Ticket ticket, User actor) {
+		return toResponse(tickets.saveAndFlush(ticket), actor);
+	}
+
+	private TicketResponse toResponse(Ticket ticket, User actor) {
+		long commentCount = commentCounts(List.of(ticket), actor.getRole().isStaff()).getOrDefault(ticket.getId(), 0L);
+		return TicketMapper.toResponse(ticket, commentCount);
+	}
+
+	/** Comments per ticket id, in one query for all of them. Internal ones count only for staff. */
+	private Map<Long, Long> commentCounts(List<Ticket> page, boolean staff) {
+		if (page.isEmpty()) {
+			return Map.of();
+		}
+		return comments.countVisible(page.stream().map(Ticket::getId).toList(), staff)
+			.stream()
+			.collect(Collectors.toMap(TicketCommentRepository.CommentCount::ticketId,
+					TicketCommentRepository.CommentCount::comments));
+	}
+
+	private static void checkNote(String note, boolean internal, boolean staff) {
+		if (internal && !staff) {
+			throw new RequestValidationException(
+					List.of(new FieldViolation("internal", TicketCommentService.INTERNAL_NOT_ALLOWED)));
+		}
+		if (internal && note == null) {
+			throw new RequestValidationException(List.of(new FieldViolation("internal", INTERNAL_WITHOUT_NOTE)));
+		}
 	}
 
 	private static void checkVersion(Ticket ticket, long version) {

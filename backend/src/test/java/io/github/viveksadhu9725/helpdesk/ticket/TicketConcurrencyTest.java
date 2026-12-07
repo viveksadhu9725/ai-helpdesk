@@ -2,6 +2,9 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -30,8 +33,8 @@ import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 
 /**
- * Two people change the same ticket at the same moment, against the real database: exactly one of
- * them may win, and the other one must be told.
+ * Two people work on the same ticket at the same moment, against the real database. Of two changes
+ * exactly one may win, and the other one must be told. Comments don't compete: they wait their turn.
  */
 @IntegrationTest
 class TicketConcurrencyTest {
@@ -113,6 +116,83 @@ class TicketConcurrencyTest {
 		assertThat(column("priority")).isEqualTo("HIGH");
 	}
 
+	// --- comments ---
+
+	@Test
+	void twoFirstAnswersAreBothSavedAndTheEarlierOneCounts() throws Exception {
+		Race race = race(comment(first, "We are on it."), comment(second, "Me too."));
+
+		assertThat(race.first()).hasStatus(201);
+		assertThat(race.second()).hasStatus(201);
+		assertThat(comments()).containsExactly("We are on it.", "Me too.");
+		assertThat(jdbc.queryForObject("select max(created_at) from ticket_comments where ticket_id = ?",
+				Timestamp.class, ticketId).toInstant())
+			.as("a comment that waited is dated after the one it waited for")
+			.isAfterOrEqualTo(race.released());
+		assertThat(column("first_responded_at")).isEqualTo(jdbc.queryForMap(
+				"select created_at from ticket_comments where ticket_id = ? and author_id = ?", ticketId, first.getId())
+			.get("created_at"));
+	}
+
+	/** The agent has not read the answer yet, so the ticket must not be resolved over it. */
+	@Test
+	void theCustomerAnswersWhileAnAgentResolves() throws Exception {
+		set("status = 'WAITING_ON_CUSTOMER'");
+
+		Race race = race(comment(customer, "Here is the photo."), moveTo(first, "RESOLVED"));
+
+		assertThat(race.first()).hasStatus(201);
+		assertLostTheRace(race.second());
+		assertThat(column("status")).isEqualTo("IN_PROGRESS");
+		assertThat(column("resolved_at")).isNull();
+	}
+
+	@Test
+	void anAgentResolvesWhileTheCustomerAnswers() throws Exception {
+		set("status = 'WAITING_ON_CUSTOMER'");
+
+		Race race = race(moveTo(first, "RESOLVED"), comment(customer, "Here is the photo."));
+
+		assertThat(race.first()).hasStatusOk();
+		assertThat(race.second()).hasStatus(201);
+		assertThat(column("status")).as("the answer saw the new status and did not wake the ticket")
+			.isEqualTo("RESOLVED");
+		assertThat(column("resolved_at")).isNotNull();
+		assertThat(comments()).containsExactly("Here is the photo.");
+	}
+
+	@Test
+	void theTicketIsClosedWhileSomeoneComments() throws Exception {
+		Race race = race(moveTo(customer, "CLOSED"), comment(first, "We are on it."));
+
+		assertThat(race.first()).hasStatusOk();
+		assertThat(race.second()).hasStatus(409);
+		assertThat(race.second()).bodyJson().extractingPath("$.detail").isEqualTo(TicketCommentService.CLOSED);
+		assertThat(comments()).isEmpty();
+		assertThat(column("first_responded_at")).isNull();
+	}
+
+	/** A comment that changes nothing on the ticket does not get in the way of one that does. */
+	@Test
+	void theCustomerSaysSomethingWhileAnAgentStarts() throws Exception {
+		Race race = race(comment(customer, "Hello?"), moveTo(first, "IN_PROGRESS"));
+
+		assertThat(race.first()).hasStatus(201);
+		assertThat(race.second()).hasStatusOk();
+		assertThat(column("status")).isEqualTo("IN_PROGRESS");
+		assertThat(comments()).containsExactly("Hello?");
+	}
+
+	@Test
+	void theNoteOfAStatusChangeThatLostIsNotSaved() throws Exception {
+		Race race = race(moveTo(customer, "CLOSED"), change(first, HttpMethod.POST, "/status",
+				"{\"status\": \"IN_PROGRESS\", \"note\": \"On it.\"}"));
+
+		assertThat(race.first()).hasStatusOk();
+		assertLostTheRace(race.second());
+		assertThat(comments()).isEmpty();
+	}
+
 	/** Without any orchestration, started together; repeated because timing varies. */
 	@RepeatedTest(5)
 	void parallelTakesHaveExactlyOneWinner() throws Exception {
@@ -133,36 +213,50 @@ class TicketConcurrencyTest {
 		}
 	}
 
-	/**
-	 * Holds the winner's transaction open (row updated, not committed) until the loser, who still
-	 * reads the old ticket, waits to update the same row. After the commit the loser's update finds
-	 * a newer version and must be answered with 409 CONFLICT.
-	 */
+	/** The loser's update finds a newer version and must be answered with 409 CONFLICT. */
 	private void assertOnlyTheFirstWins(Callable<MvcTestResult> winner, Callable<MvcTestResult> loser)
 			throws Exception {
+		Race race = race(winner, loser);
+
+		assertThat(race.first()).hasStatusOk();
+		assertLostTheRace(race.second());
+		assertThat(column("version")).isEqualTo(1L);
+	}
+
+	private static void assertLostTheRace(MvcTestResult result) {
+		assertThat(result).hasStatus(409);
+		assertThat(result).bodyJson().extractingPath("$.code").isEqualTo("CONFLICT");
+		// Not "already taken" or "already escalated": the loser must not have seen the winner's change.
+		assertThat(result).bodyJson().extractingPath("$.detail").isEqualTo(ConflictException.CHANGED_MEANWHILE);
+	}
+
+	/** @param released when the second request could go on */
+	private record Race(MvcTestResult first, MvcTestResult second, Instant released) {
+	}
+
+	/**
+	 * Holds the first request's transaction open (row written, not committed) until the second
+	 * request, which can't see that change yet, waits for the same row. Then the first one commits.
+	 */
+	private Race race(Callable<MvcTestResult> firstRequest, Callable<MvcTestResult> secondRequest) throws Exception {
 		CountDownLatch applied = new CountDownLatch(1);
 		CountDownLatch release = new CountDownLatch(1);
 		ExecutorService threads = Executors.newFixedThreadPool(2);
 		try {
-			Future<MvcTestResult> won = threads.submit(() -> transactions.execute(status -> {
-				MvcTestResult result = call(winner);
+			Future<MvcTestResult> one = threads.submit(() -> transactions.execute(status -> {
+				MvcTestResult result = call(firstRequest);
 				applied.countDown();
 				await(release);
 				return result;
 			}));
 			assertThat(applied.await(30, TimeUnit.SECONDS)).isTrue();
-			Future<MvcTestResult> lost = threads.submit(loser);
-			waitUntilDoneOrWaitingForALock(lost);
+			Future<MvcTestResult> two = threads.submit(secondRequest);
+			waitUntilDoneOrWaitingForALock(two);
+			assertThat(two.isDone()).as("the second request must have waited for the first one").isFalse();
+			Instant released = Instant.now().truncatedTo(ChronoUnit.MICROS);
 			release.countDown();
 
-			assertThat(won.get(30, TimeUnit.SECONDS)).hasStatusOk();
-			assertThat(lost.get(30, TimeUnit.SECONDS)).hasStatus(409);
-			assertThat(lost.get()).bodyJson().extractingPath("$.code").isEqualTo("CONFLICT");
-			// Not "already taken" or "already escalated": the loser must not have seen the winner's change.
-			assertThat(lost.get()).bodyJson()
-				.extractingPath("$.detail")
-				.isEqualTo(ConflictException.CHANGED_MEANWHILE);
-			assertThat(column("version")).isEqualTo(1L);
+			return new Race(one.get(30, TimeUnit.SECONDS), two.get(30, TimeUnit.SECONDS), released);
 		}
 		finally {
 			release.countDown();
@@ -176,6 +270,19 @@ class TicketConcurrencyTest {
 
 	private Callable<MvcTestResult> moveTo(User actor, String status) {
 		return change(actor, HttpMethod.POST, "/status", "{\"status\": \"" + status + "\"}");
+	}
+
+	private Callable<MvcTestResult> comment(User author, String text) {
+		return change(author, HttpMethod.POST, "/comments", "{\"body\": \"" + text + "\"}");
+	}
+
+	private List<String> comments() {
+		return jdbc.queryForList("select body from ticket_comments where ticket_id = ? order by id", String.class,
+				ticketId);
+	}
+
+	private void set(String assignment) {
+		jdbc.update("update tickets set " + assignment + " where id = ?", ticketId);
 	}
 
 	private Callable<MvcTestResult> change(User actor, HttpMethod method, String path, String body) {

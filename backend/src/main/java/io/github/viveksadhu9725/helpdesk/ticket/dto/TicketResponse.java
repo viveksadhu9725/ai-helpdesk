@@ -59,11 +59,16 @@ public record TicketResponse(
 		@Schema(nullable = true, example = "The exam is tomorrow and I still can't log in.")
 		String escalationReason,
 
+		@Schema(example = "3", description = "How many comments the caller can read. Internal ones count only for "
+				+ "agents and admins.")
+		long commentCount,
+
 		Instant createdAt,
 
 		Instant updatedAt,
 
-		@Schema(example = "0", description = "Goes up with every change. Send it back when you change the ticket.")
+		@Schema(example = "0", description = "Goes up with every change of the ticket. A comment raises it only if it is the "
+				+ "first response or moves the ticket back to IN_PROGRESS. Send it back when you change the ticket.")
 		long version) {
 
 	@Schema(name = "TicketCategory")

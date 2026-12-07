@@ -143,15 +143,6 @@ class TicketWorkflowApiTest {
 	}
 
 	@Test
-	void notesAreRefusedInsteadOfLost() {
-		long id = ticket(Map.of());
-
-		assertFieldErrors(send(HttpMethod.POST, agentToken, URL + id + "/status",
-				Map.of("status", "IN_PROGRESS", "note", "On it")), "note");
-		assertThat(read(id).get("status").asString()).isEqualTo("OPEN");
-	}
-
-	@Test
 	void theStatusIsRequiredAndMustExist() {
 		long id = ticket(Map.of());
 

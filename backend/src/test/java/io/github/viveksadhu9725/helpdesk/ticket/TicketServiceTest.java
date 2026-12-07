@@ -63,8 +63,8 @@ class TicketServiceTest {
 
 	private final SlaPolicyService slaPolicies = mock(SlaPolicyService.class);
 
-	private final TicketService service = new TicketService(tickets, categories, users, new UserAccess(users),
-			slaPolicies, mock(SettingsService.class), new MutableClock(NOW));
+	private final TicketService service = new TicketService(tickets, mock(TicketCommentRepository.class), categories,
+			users, new UserAccess(users), slaPolicies, mock(SettingsService.class), new MutableClock(NOW));
 
 	private final User customer = stored(10L, Role.CUSTOMER);
 

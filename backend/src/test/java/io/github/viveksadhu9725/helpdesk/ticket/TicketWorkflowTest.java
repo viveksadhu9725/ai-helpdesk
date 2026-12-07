@@ -26,6 +26,7 @@ import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
 import io.github.viveksadhu9725.helpdesk.sla.SlaPolicyService;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.ChangeStatusRequest;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.CreateCommentRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.EscalateTicketRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.UpdateTicketRequest;
@@ -57,8 +58,8 @@ class TicketWorkflowTest {
 
 	private final SettingsService settings = mock(SettingsService.class);
 
-	private final TicketService service = new TicketService(tickets, mock(CategoryRepository.class), users,
-			new UserAccess(users), slaPolicies, settings, clock);
+	private final TicketService service = new TicketService(tickets, mock(TicketCommentRepository.class),
+			mock(CategoryRepository.class), users, new UserAccess(users), slaPolicies, settings, clock);
 
 	private Ticket ticket;
 
@@ -239,7 +240,10 @@ class TicketWorkflowTest {
 	@Test
 	void customerTextIsLeftOutOfLogs() {
 		assertThat(new EscalateTicketRequest("A secret reason").toString()).doesNotContain("secret");
-		assertThat(new ChangeStatusRequest(TicketStatus.CLOSED, "A secret note").toString()).doesNotContain("secret");
+		assertThat(new CreateCommentRequest("A secret text", true).toString()).doesNotContain("secret");
+		assertThat(new TicketComment(ticket, ticket.getCustomer(), "A secret text", false, CREATED).toString())
+			.doesNotContain("secret");
+		assertThat(new ChangeStatusRequest(TicketStatus.CLOSED, "A secret note", null).toString()).doesNotContain("secret");
 		assertThat(new UpdateTicketRequest("A secret title", "A secret text", null, 3L, 0L).toString())
 			.contains("categoryId=3")
 			.doesNotContain("secret");
@@ -258,7 +262,7 @@ class TicketWorkflowTest {
 	}
 
 	private TicketResponse move(long actor, TicketStatus to) {
-		return service.changeStatus(actor, TICKET, new ChangeStatusRequest(to, null));
+		return service.changeStatus(actor, TICKET, new ChangeStatusRequest(to, null, null));
 	}
 
 	private TicketResponse changePriority(Priority priority) {

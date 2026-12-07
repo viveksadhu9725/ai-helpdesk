@@ -121,9 +121,9 @@ class TicketListPerformanceTest {
 
 	@Test
 	void aLargerPageDoesNotRunMoreQueries() {
-		// The caller, the page and the total count.
-		assertThat(statementsFor("status=OPEN&status=CLOSED&q=account&size=5", 5)).isEqualTo(3);
-		assertThat(statementsFor("status=OPEN&status=CLOSED&q=account&size=100", 100)).isEqualTo(3);
+		// The caller, the page, the total and the comment counts of the page.
+		assertThat(statementsFor("status=OPEN&status=CLOSED&q=account&size=5", 5)).isEqualTo(4);
+		assertThat(statementsFor("status=OPEN&status=CLOSED&q=account&size=100", 100)).isEqualTo(4);
 	}
 
 	/**

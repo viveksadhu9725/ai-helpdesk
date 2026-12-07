@@ -423,6 +423,7 @@ Template:
 - Decision: the field is part of the request, and any value gets a `400` on `note`.
 - Why: unknown JSON fields are ignored in this API, so without the field a note would disappear and the agent would think the customer got it. When comments arrive, the check is replaced by saving the comment. No data has to be moved.
 - Trade-offs / alternatives: a temporary `note` column or table would need a migration now and another one to move the notes later.
+- Superseded (2026-12-07, task H-013): comments exist now, so a note is saved as one (D47).
 
 ## D41: Who may assign a ticket (2026-12-07, task H-012)
 
@@ -458,9 +459,66 @@ Template:
   - In the body rather than in an `If-Match` header: it is part of the ticket JSON anyway, it shows up in Swagger like any other field, and a missing one is a normal validation error.
 - Proof: `TicketConcurrencyTest` holds one request open in a real PostgreSQL while a second one changes the same ticket. Without `@Version` all its tests fail.
 - Trade-offs / alternatives: now and then somebody gets a `409` although the two changes had nothing to do with each other, and has to try again.
+- Update (2026-12-07, task H-013): comments are the exception. They lock the ticket and wait (D46).
 
 ## D44: What counts as the first response (2026-12-07, task H-012)
 
 - Decision: the first status change by an agent or admin sets `firstRespondedAt`. Later ones don't move it. The rule is one method, `Ticket.recordResponse`, and public comments will call the same method. Assigning a ticket or changing its priority doesn't count.
 - Why: the customer sees a status change, so they know that somebody is on it. The assignee or the priority is for the team.
 - Trade-offs / alternatives: an agent can stop the first-response clock with one click and without a word to the customer. Counting only comments would be stricter; then I only have to remove one call.
+- Update (2026-12-07, task H-013): public comments by agents and admins count now too, through the same method. Internal comments don't. A status change counts with or without a note, also with an internal one, because the customer sees the new status.
+
+## D45: A comment remembers the role of its author (2026-12-07, task H-013)
+
+- Context: an internal note must never come from a customer. The role is in `users`, and a PostgreSQL check constraint can only look at its own row.
+- Decision: `ticket_comments.author_role` stores the author's role at the moment of writing. With it the database checks `NOT internal OR author_role <> 'CUSTOMER'`. The API shows this role, not the current one.
+- Why:
+  - The rule holds whatever the application does.
+  - It is also the better answer for readers. When an agent becomes a customer, or the other way round, the old conversation must still show which side said what.
+- Trade-offs / alternatives: a trigger could look into `users`, but it is hidden logic, and it would judge by the role of today. The database can't notice if the application stores a wrong role; the entity takes it from the author, so there is no second place to get it wrong.
+- What customers see of the team: full name and role, no email address. A name makes the answer personal, and the conversation stays on the ticket.
+
+## D46: Comments wait for each other instead of failing (2026-12-07, task H-013)
+
+- Context: a comment also changes its ticket (`updatedAt`, sometimes the first response or the status). With the optimistic locking of D43, two people who write at the same moment would get one comment and one `409`.
+- Decision:
+  - Adding a comment locks the ticket row (`SELECT ... FOR UPDATE`). A second comment, or a status change that is already being saved, makes it wait. Then it sees the ticket as the other one left it.
+  - All other ticket changes stay optimistic, as in D43.
+  - `updatedAt` alone doesn't raise the `version` (`@OptimisticLock(excluded = true)`). So a plain comment never makes an edit fail that somebody started before it.
+- What that means when two requests meet:
+
+| First | Second | Result |
+|---|---|---|
+| comment | comment | both are saved; the earlier one is the first response |
+| plain comment | status change | both are saved |
+| comment that wakes the ticket or is the first response | status change | comment saved, status change gets `409 CONFLICT` |
+| status change | comment | both are saved; the comment follows the rules of the new status |
+| closing | comment | closed, and the comment gets the "closed" `409` |
+
+- Why: two status changes contradict each other, so one person has to look again. Two comments don't, and nobody should lose a text they just typed. The third row is on purpose: an agent who resolves a ticket while the customer's answer arrives has not read that answer.
+- Proof: `TicketConcurrencyTest` plays these meetings against a real PostgreSQL. Without the lock five of its tests fail, without the excluded `updatedAt` two.
+- Trade-offs / alternatives:
+  - Retrying after a version conflict also works, but it needs a loop around the transaction and can still give up.
+  - A comment waits while another change of the same ticket is being saved. Those transactions are short and call no other service.
+  - The query locks only the ticket. PostgreSQL can't lock the empty side of an outer join, so it can't load the category and assignee together with the lock.
+
+## D47: Notes, closed tickets and what a comment changes (2026-12-07, task H-013)
+
+- Decision:
+  - A `note` on a status change becomes a comment in the same transaction. It is public unless an agent or admin sends `internal: true`. Customers can add public notes to their own moves. This replaces D40.
+  - A customer who sends `internal: true` gets a `400` on that field, like for every other field their role may not set (D32). Ignoring it would publish something they wanted to hide.
+  - A closed ticket gets no more comments, from nobody, and no internal ones either. The last word goes into the note of the closing move.
+  - An internal comment updates `updatedAt` too.
+  - A customer's comment on a `RESOLVED` ticket doesn't reopen it.
+- Why:
+  - The customer should know why their ticket moved, so public is the useful default.
+  - "Closed" is easy to explain when it has no exceptions, and reports can rely on a closed ticket staying as it is. A new problem is a new ticket.
+  - The agents' list sorted by `updatedAt` shows where something happened, and a colleague's note is something.
+  - Most comments on a resolved ticket say "thank you". Reopening is one click and stays a decision.
+- Trade-offs / alternatives: a customer who knows the API can see from `updatedAt` that something happened on their ticket without a visible comment, but not what. A second timestamp for the team would hide that and make every list more complicated. And somebody who writes "still broken" on a resolved ticket without reopening it depends on an agent reading it.
+
+## D48: Comment counts come from one query per page (2026-12-07, task H-013)
+
+- Decision: `commentCount` is not stored. After loading a page of tickets, one `GROUP BY` query counts the comments of all its tickets, without the internal ones if the caller is a customer.
+- Why: a count per ticket would be one more query for every row (N+1). Now a page costs four statements, with 5 tickets or with 100, and `TicketListPerformanceTest` checks that.
+- Trade-offs / alternatives: counter columns on the ticket would be faster to read, but I would need two of them (all and public), and each place that adds a comment has to keep them right. A subquery in the entity (`@Formula`) can't know who is asking.

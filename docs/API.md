@@ -546,6 +546,7 @@ Every signed-in user can use these endpoints. What they see and may set depends 
 | See | only their own tickets | every ticket, also those of disabled customers |
 | Create | for themselves, always with priority `MEDIUM` | for an active customer (`customerId` is required), with any priority |
 | Change | title and description while `OPEN`; cancel, confirm, reopen and escalate | priority, category, assignee and status |
+| [Comment](#comments) | publicly, on their own tickets | publicly or internally, on every ticket |
 
 The role is read from the database on each request, not from the access token. A disabled user gets `401 UNAUTHORIZED` at once, and a demoted agent sees only their own tickets, even while their old token is still valid.
 
@@ -569,6 +570,7 @@ The role is read from the database on each request, not from the access token. A
   "resolutionBreached": false,
   "escalatedAt": null,
   "escalationReason": null,
+  "commentCount": 0,
   "createdAt": "2026-12-07T09:30:00Z",
   "updatedAt": "2026-12-07T09:30:00Z",
   "version": 0
@@ -579,9 +581,10 @@ The role is read from the database on each request, not from the access token. A
 - **`status`** is `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED` or `CLOSED`. New tickets are `OPEN`. See the [workflow](#status-workflow).
 - **`category`** and **`assignee`** are `null` when there is none. A category stays on the ticket after it is deactivated.
 - **`firstResponseDueAt`** and **`resolutionDueAt`** are `createdAt` plus the minutes of the [SLA policy](#sla-policies) for the priority, at the moment the ticket is created or gets a new priority. A later change of the policy doesn't move them.
-- **`firstRespondedAt`** is when an agent or admin first changed the status.
+- **`firstRespondedAt`** is when an agent or admin first changed the status or wrote a public [comment](#comments).
 - **`escalatedAt`** and **`escalationReason`** are set when the customer [escalates](#post-apiv1ticketsidescalate) the ticket.
-- **`version`** goes up with every change of the ticket. Send it back with your own changes, so you never overwrite [someone else's](#when-two-people-change-the-same-ticket).
+- **`commentCount`** is the number of comments the caller can read. Internal ones count only for agents and admins, so a customer and an agent can see different numbers.
+- **`version`** goes up with every change of the ticket, but not with a comment that only adds to the conversation. Send it back with your own changes, so you never overwrite [someone else's](#when-two-people-change-the-same-ticket).
 
 ### POST /api/v1/tickets
 
@@ -647,7 +650,7 @@ These are all the moves there are. "Customer" is the customer the ticket belongs
 | `OPEN` | `CLOSED` | yes (cancel) | no | yes | `closedAt` is set |
 | `IN_PROGRESS` | `WAITING_ON_CUSTOMER` | no | yes | yes | |
 | `IN_PROGRESS` | `RESOLVED` | no | yes | yes | `resolvedAt` is set |
-| `WAITING_ON_CUSTOMER` | `IN_PROGRESS` | no | yes | yes | |
+| `WAITING_ON_CUSTOMER` | `IN_PROGRESS` | by [commenting](#comments) | yes | yes | |
 | `WAITING_ON_CUSTOMER` | `RESOLVED` | no | yes | yes | `resolvedAt` is set |
 | `RESOLVED` | `IN_PROGRESS` | yes, for some days | yes | yes | Reopened: `resolvedAt` is cleared |
 | `RESOLVED` | `CLOSED` | yes (confirm) | no | yes | `closedAt` is set |
@@ -655,20 +658,30 @@ These are all the moves there are. "Customer" is the customer the ticket belongs
 - A closed ticket stays closed.
 - The customer can reopen until `resolvedAt` plus `ticket.reopen_window_days` days ([settings](#settings-admin-only), 7 by default). Agents and admins can always reopen.
 - Any agent can move any ticket, also one that a colleague is assigned to.
-- The first status change by an agent or admin sets `firstRespondedAt`, if it is still empty.
+- The first status change by an agent or admin sets `firstRespondedAt`, if it is still empty. It makes no difference whether it has a note, or whether the note is internal.
 
 ### POST /api/v1/tickets/{id}/status
 
 ```json
-{ "status": "IN_PROGRESS" }
+{ "status": "RESOLVED", "note": "The new receipt is in your inbox." }
 ```
+
+| Field | Rules |
+|---|---|
+| `status` | Required |
+| `note` | Optional, 1 to 5000 characters. Saved as a [comment](#comments) by the caller, together with the new status: either both are saved or neither |
+| `internal` | Optional, `false` by default. `true` hides the note from the customer; agents and admins only, and only together with a `note` |
+
+Customers can add a note too, for example why they cancel or reopen. A note is the only way to leave a last word on a ticket while closing it.
 
 Response `200 OK` with the ticket.
 
 | Problem | Answer |
 |---|---|
 | `status` is missing or unknown | `400 VALIDATION_FAILED` on `status` |
-| `note` is sent | `400 VALIDATION_FAILED` on `note` "Notes are not supported yet. Leave this field out." It will become a comment once tickets have comments |
+| `note` is blank, too long or has invalid characters | `400 VALIDATION_FAILED` on `note` |
+| A customer sends `internal: true` | `400 VALIDATION_FAILED` on `internal` "Only agents and admins can write internal comments." |
+| `internal: true` without a `note` | `400 VALIDATION_FAILED` on `internal` "Only allowed together with a note." |
 | The workflow has no such move, or not for the caller (the current status again, too) | `409 INVALID_STATUS_TRANSITION`, for example "You can't move a ticket from OPEN to CLOSED. From OPEN you can move it to: IN_PROGRESS." |
 | The customer reopens too late | `409 INVALID_STATUS_TRANSITION` "A ticket can only be reopened within 7 days after it was resolved. Please create a new ticket instead." |
 | Someone else changed the ticket at the same moment | `409 CONFLICT`, see [below](#when-two-people-change-the-same-ticket) |
@@ -743,12 +756,16 @@ The priority goes up one level, the due times and breach marks follow as for a n
 
 ### When two people change the same ticket
 
-Every change raises the ticket's `version`. A change is refused with `409 CONFLICT` "Someone else changed this in the meantime. Load it again and retry." and saves nothing
+Every change in this chapter raises the ticket's `version`. A change is refused with `409 CONFLICT` "Someone else changed this in the meantime. Load it again and retry." and saves nothing
 
 - when the `version` in the request is not the current one (`PATCH` always, `assign` if it is sent), or
 - when two requests arrive at the same moment: the first one wins, whatever the two wanted to change.
 
-Read the ticket again, show the new state, and let the user decide. All changes answer `404 NOT_FOUND` for an unknown ticket and, to a customer, for someone else's.
+Read the ticket again, show the new state, and let the user decide.
+
+[Comments](#comments) never get this error. They wait for a moment instead, and each one is saved. Most comments don't raise the `version`, so they don't get in the way of somebody who is editing the ticket. Two kinds do, because they change the ticket itself: the customer's answer that moves it back to `IN_PROGRESS`, and the first response.
+
+All changes answer `404 NOT_FOUND` for an unknown ticket and, to a customer, for someone else's.
 
 ### GET /api/v1/tickets
 
@@ -807,4 +824,81 @@ curl -s "$LIST?q=wi-fi%20hostel" -H "Authorization: Bearer $TOKEN"
 curl -s "$LIST?status=OPEN&status=IN_PROGRESS&priority=URGENT&unassigned=true&sort=resolutionDueAt,asc" -H "Authorization: Bearer $TOKEN"
 # As an agent: one colleague's tickets of December, second page
 curl -s "$LIST?assigneeId=3&createdFrom=2026-12-01T00:00:00Z&createdTo=2027-01-01T00:00:00Z&page=1" -H "Authorization: Bearer $TOKEN"
+```
+
+## Comments
+
+The conversation on a ticket. **Public** comments are messages between the customer and the team. **Internal** ones are notes for the team: customers never get them, not in the list, not by their id, and not in any count.
+
+| | Customer | Agent / admin |
+|---|---|---|
+| Read | public comments on their own tickets | all comments on every ticket |
+| Write | public comments on their own tickets | public and internal comments on every ticket |
+
+Comments can't be edited or deleted.
+
+```json
+{
+  "id": 311,
+  "body": "We are on it. The new receipt comes tomorrow.",
+  "internal": false,
+  "source": "HUMAN",
+  "author": { "id": 3, "fullName": "Ravi Shah", "role": "AGENT" },
+  "createdAt": "2026-12-07T10:05:00Z"
+}
+```
+
+- **`author`** has a name and a role, but no email address: customers see who answered them, and can't write to that person outside the ticket. `role` is the author's role when they wrote the comment, so an answer from the team stays one after a colleague's role changes.
+- **`source`** is `HUMAN`. `AI_ASSISTED` is reserved for suggested replies, which don't exist yet.
+
+### POST /api/v1/tickets/{id}/comments
+
+```json
+{ "body": "The projector lamp is ordered, 2 days.", "internal": true }
+```
+
+| Field | Rules |
+|---|---|
+| `body` | Required, 1 to 5000 characters. Surrounding spaces and line breaks are removed first. Only invisible characters, such as a single non-breaking space, count as blank |
+| `internal` | Optional, `false` by default. Only agents and admins can send `true` |
+
+Response `201 Created` with `Location: /api/v1/tickets/{id}/comments/{commentId}` and the comment. What else happens, together with the comment or not at all:
+
+| Comment | `firstRespondedAt` | Status | `updatedAt` |
+|---|---|---|---|
+| Public, by an agent or admin | set, if it is still empty | stays | now |
+| Internal | stays | stays | now |
+| By the customer, ticket is `WAITING_ON_CUSTOMER` | stays | becomes `IN_PROGRESS` | now |
+| By the customer, any other status | stays | stays | now |
+
+The first response and the move to `IN_PROGRESS` also raise the ticket's `version`. Read the ticket again before you change it.
+
+A comment on a `RESOLVED` ticket doesn't reopen it, so a "thank you" does no harm. To reopen it, the customer [changes the status](#post-apiv1ticketsidstatus), with a note if they like.
+
+| Problem | Answer |
+|---|---|
+| `body` is missing, blank, too long or has invalid characters | `400 VALIDATION_FAILED` on `body` |
+| A customer sends `internal: true` | `400 VALIDATION_FAILED` on `internal` "Only agents and admins can write internal comments." Nothing is saved |
+| Unknown ticket or, for a customer, someone else's | `404 NOT_FOUND` "Ticket not found" |
+| The ticket is `CLOSED`, for everyone and for internal comments too | `409 CONFLICT` "This ticket is closed, so it can't get any more comments." |
+
+### GET /api/v1/tickets/{id}/comments
+
+One [page](#lists-and-paging) of comments, oldest first. `sort=createdAt,desc` puts the newest first; there are no other sort fields. For a customer, `totalElements` and `totalPages` count only public comments.
+
+### GET /api/v1/tickets/{id}/comments/{commentId}
+
+One comment. `404 NOT_FOUND` "Comment not found" if it doesn't exist, belongs to another ticket, or is internal and the caller is a customer.
+
+Examples:
+
+```bash
+TOKEN="<an access token>"
+TICKET="http://localhost:8080/api/v1/tickets/1042"
+curl -s -X POST $TICKET/comments -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"body":"Any news?"}'
+curl -s "$TICKET/comments?size=50" -H "Authorization: Bearer $TOKEN"
+# As an agent: ask the customer something and wait for the answer
+curl -s -X POST $TICKET/status -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"status":"WAITING_ON_CUSTOMER","note":"Can you send me a photo of the receipt?"}'
 ```

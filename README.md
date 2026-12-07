@@ -29,7 +29,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] Agent queue with filters, search, sorting and pagination
 - [ ] SLA deadlines per priority, breach detection and escalation
 - [ ] In-app and email notifications
-- [ ] Audit trail for every ticket
+- [x] Audit trail for every ticket
 - [ ] Reports: volume, response and resolution times, breach rate, agent workload
 
 ### AI

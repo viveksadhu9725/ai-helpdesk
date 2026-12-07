@@ -522,3 +522,38 @@ Template:
 - Decision: `commentCount` is not stored. After loading a page of tickets, one `GROUP BY` query counts the comments of all its tickets, without the internal ones if the caller is a customer.
 - Why: a count per ticket would be one more query for every row (N+1). Now a page costs four statements, with 5 tickets or with 100, and `TicketListPerformanceTest` checks that.
 - Trade-offs / alternatives: counter columns on the ticket would be faster to read, but I would need two of them (all and public), and each place that adds a comment has to keep them right. A subquery in the entity (`@Formula`) can't know who is asking.
+
+## D49: The history of a ticket writes itself (2026-12-08, task H-014)
+
+- Context: every change of a ticket must leave an event, in the same transaction. Later features will change tickets too, and none of them should be able to forget it.
+- Decision:
+  1. The methods of `Ticket` that change something also note what happened. They need the actor as a parameter, so the compiler asks for it.
+  2. `TicketChangePublisher`, a JPA entity listener, publishes these notes as Spring events each time Hibernate has written a ticket or a comment (`@PostPersist`, `@PostUpdate`).
+  3. `TicketEventRecorder`, a normal `@EventListener`, inserts the rows with JDBC on the same connection. Hibernate is in the middle of a flush at that point, so saving another entity is not allowed there.
+- Why not the usual ways:
+  - Spring Data's `@DomainEvents` are published when somebody calls `save`. Hibernate also writes changed entities that nobody saved, so one forgotten `save` would lose the event without an error.
+  - `@TransactionalEventListener(BEFORE_COMMIT)` runs before Hibernate's last flush. An event from that flush comes too late and is dropped. I tried it: `aChangeThatNobodySavedExplicitlyIsRecorded` fails.
+- What is guaranteed:
+  - A change and its event are saved together or not at all. Tests check both directions: a rollback removes the event, and an event that can't be written stops the change.
+  - `Ticket` remembers its audited values from the last read or write. If one of them is written and no change was noted, saving fails and everything is rolled back. This also covers a ticket that was loaded in one transaction and saved in another: JPA copies its columns to a new object, but not the notes. Without the check that event was lost silently.
+  - `TicketAuditGuardTest` fails when `Ticket` gets a new field or a new method that nobody has thought about, and when a method changes an audited field without its event.
+  - `TicketEventApiTest` fails when there is a new endpoint that changes tickets and nobody has shown that it leaves a trace.
+- What is not guaranteed: SQL that updates `tickets` past the entity leaves no event. The guard test searches the source code for such queries, but a text search can be fooled, and it doesn't see what somebody types into `psql`. A job that changes many tickets has to load them and change them one by one.
+- Trade-offs / alternatives: database triggers would catch plain SQL as well, but they don't know who is logged in, and the rules would live in two places. Comparing every ticket with a copy of its old state (as Hibernate Envers does) needs no notes in the methods, but it stores whole rows instead of a readable history.
+
+## D50: What the events say (2026-12-08, task H-014)
+
+- Decision:
+  - One event per fact. Starting a free ticket is `STATUS_CHANGED` and `ASSIGNED`; an escalation is `ESCALATED` and `PRIORITY_CHANGED`. So all changes of the priority are found under one type, whatever caused them.
+  - When the customer's answer moves a waiting ticket back to `IN_PROGRESS`, the actor is the customer. They caused it, and "system" would hide that. The system is the actor only when nobody did anything, such as closing a ticket after some days.
+  - People and categories are stored as text, `Ravi Shah (#3)`. The name is readable without another query and stays as it was; the id still works after a rename.
+  - Edits of title and description are recorded as `FIELDS_CHANGED`, a type I added, with the names of the fields only. No event ever holds text from a ticket or a comment.
+  - `actor_role` is stored, as with comments (D45). `actor_id` is `ON DELETE RESTRICT`: with `SET NULL`, a deleted person's actions would look like the system's. Users are disabled, not deleted, so this never gets in the way.
+- Why no texts: they can hold personal data, and a copy in the history would be a second place to protect and clean up.
+- Trade-offs / alternatives: the old title or description can't be looked up after an edit. Customers can only edit while the ticket is `OPEN`, before anybody works on it. Tickets from before this task have no earlier events; I didn't invent them, because nobody knows who created those tickets.
+
+## D51: Customers can't read the history (2026-12-08, task H-014)
+
+- Decision: agents and admins only. The customer of the ticket gets a `403`, everybody else's ticket is the usual `404`, as with assigning (D41).
+- Why: the history shows internal comments, every assignee and what the team did with the priority. A filtered version for customers would be a second set of rules, and the ticket and its comments already tell them what they need.
+- Trade-offs / alternatives: a `404` for the customer's own ticket would hide that a history exists, but they can see that ticket, so "not found" would only confuse.

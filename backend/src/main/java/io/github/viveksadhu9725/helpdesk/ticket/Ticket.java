@@ -13,6 +13,7 @@ import org.springframework.data.jpa.domain.support.AuditingEntityListener;
 
 import io.github.viveksadhu9725.helpdesk.category.Category;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
+import io.github.viveksadhu9725.helpdesk.sla.SlaCalculator;
 import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
 import io.github.viveksadhu9725.helpdesk.user.User;
 import jakarta.persistence.Column;
@@ -200,6 +201,11 @@ public class Ticket implements TicketChangeSource {
 		if (step.from() != status) {
 			throw new IllegalStateException("A step from " + step.from() + " does not fit " + this);
 		}
+		if (!step.to().isActive()) {
+			// The last chance: the job only looks at active tickets.
+			markIfMissed(SlaDeadline.FIRST_RESPONSE, now);
+			markIfMissed(SlaDeadline.RESOLUTION, now);
+		}
 		this.status = step.to();
 		record(TicketEventType.STATUS_CHANGED, actor, step.from().name(), step.to().name(), now);
 		for (TicketTransition.Effect effect : step.effects()) {
@@ -220,9 +226,13 @@ public class Ticket implements TicketChangeSource {
 	 * The one place that decides what counts as the first response: the first reaction by an agent
 	 * or admin. Call it for status changes and public comments, whoever made them; reactions by
 	 * customers and later ones change nothing.
+	 *
+	 * <p>A response that comes too late marks the missed deadline here, because the job only looks at
+	 * unanswered tickets. The priority stays: somebody is taking care of the ticket now.
 	 */
 	void recordResponse(User by, Instant now) {
 		if (firstRespondedAt == null && by.getRole().isStaff()) {
+			markIfMissed(SlaDeadline.FIRST_RESPONSE, now);
 			this.firstRespondedAt = now;
 		}
 	}
@@ -273,8 +283,10 @@ public class Ticket implements TicketChangeSource {
 
 	/**
 	 * Sets the priority and the due times that go with it. A breach mark is removed only when its new
-	 * due time is still ahead: the deadline it stood for no longer counts. This never sets a mark;
-	 * finding missed deadlines is a job of its own.
+	 * due time is still ahead: the deadline it stood for no longer counts. This never sets a mark, see
+	 * {@link #markIfMissed}.
+	 *
+	 * <p>A resolved or closed ticket keeps its due times and marks. They say how it went.
 	 *
 	 * @param dueTimes of the new priority, counted from {@code createdAt}
 	 */
@@ -284,10 +296,56 @@ public class Ticket implements TicketChangeSource {
 		}
 		record(TicketEventType.PRIORITY_CHANGED, actor, this.priority.name(), priority.name(), now);
 		this.priority = priority;
+		if (!status.isActive()) {
+			return;
+		}
 		this.firstResponseDueAt = dueTimes.firstResponseDueAt();
 		this.resolutionDueAt = dueTimes.resolutionDueAt();
-		this.firstResponseBreached = firstResponseBreached && !firstResponseDueAt.isAfter(now);
-		this.resolutionBreached = resolutionBreached && !resolutionDueAt.isAfter(now);
+		this.firstResponseBreached = firstResponseBreached && SlaCalculator.isMissed(firstResponseDueAt, now);
+		this.resolutionBreached = resolutionBreached && SlaCalculator.isMissed(resolutionDueAt, now);
+	}
+
+	/**
+	 * Marks a deadline that has passed without a response or a solution. Each one is marked once, and
+	 * only while the ticket is active.
+	 *
+	 * @return whether it was marked now
+	 */
+	boolean markIfMissed(SlaDeadline deadline, Instant now) {
+		boolean missed = status.isActive() && switch (deadline) {
+			case FIRST_RESPONSE -> !firstResponseBreached && firstRespondedAt == null
+					&& SlaCalculator.isMissed(firstResponseDueAt, now);
+			case RESOLUTION -> !resolutionBreached && SlaCalculator.isMissed(resolutionDueAt, now);
+		};
+		if (missed) {
+			switch (deadline) {
+				case FIRST_RESPONSE -> this.firstResponseBreached = true;
+				case RESOLUTION -> this.resolutionBreached = true;
+			}
+			record(TicketEventType.SLA_BREACHED, null, null, deadline.name(), now);
+		}
+		return missed;
+	}
+
+	/**
+	 * Raises the priority after a missed deadline. Not the customer's escalation, which they can still
+	 * use afterwards.
+	 *
+	 * <p>Never gives more time, not even when the policy of the higher priority was relaxed. Otherwise
+	 * the mark would go away, and the ticket would be marked and raised again later.
+	 *
+	 * @param raised the next level; the current one if there is none
+	 * @param dueTimes of the next level, counted from {@code createdAt}
+	 * @return false if it has the highest priority already
+	 */
+	boolean escalateAfterBreach(Priority raised, SlaDueTimes dueTimes, Instant now) {
+		if (raised == priority) {
+			return false;
+		}
+		record(TicketEventType.ESCALATED, null, null, null, now);
+		changePriority(raised, SlaCalculator.stricter(dueTimes, new SlaDueTimes(firstResponseDueAt, resolutionDueAt)),
+				null, now);
+		return true;
 	}
 
 	/** Remembers when and why the customer escalated. The caller raises the priority. */

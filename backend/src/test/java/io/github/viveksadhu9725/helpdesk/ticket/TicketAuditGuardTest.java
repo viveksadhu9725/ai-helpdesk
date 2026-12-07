@@ -19,6 +19,7 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.AbstractMap.SimpleEntry;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
@@ -113,6 +114,8 @@ class TicketAuditGuardTest {
 			"changeText", ticket -> ticket.changeText("Wi-Fi is slow", "Only in the evening.", CUSTOMER, LATER),
 			"changeCategory", ticket -> ticket.changeCategory(category(2L, "Technical"), AGENT, LATER),
 			"changePriority", ticket -> ticket.changePriority(Priority.HIGH, dueAfterHours(20), AGENT, LATER),
+			"markIfMissed", ticket -> ticket.markIfMissed(SlaDeadline.RESOLUTION, LATER),
+			"escalateAfterBreach", ticket -> ticket.escalateAfterBreach(Priority.HIGH, dueAfterHours(-1), LATER),
 			"markEscalated", ticket -> ticket.markEscalated("The exam is tomorrow.", CUSTOMER, LATER));
 
 	@Test
@@ -147,7 +150,10 @@ class TicketAuditGuardTest {
 	@ParameterizedTest
 	@MethodSource("changes")
 	void everyChangeOfAnAuditedFieldIsRecorded(String method) {
-		assertRecorded(method, breachedTicket(), CHANGES.get(method));
+		List<String> changed = new ArrayList<>(assertRecorded(method, breachedTicket(), CHANGES.get(method)));
+		changed.addAll(assertRecorded(method, overdueTicket(), CHANGES.get(method)));
+
+		assertThat(changed).as("the example must change something").isNotEmpty();
 	}
 
 	@Test
@@ -162,18 +168,21 @@ class TicketAuditGuardTest {
 				catch (InvalidStatusTransitionException ex) {
 					continue;
 				}
-				Ticket ticket = breachedTicket();
-				ReflectionTestUtils.setField(ticket, "status", from);
-				ReflectionTestUtils.setField(ticket, "resolvedAt",
-						from == TicketStatus.RESOLVED ? CREATED_AT : null);
-				assertRecorded(from + " to " + to, ticket, changed -> changed.apply(step, AGENT, LATER));
+				for (Ticket ticket : List.of(breachedTicket(), overdueTicket())) {
+					ReflectionTestUtils.setField(ticket, "status", from);
+					ReflectionTestUtils.setField(ticket, "resolvedAt",
+							from == TicketStatus.RESOLVED ? CREATED_AT : null);
+					assertThat(assertRecorded(from + " to " + to, ticket, changed -> changed.apply(step, AGENT, LATER)))
+						.contains("status");
+				}
 				steps++;
 			}
 		}
 		assertThat(steps).isEqualTo(8);
 	}
 
-	private static void assertRecorded(String name, Ticket ticket, Consumer<Ticket> change) {
+	/** @return the fields that changed */
+	private static List<String> assertRecorded(String name, Ticket ticket, Consumer<Ticket> change) {
 		Map<String, Object> before = values(ticket);
 
 		change.accept(ticket);
@@ -183,7 +192,6 @@ class TicketAuditGuardTest {
 			.stream()
 			.filter(field -> !Objects.equals(before.get(field), after.get(field)))
 			.toList();
-		assertThat(changed).as("the example must change something").isNotEmpty();
 		List<TicketChange> changes = ticket.takeChanges();
 		assertThat(changes).allMatch(noted -> noted.ticketId() == 1001L && noted.at().equals(LATER));
 		List<TicketEventType> recorded = changes.stream().map(TicketChange::type).toList();
@@ -195,6 +203,7 @@ class TicketAuditGuardTest {
 					.containsAnyElementsOf(expected);
 			}
 		}
+		return changed;
 	}
 
 	@Test
@@ -277,11 +286,18 @@ class TicketAuditGuardTest {
 
 	/** With breach marks, so that a change that removes them is noticed. */
 	private static Ticket breachedTicket() {
+		Ticket ticket = overdueTicket();
+		ReflectionTestUtils.setField(ticket, "firstResponseBreached", true);
+		ReflectionTestUtils.setField(ticket, "resolutionBreached", true);
+		ticket.rememberAuditedValues();
+		return ticket;
+	}
+
+	/** Both deadlines are missed and not marked yet, so that a change that marks them is noticed. */
+	private static Ticket overdueTicket() {
 		Ticket ticket = new Ticket("Wi-Fi is down", "No network since morning.", Priority.MEDIUM,
 				category(1L, "General"), CUSTOMER, CUSTOMER, CREATED_AT, dueAfterHours(0));
 		ReflectionTestUtils.setField(ticket, "id", 1001L);
-		ReflectionTestUtils.setField(ticket, "firstResponseBreached", true);
-		ReflectionTestUtils.setField(ticket, "resolutionBreached", true);
 		ticket.takeChanges();
 		return ticket;
 	}

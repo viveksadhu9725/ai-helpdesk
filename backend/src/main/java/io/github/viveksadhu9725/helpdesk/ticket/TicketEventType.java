@@ -27,10 +27,13 @@ public enum TicketEventType {
 	/** null, and PUBLIC or INTERNAL. Never the text. */
 	COMMENTED,
 
-	/** Both null: the reason is on the ticket, and the new priority has an event of its own. */
+	/**
+	 * Both null. By the customer, with the reason on the ticket, or by the system after a missed
+	 * deadline. A new priority has an event of its own.
+	 */
 	ESCALATED,
 
-	/** Not used yet. */
+	/** null, and the name of the {@link SlaDeadline}. Always by the system. */
 	SLA_BREACHED,
 
 	/** Not used yet. */

@@ -326,7 +326,26 @@ class TicketWorkflowApiTest {
 
 		assertThat(changed.get("priority").asString()).isEqualTo("HIGH");
 		assertThat(changed.get("category").get("id").asLong()).isEqualTo(categoryId);
-		assertDueTimesMatchPolicy(changed, "HIGH");
+	}
+
+	@ParameterizedTest
+	@EnumSource(names = { "OPEN", "IN_PROGRESS", "WAITING_ON_CUSTOMER" })
+	void aNewPriorityMeansNewDueTimes(TicketStatus status) {
+		long id = ticket(Map.of("status", status.name()));
+
+		assertDueTimesMatchPolicy(ok(patch(agentToken, id, Map.of("priority", "HIGH", "version", 0))), "HIGH");
+	}
+
+	@Test
+	void aResolvedTicketKeepsItsDueTimes() {
+		long id = ticket(Map.of("status", "RESOLVED"));
+		JsonNode before = read(id);
+
+		JsonNode changed = ok(patch(agentToken, id, Map.of("priority", "HIGH", "version", 0)));
+
+		assertThat(changed.get("priority").asString()).isEqualTo("HIGH");
+		assertThat(changed.get("firstResponseDueAt")).isEqualTo(before.get("firstResponseDueAt"));
+		assertThat(changed.get("resolutionDueAt")).isEqualTo(before.get("resolutionDueAt"));
 	}
 
 	@Test

@@ -620,14 +620,56 @@ One ticket, by its `id` (not its number). For a customer, someone else's ticket 
 
 One [page](#lists-and-paging) of tickets, newest first by default. Customers get their own tickets, agents and admins all of them.
 
-`sort` accepts `createdAt`, `updatedAt`, `priority`, `status` and `number`. Priorities sort from `LOW` to `URGENT`, statuses in workflow order (`OPEN` to `CLOSED`) and numbers by value. `sort=priority,desc` puts the urgent tickets first.
+| Parameter | Who | Meaning |
+|---|---|---|
+| `status` | all | `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED`, `CLOSED`; can be repeated |
+| `priority` | all | `LOW`, `MEDIUM`, `HIGH`, `URGENT`; can be repeated |
+| `categoryId` | all | tickets in this category, also an inactive one |
+| `q` | all | text search, see below; at most 100 characters |
+| `createdFrom` | all | created at or after this moment |
+| `createdTo` | all | created **before** this moment |
+| `assigneeId` | agent, admin | tickets assigned to this user, also a former agent |
+| `unassigned` | agent, admin | `true`: nobody is assigned; `false`: somebody is |
+| `customerId` | agent, admin | tickets of this customer, also a disabled one |
+| `breached` | agent, admin | `true`: missed the first-response or the resolution deadline (or both); `false`: missed neither |
+| `sort` | all | `createdAt` (default, `desc`), `updatedAt`, `priority`, `status`, `number`, `firstResponseDueAt`, `resolutionDueAt` |
 
-Example: create a ticket and list your own.
+**Combining.** A ticket must match every parameter that is sent (AND). Several values of `status` or `priority` mean any of them (OR): `status=OPEN&status=IN_PROGRESS` or `status=OPEN,IN_PROGRESS`. The other parameters take one value. An empty parameter (`status=`) counts as left out.
+
+**Times** are ISO-8601 with a time zone: `2026-12-01T00:00:00Z` or `2026-12-01T00:00:00+05:30` (write the `+` as `%2B` in a URL). A plain date like `2026-12-01` is refused, because a day starts at a different moment in every time zone. All of December in UTC is `createdFrom=2026-12-01T00:00:00Z&createdTo=2027-01-01T00:00:00Z`.
+
+**Text search.** `q` is split at spaces, and every word must be found:
+
+- in the title or the description, ignoring upper and lower case, also inside a longer word: `ceip` finds "Receipt". The words can be in any order, one in the title and another in the description.
+- or, if the word is a number with or without `HD-`, at the start of the ticket number: `HD-1042`, `hd-1042` and `1042` find HD-1042; `104` finds it too, with every other number that starts with 104. Tickets that mention the number in their text are found as well.
+
+Punctuation is searched as it is typed, and `%`, `_` and `\` have no special meaning. `wi-fi` finds "Wi-Fi", but `wifi` doesn't. Word forms and typing mistakes are not recognized: `print` finds "printer", but `printing` doesn't. Results are sorted like any other list, not by how well they match.
+
+**Sorting.** Priorities sort from `LOW` to `URGENT`, statuses in workflow order (`OPEN` to `CLOSED`) and numbers by value. `sort=priority,desc` puts the urgent tickets first, `sort=resolutionDueAt,asc` the ones that are due next.
+
+Unknown ids are not an error; they just match nothing. These are `400 VALIDATION_FAILED`:
+
+| Problem | Field and message |
+|---|---|
+| Unknown status or priority | `status` "Must be one of: OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER, RESOLVED, CLOSED." |
+| A date without time and time zone, or a year outside 1 to 9999 | `createdFrom` / `createdTo` "Must be a date and time with a time zone, for example 2026-12-01T00:00:00Z." |
+| The period ends before it starts | `createdFrom` "Must not be after createdTo." |
+| `assigneeId` together with `unassigned=true` | `unassigned` "Can't be combined with assigneeId." |
+| `q` is longer than 100 characters | `q` "Search text must be at most 100 characters long." |
+| A null character in `q` | `q` "Search text must not contain invalid characters." |
+| A customer sends `assigneeId`, `unassigned`, `customerId` (even their own id) or `breached` | that field, "Only agents and admins can use this filter." |
+
+Examples:
 
 ```bash
-TOKEN="<a customer's access token>"
-curl -s -X POST http://localhost:8080/api/v1/tickets \
-  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+TOKEN="<an access token>"
+LIST="http://localhost:8080/api/v1/tickets"
+# Create a ticket (as a customer) and search your own tickets
+curl -s -X POST $LIST -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"title":"Wi-Fi is down","description":"No network in the hostel since morning."}'
-curl -s "http://localhost:8080/api/v1/tickets?sort=createdAt,desc" -H "Authorization: Bearer $TOKEN"
+curl -s "$LIST?q=wi-fi%20hostel" -H "Authorization: Bearer $TOKEN"
+# As an agent: open or in progress, urgent, not assigned yet, due next on top
+curl -s "$LIST?status=OPEN&status=IN_PROGRESS&priority=URGENT&unassigned=true&sort=resolutionDueAt,asc" -H "Authorization: Bearer $TOKEN"
+# As an agent: one colleague's tickets of December, second page
+curl -s "$LIST?assigneeId=3&createdFrom=2026-12-01T00:00:00Z&createdTo=2027-01-01T00:00:00Z&page=1" -H "Authorization: Bearer $TOKEN"
 ```

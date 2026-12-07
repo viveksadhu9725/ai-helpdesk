@@ -33,6 +33,13 @@ spring:
         # MEDIUM. Only names are accepted.
         fail-on-numbers-for-enums: true
 
+  task:
+    scheduling:
+      # The threads of the @Scheduled jobs. One for each job, so a slow one doesn't hold up the others.
+      thread-name-prefix: job-
+      pool:
+        size: 3
+
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -57,6 +64,15 @@ helpdesk:
     cookie-secure: true
     # Daily at 03:30 UTC: delete tokens that expired more than a day ago. "-" turns it off.
     cleanup-cron: "0 30 3 * * *"
+
+  # Jobs that watch the tickets. Times are UTC, and "-" turns a job off.
+  jobs:
+    # Every minute: mark missed deadlines (see SlaBreachJob).
+    sla-breach-cron: "0 * * * * *"
+    # Every hour at :10: close tickets resolved for ticket.auto_close_days (see TicketAutoCloseJob).
+    auto-close-cron: "0 10 * * * *"
+    # How many ticket ids a job loads at once.
+    page-size: 100
 
   # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
   # Empty by default: then the app starts without creating one and logs a warning.

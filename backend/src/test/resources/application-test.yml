@@ -20,6 +20,10 @@ helpdesk:
     cookie-secure: false
     # The cleanup job never runs on its own in tests; tests call it directly.
     cleanup-cron: "-"
+  jobs:
+    # The same for the jobs that watch the tickets.
+    sla-breach-cron: "-"
+    auto-close-cron: "-"
 
 logging:
   level:

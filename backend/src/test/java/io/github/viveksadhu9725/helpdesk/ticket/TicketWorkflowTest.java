@@ -179,8 +179,7 @@ class TicketWorkflowTest {
 
 	@Test
 	void theSamePriorityKeepsTheDueTimes() {
-		SlaDueTimes old = new SlaDueTimes(at(20), at(21));
-		ticket.changePriority(Priority.MEDIUM, old, null, CREATED);
+		ReflectionTestUtils.setField(ticket, "firstResponseDueAt", at(20));
 
 		assertThat(changePriority(Priority.MEDIUM).firstResponseDueAt()).isEqualTo(at(20));
 	}

@@ -166,10 +166,12 @@ class TicketEventApiTest {
 		long category = jdbc.queryForObject("select id from categories where name = 'Technical'", Long.class);
 
 		ok(patch(agentToken, Map.of("priority", "URGENT", "categoryId", category, "version", 0)));
-		ok(patch(agentToken, Map.of("priority", "URGENT", "categoryId", category, "version", 1)));
+		// The same category again is no change.
+		ok(patch(agentToken, Map.of("priority", "HIGH", "categoryId", category, "version", 1)));
 
 		assertHistory(ticketId, event("CATEGORY_CHANGED", agent, null, "Technical (#" + category + ")"),
-				event("PRIORITY_CHANGED", agent, "MEDIUM", "URGENT"));
+				event("PRIORITY_CHANGED", agent, "MEDIUM", "URGENT"),
+				event("PRIORITY_CHANGED", agent, "URGENT", "HIGH"));
 	}
 
 	/** The history says that the text changed. The customer's words stay on the ticket. */
@@ -260,6 +262,23 @@ class TicketEventApiTest {
 		assertHistory(ticketId, event("ASSIGNED", null, null, named(agent)));
 	}
 
+	/**
+	 * Loaded in one transaction and saved in another, as a careless job would do it: Hibernate copies
+	 * the columns to a fresh ticket, but not the noted changes. Better an error than a lost event.
+	 */
+	@Test
+	void aTicketChangedOutsideItsTransactionCannotBeSaved() {
+		Ticket detached = tickets.findById(ticketId).orElseThrow();
+		detached.assignTo(agent, null, Instant.parse("2026-12-07T10:00:00Z"));
+
+		assertThatExceptionOfType(RuntimeException.class).isThrownBy(() -> tickets.save(detached))
+			.havingRootCause()
+			.isInstanceOf(IllegalStateException.class)
+			.withMessageContaining("history");
+
+		assertThat(jdbc.queryForObject("select assignee_id from tickets where id = ?", Long.class, ticketId)).isNull();
+	}
+
 	// --- one transaction ---
 
 	@Test
@@ -311,6 +330,7 @@ class TicketEventApiTest {
 		assertThat(event.propertyNames()).containsExactlyInAnyOrder("id", "type", "actor", "oldValue", "newValue",
 				"createdAt");
 		assertThat(event.get("actor").propertyNames()).containsExactlyInAnyOrder("id", "fullName", "role");
+		assertThat(event.get("actor").get("fullName").asString()).isEqualTo(agent.getFullName());
 	}
 
 	@Test
@@ -330,9 +350,10 @@ class TicketEventApiTest {
 
 	@Test
 	void eventsArePagedOldestFirstUnlessAskedOtherwise() {
-		for (String type : List.of("CREATED", "ASSIGNED", "ESCALATED")) {
-			insertEvent(type, agent.getId());
-		}
+		Instant start = Instant.parse("2026-12-07T10:00:00Z");
+		insertEvent("ESCALATED", agent.getId(), start.plusSeconds(2));
+		insertEvent("CREATED", agent.getId(), start);
+		insertEvent("ASSIGNED", agent.getId(), start.plusSeconds(1));
 
 		assertThat(types("?size=2")).containsExactly("CREATED", "ASSIGNED");
 		assertThat(types("?size=2&page=1")).containsExactly("ESCALATED");
@@ -444,8 +465,12 @@ class TicketEventApiTest {
 	}
 
 	private void insertEvent(String type, Long actorId) {
+		insertEvent(type, actorId, Instant.now());
+	}
+
+	private void insertEvent(String type, Long actorId, Instant at) {
 		jdbc.update("insert into ticket_events (ticket_id, type, actor_id, actor_role, created_at) values (?, ?, ?, ?, ?)",
-				ticketId, type, actorId, actorId == null ? null : "AGENT", Timestamp.from(Instant.now()));
+				ticketId, type, actorId, actorId == null ? null : "AGENT", Timestamp.from(at));
 	}
 
 	private static ChangeStatusRequest inProgress() {

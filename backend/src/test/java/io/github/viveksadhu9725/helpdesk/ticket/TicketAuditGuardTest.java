@@ -10,32 +10,40 @@ import static io.github.viveksadhu9725.helpdesk.ticket.TicketEventType.STATUS_CH
 import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.IOException;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.AbstractMap.SimpleEntry;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
-import java.util.stream.Collectors;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
-import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import io.github.viveksadhu9725.helpdesk.category.Category;
+import io.github.viveksadhu9725.helpdesk.common.error.InvalidStatusTransitionException;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
+import jakarta.persistence.Column;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.PostLoad;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Transient;
 
@@ -47,9 +55,8 @@ import jakarta.persistence.Transient;
  * <li>A new field fails until {@link #EVENTS_BY_FIELD} says which event goes with it.</li>
  * <li>A new method that changes a ticket fails until {@link #CHANGES} has an example of it.</li>
  * <li>Each example is run, and every field it changed must come with its event.</li>
+ * <li>Queries that update tickets past the entity are searched for in the source code.</li>
  * </ul>
- *
- * <p>SQL that updates tickets past the entity is out of reach; only the repository is checked for it.
  */
 class TicketAuditGuardTest {
 
@@ -59,8 +66,11 @@ class TicketAuditGuardTest {
 
 	private static final Set<TicketEventType> NONE = Set.of();
 
+	/** Must never change once the ticket exists. */
+	private static final Set<TicketEventType> FIXED = null;
+
 	/** What must be recorded when a field changes. With several types, one of them is enough. */
-	private static final Map<String, Set<TicketEventType>> EVENTS_BY_FIELD = Map.ofEntries(
+	private static final Map<String, Set<TicketEventType>> EVENTS_BY_FIELD = mapOf(
 			entry("title", Set.of(FIELDS_CHANGED)),
 			entry("description", Set.of(FIELDS_CHANGED)),
 			entry("status", Set.of(STATUS_CHANGED)),
@@ -80,13 +90,13 @@ class TicketAuditGuardTest {
 			// Bookkeeping.
 			entry("updatedAt", NONE),
 			entry("version", NONE),
-			// Never change after the ticket is created, or are computed by the database.
-			entry("id", NONE),
-			entry("number", NONE),
-			entry("customer", NONE),
-			entry("createdAt", NONE),
+			// Computed by the database, for sorting.
 			entry("priorityRank", NONE),
-			entry("statusRank", NONE));
+			entry("statusRank", NONE),
+			new SimpleEntry<>("id", FIXED),
+			new SimpleEntry<>("number", FIXED),
+			new SimpleEntry<>("customer", FIXED),
+			new SimpleEntry<>("createdAt", FIXED));
 
 	private static final User CUSTOMER = user(10L, "Asha Patel", Role.CUSTOMER);
 
@@ -112,15 +122,23 @@ class TicketAuditGuardTest {
 			.containsExactlyInAnyOrderElementsOf(columns().map(Field::getName).toList());
 	}
 
+	/** Otherwise other classes could change a ticket without calling a method of it. */
+	@Test
+	void fieldsArePrivateAndNotCollections() {
+		assertThat(columns()).allMatch(field -> Modifier.isPrivate(field.getModifiers())
+				&& !Collection.class.isAssignableFrom(field.getType()) && !Map.class.isAssignableFrom(field.getType()));
+	}
+
 	@Test
 	void everyMethodThatChangesATicketHasAnExample() {
-		Set<String> methods = Arrays.stream(Ticket.class.getDeclaredMethods())
-			.filter(method -> !method.isSynthetic() && !Modifier.isPrivate(method.getModifiers())
-					&& !Modifier.isStatic(method.getModifiers()))
-			.filter(method -> !method.isAnnotationPresent(PrePersist.class))
+		// A list, so that a second method with the same name is noticed.
+		List<String> methods = Arrays.stream(Ticket.class.getDeclaredMethods())
+			.filter(method -> !method.isSynthetic() && !Modifier.isPrivate(method.getModifiers()))
+			.filter(method -> !method.isAnnotationPresent(PrePersist.class)
+					&& !method.isAnnotationPresent(PostLoad.class))
 			.map(Method::getName)
 			.filter(name -> !name.matches("(get|is)[A-Z].*|equals|hashCode|toString|takeChanges"))
-			.collect(Collectors.toSet());
+			.toList();
 
 		assertThat(CHANGES.keySet()).as("A new method that changes a ticket needs an example in CHANGES")
 			.containsExactlyInAnyOrderElementsOf(methods);
@@ -129,10 +147,36 @@ class TicketAuditGuardTest {
 	@ParameterizedTest
 	@MethodSource("changes")
 	void everyChangeOfAnAuditedFieldIsRecorded(String method) {
-		Ticket ticket = breachedTicket();
+		assertRecorded(method, breachedTicket(), CHANGES.get(method));
+	}
+
+	@Test
+	void everyStepOfTheWorkflowIsRecorded() {
+		int steps = 0;
+		for (TicketStatus from : TicketStatus.values()) {
+			for (TicketStatus to : TicketStatus.values()) {
+				TicketTransition step;
+				try {
+					step = TicketStateMachine.require(from, to, TicketActor.ADMIN);
+				}
+				catch (InvalidStatusTransitionException ex) {
+					continue;
+				}
+				Ticket ticket = breachedTicket();
+				ReflectionTestUtils.setField(ticket, "status", from);
+				ReflectionTestUtils.setField(ticket, "resolvedAt",
+						from == TicketStatus.RESOLVED ? CREATED_AT : null);
+				assertRecorded(from + " to " + to, ticket, changed -> changed.apply(step, AGENT, LATER));
+				steps++;
+			}
+		}
+		assertThat(steps).isEqualTo(8);
+	}
+
+	private static void assertRecorded(String name, Ticket ticket, Consumer<Ticket> change) {
 		Map<String, Object> before = values(ticket);
 
-		CHANGES.get(method).accept(ticket);
+		change.accept(ticket);
 
 		Map<String, Object> after = values(ticket);
 		List<String> changed = before.keySet()
@@ -140,14 +184,29 @@ class TicketAuditGuardTest {
 			.filter(field -> !Objects.equals(before.get(field), after.get(field)))
 			.toList();
 		assertThat(changed).as("the example must change something").isNotEmpty();
-		List<TicketEventType> recorded = ticket.takeChanges().stream().map(TicketChange::type).toList();
+		List<TicketChange> changes = ticket.takeChanges();
+		assertThat(changes).allMatch(noted -> noted.ticketId() == 1001L && noted.at().equals(LATER));
+		List<TicketEventType> recorded = changes.stream().map(TicketChange::type).toList();
 		for (String field : changed) {
 			Set<TicketEventType> expected = EVENTS_BY_FIELD.get(field);
+			assertThat(expected).as("%s changed '%s', which must never change", name, field).isNotNull();
 			if (!expected.isEmpty()) {
-				assertThat(recorded).as("%s changed '%s', so it must record one of %s", method, field, expected)
+				assertThat(recorded).as("%s changed '%s', so it must record one of %s", name, field, expected)
 					.containsAnyElementsOf(expected);
 			}
 		}
+	}
+
+	@Test
+	void theCurrentValueAgainIsNotRecorded() {
+		Ticket ticket = breachedTicket();
+
+		ticket.assignTo(null, AGENT, LATER);
+		ticket.changeText(ticket.getTitle(), ticket.getDescription(), CUSTOMER, LATER);
+		ticket.changeCategory(category(1L, "General"), AGENT, LATER);
+		ticket.changePriority(Priority.MEDIUM, dueAfterHours(5), AGENT, LATER);
+
+		assertThat(ticket.takeChanges()).isEmpty();
 	}
 
 	@Test
@@ -161,11 +220,43 @@ class TicketAuditGuardTest {
 		assertThat(ticket.takeChanges()).as("each change is handed over once").isEmpty();
 	}
 
-	/** Such a query changes rows without the entity, so nothing would be recorded. */
+	/** Saving a comment writes COMMENTED. An edited one would do that again, which would be wrong. */
 	@Test
-	void theRepositoryHasNoBulkUpdates() {
-		assertThat(TicketRepository.class.getMethods())
-			.noneMatch(method -> method.isAnnotationPresent(Modifying.class));
+	void commentsCannotBeEdited() {
+		assertThat(TicketComment.class.getDeclaredFields())
+			.filteredOn(field -> !Modifier.isStatic(field.getModifiers()) && !field.getName().equals("id"))
+			.allMatch(field -> field.isAnnotationPresent(Column.class) ? !field.getAnnotation(Column.class).updatable()
+					: !field.getAnnotation(JoinColumn.class).updatable());
+	}
+
+	/**
+	 * Such a query changes rows without the entity, so nothing would be recorded. Load the tickets and
+	 * change them one by one instead.
+	 */
+	@Test
+	void noQueryUpdatesTicketsPastTheEntity() throws IOException {
+		Pattern bulkUpdate = Pattern.compile("(?i)\\bupdate\\s+(only\\s+)?(public\\.)?\"?tickets?\\b"
+				+ "|UpdateSpecification|CriteriaUpdate|JpaCriteriaUpdate");
+		try (Stream<Path> files = Files.walk(Path.of("src/main/java"))) {
+			List<Path> sources = files.filter(file -> file.toString().endsWith(".java")).toList();
+			assertThat(sources).hasSizeGreaterThan(50);
+			assertThat(sources).allSatisfy(source -> assertThat(withoutComments(Files.readString(source)))
+				.doesNotContainPattern(bulkUpdate));
+		}
+	}
+
+	private static String withoutComments(String source) {
+		return source.replaceAll("(?s)/\\*.*?\\*/", "").replaceAll("(?m)^\\s*//.*$", "");
+	}
+
+	@SafeVarargs
+	private static Map<String, Set<TicketEventType>> mapOf(Map.Entry<String, Set<TicketEventType>>... entries) {
+		Map<String, Set<TicketEventType>> map = new HashMap<>();
+		for (Map.Entry<String, Set<TicketEventType>> entry : entries) {
+			assertThat(map).doesNotContainKey(entry.getKey());
+			map.put(entry.getKey(), entry.getValue());
+		}
+		return map;
 	}
 
 	private static Stream<String> changes() {

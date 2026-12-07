@@ -15,6 +15,9 @@ import jakarta.persistence.PostUpdate;
  * repository. They either use JDBC, like {@link TicketEventRecorder}, or wait for the commit with
  * {@code @TransactionalEventListener}. Not in its phase {@code BEFORE_COMMIT}: that comes before
  * Hibernate's last flush and would miss the changes written there.
+ *
+ * <p>Spring registers {@code @EventListener} methods at the end of the startup. Code that creates
+ * tickets at startup belongs in an {@code ApplicationRunner}, not in {@code @PostConstruct}.
  */
 class TicketChangePublisher {
 

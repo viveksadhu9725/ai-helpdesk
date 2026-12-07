@@ -26,6 +26,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
+import jakarta.persistence.PostLoad;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
 import jakarta.persistence.Transient;
@@ -44,6 +45,9 @@ import jakarta.persistence.Version;
  * <p>Every method that changes something the team should be able to look up later also notes it with
  * {@link #record}. The notes end up in the ticket's history when the ticket is written to the database
  * ({@link TicketChangePublisher}). {@code TicketAuditGuardTest} fails when a method forgets it.
+ *
+ * <p>Load and change a ticket in the same transaction. Saving one that was changed outside of it fails
+ * (see {@link #takeChanges}).
  */
 @Entity
 @Table(name = "tickets")
@@ -148,6 +152,10 @@ public class Ticket implements TicketChangeSource {
 	@Transient
 	private final List<TicketChange> changes = new ArrayList<>();
 
+	/** As they are in the database, to notice a change that was not noted. Null before the first insert. */
+	@Transient
+	private AuditedValues writtenValues;
+
 	/** For JPA only. */
 	protected Ticket() {
 	}
@@ -225,10 +233,15 @@ public class Ticket implements TicketChangeSource {
 	}
 
 	/**
+	 * The current assignee again changes nothing, like the current value in the methods below.
+	 *
 	 * @param assignee null to unassign
 	 * @param actor null for the system, as in the methods below
 	 */
 	void assignTo(User assignee, User actor, Instant now) {
+		if (Objects.equals(this.assignee, assignee)) {
+			return;
+		}
 		record(TicketEventType.ASSIGNED, actor, describe(this.assignee), describe(assignee), now);
 		this.assignee = assignee;
 	}
@@ -251,7 +264,9 @@ public class Ticket implements TicketChangeSource {
 	}
 
 	void changeCategory(Category category, User actor, Instant now) {
-		Objects.requireNonNull(category, "category must not be null");
+		if (this.category != null && this.category.getId().equals(category.getId())) {
+			return;
+		}
 		record(TicketEventType.CATEGORY_CHANGED, actor, describe(this.category), describe(category), now);
 		this.category = category;
 	}
@@ -264,7 +279,9 @@ public class Ticket implements TicketChangeSource {
 	 * @param dueTimes of the new priority, counted from {@code createdAt}
 	 */
 	void changePriority(Priority priority, SlaDueTimes dueTimes, User actor, Instant now) {
-		Objects.requireNonNull(priority, "priority must not be null");
+		if (priority == this.priority) {
+			return;
+		}
 		record(TicketEventType.PRIORITY_CHANGED, actor, this.priority.name(), priority.name(), now);
 		this.priority = priority;
 		this.firstResponseDueAt = dueTimes.firstResponseDueAt();
@@ -293,11 +310,43 @@ public class Ticket implements TicketChangeSource {
 		return category == null ? null : category.getName() + " (#" + category.getId() + ")";
 	}
 
+	@PostLoad
+	void rememberAuditedValues() {
+		this.writtenValues = AuditedValues.of(this);
+	}
+
+	/**
+	 * Called right after the ticket was written to the database.
+	 *
+	 * @throws IllegalStateException if something changed and no change was noted, which undoes the whole
+	 * transaction. Either a method forgot it, or the ticket was changed outside the transaction it is
+	 * saved in: JPA then copies the columns to a new object, but not the notes.
+	 */
 	@Override
 	public List<TicketChange> takeChanges() {
+		AuditedValues before = writtenValues;
+		rememberAuditedValues();
+		if (changes.isEmpty() && before != null && !before.equals(writtenValues)) {
+			throw new IllegalStateException(this + " was changed without a note for its history. Load and change it "
+					+ "in one transaction, with methods that note what they do.");
+		}
 		List<TicketChange> taken = changes.stream().map(change -> change.on(id)).toList();
 		changes.clear();
 		return taken;
+	}
+
+	/** What must not change without an event. */
+	private record AuditedValues(String title, String description, TicketStatus status, Priority priority,
+			Long categoryId, Long assigneeId, boolean firstResponseBreached, boolean resolutionBreached,
+			Instant escalatedAt) {
+
+		static AuditedValues of(Ticket ticket) {
+			return new AuditedValues(ticket.title, ticket.description, ticket.status, ticket.priority,
+					ticket.category == null ? null : ticket.category.getId(),
+					ticket.assignee == null ? null : ticket.assignee.getId(), ticket.firstResponseBreached,
+					ticket.resolutionBreached, ticket.escalatedAt);
+		}
+
 	}
 
 	public Long getId() {

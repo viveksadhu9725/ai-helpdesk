@@ -1,12 +1,14 @@
 package io.github.viveksadhu9725.helpdesk.common.error;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.MessageSourceResolvable;
+import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -163,8 +165,17 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			return super.handleTypeMismatch(ex, headers, status, request);
 		}
 		FieldViolation violation = new FieldViolation(name,
-				ValueTypeErrors.parameterMessage(ex.getRequiredType(), ex.getValue(), ex.getMostSpecificCause()));
+				ValueTypeErrors.parameterMessage(expectedType(ex), ex.getValue(), ex.getMostSpecificCause()));
 		return handleExceptionInternal(ex, validationProblem(List.of(violation)), headers, status, request);
+	}
+
+	/** For a list parameter ({@code ?status=OPEN&status=DONE}) the type of its elements: one of them is wrong. */
+	private static Class<?> expectedType(TypeMismatchException ex) {
+		if (ex instanceof MethodArgumentTypeMismatchException mismatch && ex.getRequiredType() != null
+				&& Collection.class.isAssignableFrom(ex.getRequiredType())) {
+			return ResolvableType.forMethodParameter(mismatch.getParameter()).asCollection().resolveGeneric(0);
+		}
+		return ex.getRequiredType();
 	}
 
 	/** Every response built by the parent class passes through here, so all of them get a code. */

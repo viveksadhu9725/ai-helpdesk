@@ -1,6 +1,7 @@
 package io.github.viveksadhu9725.helpdesk.common.error;
 
 import java.math.BigInteger;
+import java.time.Instant;
 import java.util.Arrays;
 import java.util.List;
 import java.util.regex.Pattern;
@@ -102,6 +103,9 @@ final class ValueTypeErrors {
 		if (type == String.class) {
 			// Numbers and booleans are accepted as text, so only an object or a list ends up here.
 			return "Must be a single value, not an object or a list.";
+		}
+		if (type == Instant.class) {
+			return "Must be a date and time with a time zone, for example 2026-12-01T00:00:00Z.";
 		}
 		if (List.class.isAssignableFrom(type) || type.isArray()) {
 			return "Must be a list.";

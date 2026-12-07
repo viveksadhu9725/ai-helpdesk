@@ -161,7 +161,7 @@ public class TicketService {
 		Priority priority = request.priority() == null ? Priority.MEDIUM : request.priority();
 		Instant now = clock.instant();
 		Ticket ticket = tickets.save(new Ticket(request.title(), request.description(), priority, category, customer,
-				now, slaPolicies.dueTimes(priority, now)));
+				actor, now, slaPolicies.dueTimes(priority, now)));
 		log.info("User {} created ticket {} for customer {} with priority {}", actorId, ticket.getNumber(),
 				customer.getId(), priority);
 		return TicketMapper.toResponse(ticket, 0);
@@ -286,7 +286,7 @@ public class TicketService {
 		if (actor.getRole() != Role.ADMIN && wanted != null && current != null) {
 			throw new ConflictException(ALREADY_TAKEN);
 		}
-		ticket.assignTo(wanted == null ? null : activeStaff(wanted));
+		ticket.assignTo(wanted == null ? null : activeStaff(wanted), actor, clock.instant());
 		TicketResponse changed = save(ticket, actor);
 		log.info("User {} changed the assignee of ticket {} from {} to {}", actorId, ticket.getNumber(), current,
 				wanted);
@@ -320,15 +320,10 @@ public class TicketService {
 			throw new ConflictException(NO_LONGER_OPEN);
 		}
 
-		List<String> changes = new ArrayList<>();
-		if (request.title() != null && !request.title().equals(ticket.getTitle())) {
-			ticket.changeTitle(request.title());
-			changes.add("title");
-		}
-		if (request.description() != null && !request.description().equals(ticket.getDescription())) {
-			ticket.changeDescription(request.description());
-			changes.add("description");
-		}
+		Instant now = clock.instant();
+		List<String> changes = new ArrayList<>(
+				ticket.changeText(Objects.requireNonNullElse(request.title(), ticket.getTitle()),
+						Objects.requireNonNullElse(request.description(), ticket.getDescription()), actor, now));
 		// The current category may have been deactivated since; sending it again is no change.
 		Long categoryBefore = ticket.getCategory() == null ? null : ticket.getCategory().getId();
 		if (request.categoryId() != null && !request.categoryId().equals(categoryBefore)) {
@@ -337,12 +332,12 @@ public class TicketService {
 			if (!errors.isEmpty()) {
 				throw new RequestValidationException(errors);
 			}
-			ticket.changeCategory(category);
+			ticket.changeCategory(category, actor, now);
 			changes.add("category " + categoryBefore + " to " + category.getId());
 		}
 		Priority before = ticket.getPriority();
 		if (request.priority() != null && request.priority() != before) {
-			changePriority(ticket, request.priority(), clock.instant());
+			changePriority(ticket, request.priority(), actor, now);
 			changes.add("priority " + before + " to " + request.priority());
 		}
 		TicketResponse changed = save(ticket, actor);
@@ -377,8 +372,8 @@ public class TicketService {
 		}
 		Priority before = ticket.getPriority();
 		Instant now = clock.instant();
-		changePriority(ticket, before.oneLevelUp(), now);
-		ticket.markEscalated(request.reason(), now);
+		ticket.markEscalated(request.reason(), actor, now);
+		changePriority(ticket, before.oneLevelUp(), actor, now);
 		TicketResponse changed = save(ticket, actor);
 		log.info("Customer {} escalated ticket {} from {} to {}", actorId, ticket.getNumber(), before,
 				ticket.getPriority());
@@ -474,9 +469,9 @@ public class TicketService {
 	}
 
 	/** The same priority again keeps the due times, even if the SLA policy has changed since. */
-	private void changePriority(Ticket ticket, Priority priority, Instant now) {
+	private void changePriority(Ticket ticket, Priority priority, User actor, Instant now) {
 		if (priority != ticket.getPriority()) {
-			ticket.changePriority(priority, slaPolicies.dueTimes(priority, ticket.getCreatedAt()), now);
+			ticket.changePriority(priority, slaPolicies.dueTimes(priority, ticket.getCreatedAt()), actor, now);
 		}
 	}
 

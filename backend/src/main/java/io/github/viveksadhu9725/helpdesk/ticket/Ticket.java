@@ -1,6 +1,8 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import org.hibernate.annotations.Formula;
@@ -26,6 +28,7 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+import jakarta.persistence.Transient;
 import jakarta.persistence.Version;
 
 /**
@@ -37,11 +40,15 @@ import jakarta.persistence.Version;
  *
  * <p>The table also has columns for duplicates and AI suggestions (migration V8). They are not
  * mapped until a feature uses them.
+ *
+ * <p>Every method that changes something the team should be able to look up later also notes it with
+ * {@link #record}. The notes end up in the ticket's history when the ticket is written to the database
+ * ({@link TicketChangePublisher}). {@code TicketAuditGuardTest} fails when a method forgets it.
  */
 @Entity
 @Table(name = "tickets")
-@EntityListeners(AuditingEntityListener.class)
-public class Ticket {
+@EntityListeners({ AuditingEntityListener.class, TicketChangePublisher.class })
+public class Ticket implements TicketChangeSource {
 
 	@Id
 	@GeneratedValue(strategy = GenerationType.IDENTITY)
@@ -137,6 +144,10 @@ public class Ticket {
 	@Column(name = "updated_at", nullable = false)
 	private Instant updatedAt;
 
+	/** What happened since the ticket was last written to the database. */
+	@Transient
+	private final List<TicketChange> changes = new ArrayList<>();
+
 	/** For JPA only. */
 	protected Ticket() {
 	}
@@ -146,10 +157,11 @@ public class Ticket {
 	 *
 	 * @param category may be null
 	 * @param customer who the ticket belongs to
+	 * @param createdBy the customer, or the agent or admin who creates it for them
 	 * @param dueTimes counted from {@code createdAt}
 	 */
 	public Ticket(String title, String description, Priority priority, Category category, User customer,
-			Instant createdAt, SlaDueTimes dueTimes) {
+			User createdBy, Instant createdAt, SlaDueTimes dueTimes) {
 		this.title = Objects.requireNonNull(title, "title must not be null");
 		this.description = Objects.requireNonNull(description, "description must not be null");
 		this.priority = Objects.requireNonNull(priority, "priority must not be null");
@@ -158,6 +170,7 @@ public class Ticket {
 		this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
 		this.firstResponseDueAt = dueTimes.firstResponseDueAt();
 		this.resolutionDueAt = dueTimes.resolutionDueAt();
+		record(TicketEventType.CREATED, createdBy, null, status.name(), createdAt);
 	}
 
 	/**
@@ -179,15 +192,20 @@ public class Ticket {
 		if (step.from() != status) {
 			throw new IllegalStateException("A step from " + step.from() + " does not fit " + this);
 		}
+		this.status = step.to();
+		record(TicketEventType.STATUS_CHANGED, actor, step.from().name(), step.to().name(), now);
 		for (TicketTransition.Effect effect : step.effects()) {
 			switch (effect) {
-				case ASSIGN_ACTOR_IF_UNASSIGNED -> this.assignee = assignee == null ? actor : assignee;
+				case ASSIGN_ACTOR_IF_UNASSIGNED -> {
+					if (assignee == null && actor != null) {
+						assignTo(actor, actor, now);
+					}
+				}
 				case SET_RESOLVED_AT -> this.resolvedAt = now;
 				case REOPEN -> this.resolvedAt = null;
 				case SET_CLOSED_AT -> this.closedAt = now;
 			}
 		}
-		this.status = step.to();
 	}
 
 	/**
@@ -206,21 +224,36 @@ public class Ticket {
 		this.updatedAt = now;
 	}
 
-	/** @param assignee null to unassign */
-	void assignTo(User assignee) {
+	/**
+	 * @param assignee null to unassign
+	 * @param actor null for the system, as in the methods below
+	 */
+	void assignTo(User assignee, User actor, Instant now) {
+		record(TicketEventType.ASSIGNED, actor, describe(this.assignee), describe(assignee), now);
 		this.assignee = assignee;
 	}
 
-	void changeTitle(String title) {
-		this.title = Objects.requireNonNull(title, "title must not be null");
+	/** @return which of the two texts are different now */
+	List<String> changeText(String title, String description, User actor, Instant now) {
+		List<String> changed = new ArrayList<>();
+		if (!title.equals(this.title)) {
+			this.title = title;
+			changed.add("title");
+		}
+		if (!description.equals(this.description)) {
+			this.description = description;
+			changed.add("description");
+		}
+		if (!changed.isEmpty()) {
+			record(TicketEventType.FIELDS_CHANGED, actor, null, String.join(", ", changed), now);
+		}
+		return changed;
 	}
 
-	void changeDescription(String description) {
-		this.description = Objects.requireNonNull(description, "description must not be null");
-	}
-
-	void changeCategory(Category category) {
-		this.category = Objects.requireNonNull(category, "category must not be null");
+	void changeCategory(Category category, User actor, Instant now) {
+		Objects.requireNonNull(category, "category must not be null");
+		record(TicketEventType.CATEGORY_CHANGED, actor, describe(this.category), describe(category), now);
+		this.category = category;
 	}
 
 	/**
@@ -230,8 +263,10 @@ public class Ticket {
 	 *
 	 * @param dueTimes of the new priority, counted from {@code createdAt}
 	 */
-	void changePriority(Priority priority, SlaDueTimes dueTimes, Instant now) {
-		this.priority = Objects.requireNonNull(priority, "priority must not be null");
+	void changePriority(Priority priority, SlaDueTimes dueTimes, User actor, Instant now) {
+		Objects.requireNonNull(priority, "priority must not be null");
+		record(TicketEventType.PRIORITY_CHANGED, actor, this.priority.name(), priority.name(), now);
+		this.priority = priority;
 		this.firstResponseDueAt = dueTimes.firstResponseDueAt();
 		this.resolutionDueAt = dueTimes.resolutionDueAt();
 		this.firstResponseBreached = firstResponseBreached && !firstResponseDueAt.isAfter(now);
@@ -239,9 +274,30 @@ public class Ticket {
 	}
 
 	/** Remembers when and why the customer escalated. The caller raises the priority. */
-	void markEscalated(String reason, Instant now) {
+	void markEscalated(String reason, User actor, Instant now) {
 		this.escalatedAt = now;
 		this.escalationReason = reason;
+		record(TicketEventType.ESCALATED, actor, null, null, now);
+	}
+
+	/** The id is only known after the insert, so it is added when the changes are handed over. */
+	private void record(TicketEventType type, User actor, String oldValue, String newValue, Instant now) {
+		changes.add(TicketChange.of(null, type, actor, oldValue, newValue, now));
+	}
+
+	private static String describe(User user) {
+		return user == null ? null : user.getFullName() + " (#" + user.getId() + ")";
+	}
+
+	private static String describe(Category category) {
+		return category == null ? null : category.getName() + " (#" + category.getId() + ")";
+	}
+
+	@Override
+	public List<TicketChange> takeChanges() {
+		List<TicketChange> taken = changes.stream().map(change -> change.on(id)).toList();
+		changes.clear();
+		return taken;
 	}
 
 	public Long getId() {

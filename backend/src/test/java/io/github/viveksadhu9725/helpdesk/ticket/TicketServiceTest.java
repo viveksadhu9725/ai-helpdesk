@@ -304,7 +304,7 @@ class TicketServiceTest {
 	}
 
 	private Ticket ticket() {
-		return new Ticket(TITLE, DESCRIPTION, Priority.LOW, null, customer, NOW, new SlaDueTimes(NOW, NOW));
+		return new Ticket(TITLE, DESCRIPTION, Priority.LOW, null, customer, customer, NOW, new SlaDueTimes(NOW, NOW));
 	}
 
 	private User stored(long id, Role role) {

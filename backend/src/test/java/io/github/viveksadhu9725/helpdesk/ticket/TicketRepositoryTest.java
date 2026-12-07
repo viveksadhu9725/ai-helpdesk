@@ -144,7 +144,7 @@ class TicketRepositoryTest {
 
 	private Ticket save(Priority priority) {
 		return tickets.saveAndFlush(new Ticket("Wi-Fi is down", "No network since morning.", priority, null, customer,
-				CREATED, new SlaDueTimes(CREATED, CREATED)));
+				customer, CREATED, new SlaDueTimes(CREATED, CREATED)));
 	}
 
 }

@@ -23,7 +23,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] Roles (customer, agent, admin) and user administration: admins list, create, promote, demote and disable users; the last active admin is protected
 - [x] Users can change their own password; other sessions end
 - [x] Admin-managed ticket categories, SLA targets per priority and app settings
-- [ ] Tickets with numbers like `HD-1042`, categories and priorities
+- [x] Tickets with numbers like `HD-1042`, categories and priorities
 - [ ] Fixed status workflow (open → in progress → waiting on customer → resolved → closed)
 - [ ] Public comments and internal notes
 - [ ] Agent queue with filters, search, sorting and pagination

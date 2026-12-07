@@ -433,7 +433,7 @@ An inactive category disappears from the normal list, so it can't be picked for 
 
 ### DELETE /api/v1/categories/{id} (admin)
 
-Deletes the category: `204 No Content`, or `404 NOT_FOUND`. Once tickets use categories, a category that is still used by a ticket will be deactivated instead of deleted.
+Deletes the category: `204 No Content`, or `404 NOT_FOUND`. A category that any ticket refers to, open or closed, is **deactivated** instead, so those tickets keep it. The answer is `204` as well; read the category afterwards to see which happened.
 
 ## SLA policies
 
@@ -533,4 +533,101 @@ TOKEN="<an admin's access token>"
 curl -s http://localhost:8080/api/v1/settings -H "Authorization: Bearer $TOKEN"
 curl -s -X PUT http://localhost:8080/api/v1/settings/ticket.auto_close_days \
   -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"value":5}'
+```
+
+## Tickets
+
+Every signed-in user can use these endpoints. What they see and may set depends on their role:
+
+| | Customer | Agent / admin |
+|---|---|---|
+| See | only their own tickets | every ticket, also those of disabled customers |
+| Create | for themselves, always with priority `MEDIUM` | for an active customer (`customerId` is required), with any priority |
+
+The role is read from the database on each request, not from the access token. A disabled user gets `401 UNAUTHORIZED` at once, and a demoted agent sees only their own tickets, even while their old token is still valid.
+
+```json
+{
+  "id": 1042,
+  "number": "HD-1042",
+  "title": "Fee receipt shows the wrong amount",
+  "description": "I paid 12,000 on 1 December, but the receipt says 10,000.",
+  "status": "OPEN",
+  "priority": "MEDIUM",
+  "category": { "id": 2, "name": "Billing / Fees" },
+  "customer": { "id": 7, "fullName": "Asha Patel", "email": "asha@example.com" },
+  "assignee": null,
+  "firstResponseDueAt": "2026-12-07T17:30:00Z",
+  "resolutionDueAt": "2026-12-10T09:30:00Z",
+  "firstRespondedAt": null,
+  "resolvedAt": null,
+  "closedAt": null,
+  "firstResponseBreached": false,
+  "resolutionBreached": false,
+  "createdAt": "2026-12-07T09:30:00Z",
+  "updatedAt": "2026-12-07T09:30:00Z",
+  "version": 0
+}
+```
+
+- **`number`** is what people use: `HD-` and the ticket's id. Numbers start at HD-1001, are unique and never change. They go up, but a number can be skipped.
+- **`status`** is `OPEN`, `IN_PROGRESS`, `WAITING_ON_CUSTOMER`, `RESOLVED` or `CLOSED`. New tickets are `OPEN`.
+- **`category`** and **`assignee`** are `null` when there is none. A category stays on the ticket after it is deactivated.
+- **`firstResponseDueAt`** and **`resolutionDueAt`** are `createdAt` plus the minutes of the [SLA policy](#sla-policies) for the priority, at the moment the ticket is created. A later change of the policy doesn't move them.
+- **`version`** goes up with every change of the ticket.
+
+### POST /api/v1/tickets
+
+A customer:
+
+```json
+{ "title": "Fee receipt shows the wrong amount", "description": "I paid 12,000 on 1 December, but the receipt says 10,000.", "categoryId": 2 }
+```
+
+An agent or admin, for a customer:
+
+```json
+{ "title": "Projector in room 204 is broken", "description": "Reported by phone. Exam there at 14:00.", "customerId": 7, "priority": "URGENT" }
+```
+
+| Field | Rules |
+|---|---|
+| `title` | Required, 5 to 150 characters |
+| `description` | Required, 10 to 5000 characters |
+| `categoryId` | Optional; an active category |
+| `priority` | Agents and admins only. Optional, `MEDIUM` by default |
+| `customerId` | Agents and admins only, and required for them; an active user with the role `CUSTOMER` |
+
+Surrounding spaces and line breaks are removed from both texts first. An emoji counts as one character.
+
+Response `201 Created` with `Location: /api/v1/tickets/{id}` and the ticket. Every problem is `400 VALIDATION_FAILED` on its field:
+
+| Problem | Field and message |
+|---|---|
+| A customer sends `priority` | `priority` "Only agents and admins can set the priority." |
+| A customer sends `customerId`, even their own id | `customerId` "Only agents and admins can create a ticket for a customer." |
+| An agent or admin leaves out `customerId` | `customerId` "Customer is required." |
+| Unknown or disabled user, or not a customer | `customerId` "Must be the id of an active customer." |
+| Unknown or inactive category | `categoryId` "Must be the id of an active category." |
+
+A field that is `null` counts as left out.
+
+### GET /api/v1/tickets/{id}
+
+One ticket, by its `id` (not its number). For a customer, someone else's ticket gives the same `404 NOT_FOUND` "Ticket not found" as one that doesn't exist.
+
+### GET /api/v1/tickets
+
+One [page](#lists-and-paging) of tickets, newest first by default. Customers get their own tickets, agents and admins all of them.
+
+`sort` accepts `createdAt`, `updatedAt`, `priority`, `status` and `number`. Priorities sort from `LOW` to `URGENT`, statuses in workflow order (`OPEN` to `CLOSED`) and numbers by value. `sort=priority,desc` puts the urgent tickets first.
+
+Example: create a ticket and list your own.
+
+```bash
+TOKEN="<a customer's access token>"
+curl -s -X POST http://localhost:8080/api/v1/tickets \
+  -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"title":"Wi-Fi is down","description":"No network in the hostel since morning."}'
+curl -s "http://localhost:8080/api/v1/tickets?sort=createdAt,desc" -H "Authorization: Bearer $TOKEN"
 ```

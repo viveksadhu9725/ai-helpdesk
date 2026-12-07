@@ -302,3 +302,56 @@ Template:
 - Decision: the check moved from `UserService` into the component `AdminAccess` (`user` package). Every admin write (and every settings read) calls `requireActiveAdmin(actorId)` first; a refusal is `403` "Your admin access has ended. Please sign in again." and a warning in the log. The role is still checked twice before that, as for users (D22): by a URL rule before the body is read, and by `@PreAuthorize`.
 - Why: one implementation means one message, one log line and one test for the rule, and a new admin feature only has to call it.
 - Trade-offs / alternatives: the same check could run in a filter for every admin URL, but then the URL list and the services would have to stay in sync; calling it in the service keeps it next to the code it protects.
+
+## D31: The database builds the ticket number from the id (2026-12-07, task H-010)
+- Context: people need a readable number ("HD-1042") to talk about a ticket. It must be unique and never missing.
+- Decision: `number` is a stored generated column, `GENERATED ALWAYS AS ('HD-' || id::text) STORED`, with a unique constraint, and the identity starts at 1001. I checked on PostgreSQL 17.12 that it works with an identity column, comes back with the `INSERT ... RETURNING`, and that a hand-written number is refused in an insert and in an update. Hibernate reads it with `@Generated`.
+- Why: my first idea was to set the number in a second statement after the insert. That needs a nullable column and an extra update, and every other way to insert a ticket could forget it. A generated column is right by definition and costs no second statement. Starting at 1001 makes the first numbers look real.
+- Trade-offs / alternatives:
+  - A default from a separate sequence would let number and id differ, but then a number could be written by hand, and there would be two counters to explain.
+  - Numbers can have gaps: a rolled-back insert uses up an id. Gap-free numbers would make all inserts wait for each other.
+  - Numbers show roughly how many tickets exist. That is fine for one organization, and access never depends on an id being secret (D33).
+
+## D32: What customers and staff may set on a new ticket (2026-12-07, task H-010)
+- Context: customers and staff (agents and admins) create tickets through the same endpoint. Agents also enter tickets for people who call or walk in.
+- Decision:
+  - A customer's ticket is always their own and `MEDIUM`. If a customer sends `priority` or `customerId`, even their own id, the answer is `400` on that field.
+  - Staff must send `customerId`, and it must be an active user with the role `CUSTOMER`. They may send a priority.
+  - Both deadlines are set at creation from the SLA policy of the priority, counted from exactly the stored `createdAt`. That is why `Ticket` sets its own creation time instead of using `AuditedEntity`, which only knows it during the insert.
+  - Lengths are counted in code points (`@CodePointLength`), and a null character is refused.
+- Why:
+  - Ignoring the extra fields would be simpler for clients, but then a customer could believe that "URGENT" was accepted. An error is honest and shows client bugs early.
+  - If customers could choose the priority, everything would be urgent. They will be able to ask for an escalation instead.
+  - A ticket always belongs to a customer, so "my tickets" and notifications never need a special case.
+  - `String.length()` counts an emoji as two characters and PostgreSQL as one. With `@Size`, a title of three emoji would pass my check, fail in the database and become a `500`.
+- Trade-offs / alternatives: two endpoints (one per role) would give each a smaller body, but double the documentation and code for one difference. Unknown, disabled and non-customer ids share one message, which is enough for an agent to fix the id.
+
+## D33: Someone else's ticket is a 404, and ticket access uses the role in the database (2026-12-07, task H-010)
+- Context: ticket ids are easy to guess, and tickets contain private text. Access tokens keep their role for up to 15 minutes after a change (D23).
+- Decision:
+  - For a customer, another customer's ticket gives the same `404` "Ticket not found" as one that doesn't exist. The query itself asks for "this id and this customer", so there is no loaded ticket that a forgotten check could leak.
+  - Every ticket request loads the caller (`UserAccess.requireActiveUser`) and uses the role stored in the database. A disabled user gets `401`; a demoted agent has a customer's view at once.
+- Why:
+  - A `403` would confirm that the ticket exists, so anyone could count and probe tickets.
+  - D23 accepts the 15-minute window in general, and closes it where the damage would be large. Reading every customer's tickets after being dismissed is such a case. It also stops a customer who was just promoted from creating a ticket that belongs to an agent.
+- Trade-offs / alternatives: one primary-key lookup per ticket request. Creating a ticket needs the user row anyway.
+
+## D34: Ticket lists load everything in one query, and sort by meaning (2026-12-07, task H-010)
+- Context: each ticket in a list shows its category, customer and assignee. Loaded one by one, a page of 100 tickets could need 300 extra queries (the N+1 problem). Priority, status and number are text columns, whose alphabetical order is useless: HIGH, LOW, MEDIUM, URGENT, and HD-10000 before HD-9999.
+- Decision:
+  - The three relations are lazy, and every repository read for the API has an `@EntityGraph` that joins them. A test counts SQL statements with Hibernate's statistics: a page of 2 and a page of 10 both take exactly 3 (caller, page, count), for staff and for customers.
+  - `TicketSorting` maps the API's sort names to what is really sorted: `priority` and `status` to a rank computed with `@Formula` (a SQL `CASE`), `number` to the id. Tests compare both ranks with the order of the Java enums.
+- Why: all three relations are "to one", so the join never multiplies rows and paging stays in the database. Counting statements is the simplest proof, needs no extra library, and fails as soon as someone removes the graph.
+- Trade-offs / alternatives: eager relations would also load in every place that doesn't need them. `@BatchSize` would reduce the extra queries, not remove them. Storing enums as numbers would sort by itself, but makes the table unreadable and ties the data to the order of the Java constants. The computed ranks can't use an index; if sorting by priority gets slow, a stored generated column can replace the formula.
+
+## D35: Deleting a category in use deactivates it (2026-12-07, task H-010)
+- Context: D27 left a place for this rule. Tickets now refer to categories, and the foreign keys (`ON DELETE RESTRICT`) refuse to delete one in use.
+- Decision:
+  - `DELETE` deactivates a category that any ticket has as its category or as a suggestion, open or closed. Otherwise it deletes the row. Both answer `204`, and the log says which happened.
+  - `CategoryService` asks the interface `CategoryUsage`, which the `ticket` package implements.
+  - Creating a ticket takes a shared lock on the category row (`FOR SHARE`); deleting takes an exclusive one before it looks for tickets.
+- Why:
+  - Old tickets keep their category, also for reports.
+  - With the interface, `ticket` depends on `category` but not the other way round, the same idea as in D26.
+  - Without the locks, a delete and a new ticket at the same moment both pass their checks, and one of them fails on the foreign key as a `500`. With them, the second one waits and then gives the right answer. A test holds one transaction open in each direction to prove it. Shared locks don't block each other, so tickets in the same category don't wait for each other.
+- Trade-offs / alternatives: trying the delete and catching the foreign-key error is shorter, but the failed statement aborts the PostgreSQL transaction, so the deactivation would need a new one.

@@ -348,8 +348,8 @@ class TicketJobsTest {
 		assertThat(comment.author()).isNull();
 		assertThat(comment.source()).isEqualTo(CommentSource.SYSTEM);
 		assertThat(comment.internal()).isFalse();
-		assertThat(comment.body()).isEqualTo("This ticket was closed automatically, because there was no reply for "
-				+ "3 days after it was resolved. If you still need help, please create a new ticket.");
+		assertThat(comment.body()).isEqualTo("This ticket was closed automatically, because we have not heard from "
+				+ "you for 3 days. If you still need help, please create a new ticket.");
 	}
 
 	@Test
@@ -361,11 +361,11 @@ class TicketJobsTest {
 		autoCloseJob.run();
 
 		assertThat(status(id)).isEqualTo("CLOSED");
-		assertThat(onlyComment(id).body()).contains("for 1 day after");
+		assertThat(onlyComment(id).body()).contains("for 1 day.");
 	}
 
 	@Test
-	void aTicketWithALaterReplyOfTheCustomerStaysResolved() {
+	void aTicketStaysResolvedWhileTheCustomerWaitsForAnAnswer() {
 		long answered = resolved();
 		long quiet = resolved();
 		clock.advance(Duration.ofHours(1));
@@ -377,6 +377,50 @@ class TicketJobsTest {
 
 		assertThat(status(answered)).isEqualTo("RESOLVED");
 		assertThat(status(quiet)).as("a comment of the team is no reply").isEqualTo("CLOSED");
+	}
+
+	/** They get the same time to react to the answer as to the solution. */
+	@Test
+	void afterAnAnswerOfTheTeamTheTicketIsClosedWhenTheDaysHavePassedAgain() {
+		long id = resolved();
+		clock.advance(Duration.ofDays(5));
+		comment(customer, id);
+		clock.advance(Duration.ofDays(5));
+		comment(agent, id);
+		Instant answered = clock.instant();
+
+		clock.setInstant(answered.plus(Duration.ofDays(3)).minus(MOMENT));
+		assertThat(autoCloseJob.run().orElseThrow().checked()).isZero();
+		clock.setInstant(answered.plus(Duration.ofDays(3)));
+		autoCloseJob.run();
+
+		assertThat(status(id)).isEqualTo("CLOSED");
+	}
+
+	@Test
+	void anotherCommentOfTheCustomerNeedsAnotherAnswer(@Autowired TicketAutoCloseService autoClose) {
+		long id = resolved();
+		clock.advance(Duration.ofHours(1));
+		comment(customer, id);
+		comment(agent, id);
+		comment(customer, id);
+		clock.advance(Duration.ofDays(10));
+
+		assertThat(autoCloseJob.run().orElseThrow().checked()).isZero();
+		assertThat(autoClose.close(id, 3)).isEmpty();
+	}
+
+	/** The customer can't read it. */
+	@Test
+	void anInternalNoteIsNoAnswer(@Autowired TicketAutoCloseService autoClose) {
+		long id = resolved();
+		clock.advance(Duration.ofHours(1));
+		comment(customer, id);
+		comments.create(agent.getId(), id, new CreateCommentRequest("Router replaced.", true));
+		clock.advance(Duration.ofDays(10));
+
+		assertThat(autoCloseJob.run().orElseThrow().checked()).isZero();
+		assertThat(autoClose.close(id, 3)).isEmpty();
 	}
 
 	/** A former customer who works for the team now and makes a note on their own old ticket. */
@@ -473,6 +517,8 @@ class TicketJobsTest {
 		clock.advance(Duration.ofDays(3).minus(MOMENT));
 
 		assertThat(autoClose.close(answered, 3)).isEmpty();
+		comment(agent, answered);
+		assertThat(autoClose.close(answered, 3)).as("answered a moment ago").isEmpty();
 		assertThat(autoClose.close(tooEarly, 3)).isEmpty();
 		assertThat(autoClose.close(open, 3)).isEmpty();
 		assertThat(breaches.check(answered)).isEmpty();

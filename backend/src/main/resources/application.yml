@@ -137,6 +137,8 @@ management:
 # API docs are on in every profile, production included: the deployment is a public demo.
 # Setting enabled explicitly documents that choice (and silences springdoc's startup warning).
 springdoc:
+  # Otherwise it says "*/*".
+  default-produces-media-type: application/json
   api-docs:
     enabled: true
     path: /v3/api-docs

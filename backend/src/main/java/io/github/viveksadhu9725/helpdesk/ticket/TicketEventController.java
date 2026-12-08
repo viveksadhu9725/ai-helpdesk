@@ -28,7 +28,7 @@ import jakarta.servlet.http.HttpServletRequest;
 /** The history of a ticket. Who may read it is decided in the service. */
 @RestController
 @RequestMapping("/api/v1/tickets/{ticketId}/events")
-@Tag(name = "Ticket events", description = "What happened to a ticket, when and by whom. Agents and admins only")
+@Tag(name = "Tickets")
 public class TicketEventController {
 
 	private static final Set<String> SORTABLE_FIELDS = Set.of("createdAt");

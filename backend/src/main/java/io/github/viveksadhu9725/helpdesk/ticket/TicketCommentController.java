@@ -34,7 +34,7 @@ import jakarta.validation.Valid;
 /** The conversation on a ticket, for every signed-in user. Who sees what is decided in the service. */
 @RestController
 @RequestMapping("/api/v1/tickets/{ticketId}/comments")
-@Tag(name = "Ticket comments", description = "Messages between the customer and the team, and internal notes that "
+@Tag(name = "Comments", description = "Messages between the customer and the team, and internal notes that "
 		+ "customers never see")
 @ApiResponse(responseCode = "401",
 		description = "Missing, invalid or expired access token, or the account was disabled (UNAUTHORIZED)",

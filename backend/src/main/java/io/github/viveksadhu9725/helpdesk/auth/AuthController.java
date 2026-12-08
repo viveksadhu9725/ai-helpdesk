@@ -87,6 +87,8 @@ public class AuthController {
 			description = "Returns a 15-minute access token and sets the refresh-token cookie. "
 					+ "At most 5 attempts per minute per client and email.")
 	@ApiResponse(responseCode = "200", description = "Logged in; Set-Cookie carries the refresh token")
+	@ApiResponse(responseCode = "400", description = "Email or password missing (VALIDATION_FAILED)",
+			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "401", description = "Invalid email or password (UNAUTHORIZED)",
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	@ApiResponse(responseCode = "403", description = "The account is disabled (FORBIDDEN)",

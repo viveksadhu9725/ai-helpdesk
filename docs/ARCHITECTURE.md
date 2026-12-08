@@ -1,0 +1,218 @@
+# Architecture
+
+How AI Helpdesk is put together, and what I left out on purpose. The reasons behind single choices are in [`DECISIONS.md`](DECISIONS.md); numbers like D43 point there.
+
+## The whole picture
+
+```mermaid
+flowchart LR
+  browser["Browser<br/>React app"]:::planned -->|"HTTPS /api/v1"| backend
+  swagger["Swagger UI, curl,<br/>any HTTP client"] -->|"HTTPS /api/v1"| backend
+  mcp["MCP client<br/>desktop app or IDE"]:::planned -->|"/mcp + API token"| backend
+  backend["Backend<br/>Spring Boot 4.2, Java 21"] -->|"JDBC"| db[("PostgreSQL 17<br/>+ pgvector")]
+  backend -->|"SMTP"| mail["Mail server<br/>(Mailpit locally)"]
+  backend -->|"REST + internal token"| ai["AI service<br/>FastAPI"]:::planned
+  ai -->|"schema ai"| db
+  ai -->|"tools, with the user's own token"| backend
+  ai --> llm["Gemini or Ollama"]:::planned
+  classDef planned stroke-dasharray: 5 5
+```
+
+Solid boxes exist today, dashed ones are the next steps.
+
+- **The backend owns all business rules and the whole database schema.** Every migration is a Flyway file in `backend/`, also for the tables the AI service will use.
+- **The AI service will be internal and replaceable.** The helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can.
+
+## A request from start to end
+
+An agent resolves a ticket: `POST /api/v1/tickets/1042/status` with `{"status": "RESOLVED", "note": "..."}`.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor Agent
+  participant Security as Security filter
+  participant Controller as TicketController
+  participant Service as TicketService
+  participant DB as PostgreSQL
+  participant Notifier as TicketNotifier
+  Agent->>Security: request with access token
+  Security->>Security: check signature and expiry
+  Security->>Controller: user id
+  Controller->>Controller: validate the body
+  Controller->>Service: changeStatus(userId, ticketId, request)
+  rect rgba(128, 128, 128, 0.15)
+    note over Service,DB: one transaction
+    Service->>DB: load the user and their current role
+    Service->>DB: load the ticket
+    Service->>Service: is this move allowed? (TicketStateMachine)
+    Service->>DB: update ticket, where version = the one that was read
+    Service->>DB: insert comment and history
+  end
+  Service-->>Agent: 200 with the changed ticket
+  Service--)Notifier: after the commit, on another thread
+  Notifier->>DB: save notifications
+  Notifier--)Agent: email to the customer, if emails are on
+```
+
+- **Controller:** checks the form of the request and nothing else. Wrong input is a `400` with a list of fields.
+- **Service:** owns the transaction and decides who may do what. It reads the role from the database, not from the token, so somebody who lost a role a minute ago can't use it any more (D33).
+- **Two people at once:** the update only works with the version that was read. The second one gets a `409` instead of overwriting the first.
+- **Errors:** services throw exceptions like `NotFoundException`; `GlobalExceptionHandler` turns all of them into the same JSON with a `code` (D3).
+
+## Modules
+
+One deployable application, with one package for each feature. A feature has its own controller, service, repository, entity and DTOs.
+
+```mermaid
+flowchart TD
+  demo --> ticket
+  notification --> ticket
+  report --> ticket
+  ticket --> category
+  ticket --> sla
+  ticket --> settings
+  ticket --> user
+  category --> user
+  sla --> user
+  settings --> user
+  auth --> user
+```
+
+| Package | What is in it |
+|---|---|
+| `auth` | sign-up, login, access tokens, refresh tokens, login rate limit |
+| `user` | accounts and roles, user administration, the first admin |
+| `category`, `sla`, `settings` | what an admin configures |
+| `ticket` | tickets, workflow, comments, history, the jobs for deadlines and auto-closing |
+| `notification` | notifications and emails. Listens to ticket events; `ticket` doesn't know about it |
+| `report` | numbers for agents and admins, counted with SQL |
+| `demo` | the demo data, only in the `demo` profile |
+| `common` | errors, security, paging, time, OpenAPI |
+
+The arrows are the main dependencies; all packages use `common`. Two go the other way as small exceptions: a disabled user's sessions are ended through `auth`, and deleting a category asks whether tickets use it, through an interface.
+
+## Data model
+
+```mermaid
+erDiagram
+  users ||--o{ tickets : "raises (customer)"
+  users |o--o{ tickets : "works on (assignee)"
+  categories |o--o{ tickets : groups
+  tickets ||--o{ ticket_comments : has
+  tickets ||--o{ ticket_events : "has history"
+  tickets |o--o{ tickets : "duplicate of"
+  users |o--o{ ticket_comments : writes
+  users |o--o{ ticket_events : causes
+  users ||--o{ notifications : gets
+  tickets |o--o{ notifications : "is about"
+  users ||--o{ refresh_tokens : "is signed in with"
+  users |o--o{ app_settings : "changed last"
+
+  users {
+    bigint id PK
+    varchar email UK "lower case"
+    varchar password_hash "BCrypt"
+    varchar full_name
+    varchar role "CUSTOMER, AGENT, ADMIN"
+    boolean active
+  }
+  tickets {
+    bigint id PK
+    varchar number UK "HD-1042, from the id"
+    varchar title
+    varchar status "OPEN to CLOSED"
+    varchar priority "LOW to URGENT"
+    bigint category_id FK
+    bigint customer_id FK
+    bigint assignee_id FK
+    timestamptz first_response_due_at
+    timestamptz resolution_due_at
+    timestamptz first_responded_at
+    timestamptz resolved_at
+    timestamptz closed_at
+    boolean first_response_breached
+    boolean resolution_breached
+    timestamptz escalated_at
+    bigint version "optimistic locking"
+  }
+  ticket_comments {
+    bigint id PK
+    bigint ticket_id FK
+    bigint author_id FK "null for the system"
+    varchar body
+    boolean internal "hidden from customers"
+    varchar source "HUMAN, SYSTEM, AI_ASSISTED"
+  }
+  ticket_events {
+    bigint id PK
+    bigint ticket_id FK
+    bigint actor_id FK "null for the system"
+    varchar type
+    varchar old_value
+    varchar new_value
+  }
+  categories {
+    bigint id PK
+    varchar name UK
+    boolean active
+  }
+  sla_policies {
+    varchar priority PK
+    int first_response_minutes
+    int resolution_minutes
+  }
+  notifications {
+    bigint id PK
+    bigint user_id FK
+    bigint ticket_id FK
+    varchar type
+    timestamptz read_at
+  }
+  refresh_tokens {
+    bigint id PK
+    bigint user_id FK
+    varchar token_hash "SHA-256"
+    uuid family_id "one login"
+    timestamptz expires_at
+  }
+  app_settings {
+    varchar key PK
+    varchar value
+    bigint updated_by FK
+  }
+```
+
+Only the most important columns are shown. `sla_policies` has no foreign key: a ticket copies its deadlines when it is created or gets another priority, so a changed policy doesn't move the deadlines of old tickets.
+
+The database checks the rules that must never be broken, even if the Java code has a bug: known statuses and roles, lower-case emails, no internal comment by a customer, no time before the ticket was created (D62).
+
+## Transactions, events and jobs
+
+| What | When it runs | If it fails |
+|---|---|---|
+| The change itself | in the transaction of the service method | nothing is saved |
+| History (`ticket_events`) | in the same transaction, when Hibernate writes the ticket | nothing is saved, the change included. There is no change without its history |
+| Notifications | after the commit, on another thread | logged, not tried again. The change stays |
+| Emails | after the notification, on the same thread | tried again, then logged. The notification stays |
+| Missed deadlines | every minute | each ticket has its own transaction; the next run tries again |
+| Closing resolved tickets | every hour at :10 | the same |
+| Deleting old refresh tokens | every night | the next night deletes them |
+
+All times come from one `Clock` that tests can set, so a test can wait three days in a millisecond.
+
+## Known limits, and how I would lift them
+
+I wanted something one person can run and explain. These are the corners I cut knowingly:
+
+| Today | What it costs | Later |
+|---|---|---|
+| **One instance.** The login rate limit is in memory, and the jobs run in every instance | With two instances the limit would be twice as high, and both would look for the same tickets (a row lock keeps them from changing one twice) | Rate limit in Redis or PostgreSQL, a lock for the jobs (ShedLock) |
+| **No outbox.** Notifications are created after the commit | If the app stops in exactly that moment, a notification is lost. The history still has the change | Write an outbox row in the same transaction and let a job send it |
+| **UTC days in the trend report** | A ticket from 4 in the morning in India counts for the day before (D60) | A time zone parameter |
+| **SLA time runs around the clock** | A ticket from Saturday evening can be late on Sunday | Business hours and holidays in `SlaCalculator` |
+| **Reports are counted live** | About 350 ms with 200,000 tickets (D61) | More indexes, then totals per day |
+| **Search with `LIKE` and trigram indexes** | No word forms: "payment" doesn't find "paid" | Full-text search, or the embeddings that come with the AI service |
+| **An access token is valid for up to 15 minutes** after an account was disabled | Every service checks the account again, so it can't do anything with tickets or settings | Good enough; a deny list if it ever matters |
+| **One organization per installation** | Two institutes need two deployments | A tenant id on every table. A big change, so only with a real need |
+| **The demo data gets older** | It is written relative to the first start; after some days open tickets are overdue and resolved ones closed (D63) | Reset the demo database every night |

@@ -432,7 +432,7 @@ public class TicketService {
 		}
 	}
 
-	private static void checkMayAssign(User actor, Long current, Long wanted) {
+	static void checkMayAssign(User actor, Long current, Long wanted) {
 		if (!actor.getRole().isStaff()) {
 			throw new ForbiddenException(ASSIGN_STAFF_ONLY);
 		}

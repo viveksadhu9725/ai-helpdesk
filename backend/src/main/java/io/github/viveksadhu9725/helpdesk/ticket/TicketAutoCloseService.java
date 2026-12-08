@@ -71,7 +71,7 @@ public class TicketAutoCloseService {
 		return now.minus(Duration.ofDays(days));
 	}
 
-	private static String explanation(int days) {
+	static String explanation(int days) {
 		return "This ticket was closed automatically, because we have not heard from you for " + days
 				+ (days == 1 ? " day" : " days") + ". If you still need help, please create a new ticket.";
 	}

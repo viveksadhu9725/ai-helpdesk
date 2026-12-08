@@ -90,6 +90,39 @@ jobs:
           path: backend/target/site/jacoco/
           retention-days: 7
 
+  # Builds the container image the deployment uses, and publishes nothing. A Dockerfile that
+  # stopped building has to fail here, not halfway through a deploy. The image build does not
+  # run the tests (see backend/Dockerfile); the job above does that.
+  backend-image:
+    name: Backend (container image)
+    needs: changes
+    if: needs.changes.outputs.backend == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Plain docker build, with the runner's own Docker. The build context is backend/ only,
+      # exactly as docker-compose.yml and the hosting platform use it.
+      - name: Build the image
+        run: docker build -t helpdesk-backend:ci ./backend
+
+      - name: Check that the image does not run as root
+        run: |
+          user=$(docker image inspect helpdesk-backend:ci --format '{{.Config.User}}')
+          echo "Image user: '$user'"
+          case "$user" in
+            ""|root|0|0:*|root:*) echo "::error::The image would run as root"; exit 1 ;;
+          esac
+          id_output=$(docker run --rm --entrypoint id helpdesk-backend:ci)
+          echo "id inside the container: $id_output"
+          case "$id_output" in
+            uid=0*) echo "::error::The process inside the container is root"; exit 1 ;;
+          esac
+
   # ai-service job (H-022): uv sync, ruff check, ruff format --check, pytest.
   #   needs: changes, if: needs.changes.outputs.ai-service == 'true'; then add it to ci-ok's needs.
 
@@ -102,7 +135,7 @@ jobs:
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, backend]
+    needs: [changes, backend, backend-image]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

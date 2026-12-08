@@ -1,7 +1,9 @@
 package io.github.viveksadhu9725.helpdesk.common.config;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
-import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -35,7 +37,7 @@ class RequiredSettingsTest {
 		MockEnvironment environment = new MockEnvironment();
 		environment.setActiveProfiles("dev");
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageContaining("A required setting is missing")
 			.withMessageContaining("JWT_SECRET");
 	}
@@ -45,7 +47,7 @@ class RequiredSettingsTest {
 		MockEnvironment environment = new MockEnvironment();
 		environment.setActiveProfiles("prod");
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageContaining("4 required settings are missing")
 			.withMessageContaining("JWT_SECRET")
 			.withMessageContaining("DB_URL")
@@ -58,7 +60,7 @@ class RequiredSettingsTest {
 	void treatsAnEmptySettingAsMissing(String blank) {
 		MockEnvironment environment = prod().withProperty("spring.datasource.password", blank);
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageContaining("DB_PASSWORD")
 			.withMessageNotContaining("DB_URL");
 	}
@@ -68,7 +70,7 @@ class RequiredSettingsTest {
 		// What application-prod.yml leaves behind when the DB_URL variable is not set.
 		MockEnvironment environment = prod().withProperty("spring.datasource.url", "${DB_URL}");
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageContaining("DB_URL");
 	}
 
@@ -85,19 +87,29 @@ class RequiredSettingsTest {
 		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
 		environment.setActiveProfiles("prod", "demo");
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageContaining("DB_URL");
 	}
 
 	@Test
-	void saysWhereToSetTheSettingsAndRepeatsNoValue() {
+	void repeatsNoValueOfASetting() {
 		MockEnvironment environment = prod().withProperty("spring.datasource.password", "");
 
-		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
-			.withMessageContaining("environment variables")
-			.withMessageContaining(".env")
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
 			.withMessageNotContaining(SECRET)
-			.withMessageNotContaining("jdbc:postgresql://db.example.com:5432/live");
+			.withMessageNotContaining("jdbc:postgresql://db.example.com:5432/live")
+			.withMessageNotContaining("a-password");
+	}
+
+	@Test
+	void keepsTheMissingSettingsForTheFailureAnalyzer() {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles("prod");
+
+		MissingSettingsException thrown = catchThrowableOfType(MissingSettingsException.class,
+				() -> RequiredSettings.check(environment));
+
+		assertThat(thrown.missing()).hasSize(4);
 	}
 
 	@Test
@@ -109,7 +121,7 @@ class RequiredSettingsTest {
 		var event = new ApplicationPreparedEvent(new SpringApplication(), new String[0],
 				context);
 
-		assertThatIllegalStateException().isThrownBy(() -> new RequiredSettings().onApplicationEvent(event))
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> new RequiredSettings().onApplicationEvent(event))
 			.withMessageContaining("JWT_SECRET");
 	}
 

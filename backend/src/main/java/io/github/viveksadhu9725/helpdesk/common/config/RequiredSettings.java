@@ -25,6 +25,7 @@ import org.springframework.core.env.Environment;
  *
  * @see io.github.viveksadhu9725.helpdesk.common.security.JwtProperties for the checks on the
  * contents of the signing key
+ * @see MissingSettingsFailureAnalyzer for what the failure looks like in the log
  */
 public final class RequiredSettings implements ApplicationListener<ApplicationPreparedEvent> {
 
@@ -55,7 +56,7 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 	 * Throws when a required setting has no value, listing all of them.
 	 *
 	 * @param environment the settings of the application that is starting
-	 * @throws IllegalStateException if at least one required setting is missing or blank
+	 * @throws MissingSettingsException if at least one required setting is missing or blank
 	 */
 	public static void check(Environment environment) {
 		List<String> missing = new ArrayList<>();
@@ -64,7 +65,7 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 			collectMissing(environment, PROD, missing);
 		}
 		if (!missing.isEmpty()) {
-			throw new IllegalStateException(message(missing));
+			throw new MissingSettingsException(missing);
 		}
 	}
 
@@ -78,8 +79,8 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 
 	/**
 	 * A setting counts as set when it resolves to text that is not blank. A placeholder that cannot
-	 * be resolved ({@code ${DB_URL}} with no {@code DB_URL} anywhere) makes
-	 * {@code getProperty} throw, which means exactly the same thing here: no value.
+	 * be resolved ({@code ${DB_URL}} with no {@code DB_URL} anywhere) makes {@code getProperty}
+	 * throw, which means exactly the same thing here: no value.
 	 */
 	private static boolean hasValue(Environment environment, String property) {
 		try {
@@ -89,22 +90,6 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 		catch (IllegalArgumentException ex) {
 			return false;
 		}
-	}
-
-	/** Reads as a short note to whoever starts the application, not as a stack trace. */
-	private static String message(List<String> missing) {
-		StringBuilder text = new StringBuilder();
-		text.append(missing.size() == 1 ? "A required setting is missing." : missing.size() + " required settings are missing.")
-			.append(" The application will not start without it:")
-			.append(System.lineSeparator());
-		for (String description : missing) {
-			text.append(System.lineSeparator()).append("  - ").append(description);
-		}
-		return text.append(System.lineSeparator())
-			.append(System.lineSeparator())
-			.append("Set them as environment variables and start again. In a container: the environment of the ")
-			.append("service. Locally: the repository's .env file (see .env.example). No value is ever logged.")
-			.toString();
 	}
 
 }

@@ -722,7 +722,7 @@ Template:
 - Why:
   - The reports showed a negative resolution time. The application was right: I had moved `resolved_at` back by hand to test auto-closing, as my own development guide said, and left `created_at` where it was.
   - A rule that only the Java code follows doesn't protect against SQL by hand, an import or a future bug. Wrong numbers in a report are hard to notice; a refused update is not.
-  - The history has the real times, so the repair restores them instead of guessing.
+  - The history has the real times, so the repair restores them instead of guessing. It only looks at impossible rows: a time that was moved by hand but is still after the creation stays as it is.
 - Trade-offs / alternatives:
   - The constraints only compare with `created_at`. "Closed after resolved" would be wrong for cancelled tickets, and "answered before resolved" for tickets from before D44.
   - Adding a check reads the whole table while it is locked. With a few thousand tickets that takes milliseconds; a big table would use `NOT VALID` and `VALIDATE CONSTRAINT`.
@@ -746,11 +746,12 @@ Template:
 ## D64: Demo passwords: defaults only for local use, and none of them opens the real admin account (2026-12-09, task H-018)
 
 - Decision:
-  - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them.
+  - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them, and it refuses the admin's default, because that one is in the public repository.
   - All three and `ADMIN_PASSWORD` must be different.
   - Only the customer and agent passwords are meant to be published.
   - The addresses end with `.example`, which nobody can register, so no email can reach a stranger.
 - Why: visitors should click around without signing up, but an admin can disable accounts and change settings for everybody. If one password were used twice, publishing it for agents would give away the admin as well.
 - Trade-offs / alternatives:
   - A visitor can change the password of a shared account, or write nonsense into tickets. Resetting the demo database fixes both.
-  - The defaults are in the repository. Whoever starts `dev,demo` on a public server has an admin account with a known password; `.env.example` warns about it.
+  - The defaults for agents and customers may be used on a public demo. They are published anyway, and the login examples in Swagger UI work with them.
+  - Whoever starts `dev,demo` on a public server still has an admin account with a known password. The `dev` profile is not for servers.

@@ -267,7 +267,7 @@ What happens on every start with the `demo` profile:
 |---|---|
 | A demo account exists | Nothing: `Demo data is already there`. Restarting never creates anything twice. |
 | There are tickets, but no demo accounts | Nothing, and a `WARN`. A database that somebody works with is left alone. |
-| A password is missing, too weak or used twice | **Refuses to start** and says which one. With `dev` there are defaults; with `prod,demo` you set all three. |
+| A password is missing, too weak or used twice | **Refuses to start** and says which one. With `dev` there are defaults; with `prod,demo` you set all three, and the default of the admin is refused. |
 | Otherwise | Creates everything in one transaction, in about a second, without notifications or emails. |
 
 Good to know:
@@ -406,10 +406,10 @@ cd backend
 
 1. As admin, set a short policy: `PUT /api/v1/sla-policies/MEDIUM` with `{ "firstResponseMinutes": 1, "resolutionMinutes": 2 }`.
 2. Create a ticket, wait a minute and look at its events. Put the policy back to 480 / 4320 afterwards.
-3. `ticket.auto_close_days` is at least 1 day, so make a resolved ticket older in the database. Move all its times: the database refuses a ticket that was answered, resolved or closed before it was created.
+3. `ticket.auto_close_days` is at least 1 day, so make a resolved ticket older in the database. Move all its times, and those of its comments: the database refuses a ticket that was answered, resolved or closed before it was created, and the job leaves a ticket alone when the customer wrote after the solution.
 
    ```powershell
-   docker compose exec postgres psql -U helpdesk -d helpdesk -c "update tickets set created_at = created_at - interval '4 days', first_responded_at = first_responded_at - interval '4 days', resolved_at = resolved_at - interval '4 days' where number = 'HD-1042'"
+   docker compose exec postgres psql -U helpdesk -d helpdesk -c "update tickets set created_at = created_at - interval '4 days', first_responded_at = first_responded_at - interval '4 days', resolved_at = resolved_at - interval '4 days' where number = 'HD-1042'; update ticket_comments set created_at = created_at - interval '4 days' where ticket_id = (select id from tickets where number = 'HD-1042')"
    ```
 
 In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.

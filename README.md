@@ -98,7 +98,7 @@ Dashed boxes are planned. The backend owns every business rule and the whole dat
 
 ## Tests
 
-**More than 1,440 tests, 98 % of the lines and 91 % of the branches covered** (JaCoCo, December 2026). They run on every pull request. Many of them call the real API against a real PostgreSQL in Docker, also for things that are hard to get right: two people changing one ticket at the same moment, a stolen refresh token, a mail server that is down.
+**More than 1,450 tests, 98 % of the lines and 91 % of the branches covered** (JaCoCo, December 2026). They run on every pull request. Many of them call the real API against a real PostgreSQL in Docker, also for things that are hard to get right: two people changing one ticket at the same moment, a stolen refresh token, a mail server that is down.
 
 ```powershell
 cd backend

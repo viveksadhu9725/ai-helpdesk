@@ -36,6 +36,7 @@ sequenceDiagram
   participant Service as TicketService
   participant DB as PostgreSQL
   participant Notifier as TicketNotifier
+  actor Customer
   Agent->>Security: request with access token
   Security->>Security: check signature and expiry
   Security->>Controller: user id
@@ -52,7 +53,7 @@ sequenceDiagram
   Service-->>Agent: 200 with the changed ticket
   Service--)Notifier: after the commit, on another thread
   Notifier->>DB: save notifications
-  Notifier--)Agent: email to the customer, if emails are on
+  Notifier--)Customer: email, if emails are on
 ```
 
 - **Controller:** checks the form of the request and nothing else. Wrong input is a `400` with a list of fields.
@@ -194,7 +195,7 @@ The database checks the rules that must never be broken, even if the Java code h
 | The change itself | in the transaction of the service method | nothing is saved |
 | History (`ticket_events`) | in the same transaction, when Hibernate writes the ticket | nothing is saved, the change included. There is no change without its history |
 | Notifications | after the commit, on another thread | logged, not tried again. The change stays |
-| Emails | after the notification, on the same thread | tried again, then logged. The notification stays |
+| Emails | after the notification is saved, on a thread of their own, so a slow mail server holds up nothing | tried again, then logged. The notification stays |
 | Missed deadlines | every minute | each ticket has its own transaction; the next run tries again |
 | Closing resolved tickets | every hour at :10 | the same |
 | Deleting old refresh tokens | every night | the next night deletes them |

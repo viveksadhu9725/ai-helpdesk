@@ -122,7 +122,8 @@ class TicketWorkflowApiTest {
 
 	@Test
 	void aCustomerReopensOnlyWithinTheWindowFromTheSettings() {
-		Map<String, Object> eightDaysAgo = Map.of("status", "RESOLVED", "resolved_at", ago(Duration.ofDays(8)));
+		Map<String, Object> eightDaysAgo = Map.of("created_at", ago(Duration.ofDays(9)), "status", "RESOLVED",
+				"resolved_at", ago(Duration.ofDays(8)));
 		long id = ticket(eightDaysAgo);
 
 		var tooLate = status(owner, id, "IN_PROGRESS");
@@ -136,7 +137,8 @@ class TicketWorkflowApiTest {
 	@Test
 	void theReopenWindowDoesNotBindStaff() {
 		for (String staff : List.of(agentToken, admin)) {
-			long id = ticket(Map.of("status", "RESOLVED", "resolved_at", ago(Duration.ofDays(100))));
+			long id = ticket(Map.of("created_at", ago(Duration.ofDays(101)), "status", "RESOLVED",
+					"resolved_at", ago(Duration.ofDays(100))));
 
 			ok(status(staff, id, "IN_PROGRESS"));
 		}

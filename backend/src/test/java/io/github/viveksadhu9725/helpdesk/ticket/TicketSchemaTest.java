@@ -3,6 +3,8 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.sql.Timestamp;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,11 +25,13 @@ import io.github.viveksadhu9725.helpdesk.RepositoryTest;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 
 /**
- * Migration V8: ticket numbers and the rules the database enforces on its own, whatever the
+ * Migrations V8 and V15: ticket numbers and the rules the database enforces on its own, whatever the
  * application does. Every test starts from a valid row and changes one column.
  */
 @RepositoryTest
 class TicketSchemaTest {
+
+	private static final Instant CREATED_AT = Instant.parse("2026-12-08T09:30:00Z");
 
 	@Autowired
 	private JdbcTemplate jdbc;
@@ -225,6 +229,26 @@ class TicketSchemaTest {
 		assertCategoryDeleteRefused(categoryId, "tickets_ai_suggested_category_id_fkey");
 	}
 
+	// --- times ---
+
+	@ParameterizedTest
+	@ValueSource(strings = { "first_responded_at", "resolved_at", "closed_at" })
+	void nothingHappensToATicketBeforeItExists(String column) {
+		Timestamp beforeCreation = Timestamp.from(CREATED_AT.minusMillis(1));
+
+		assertRefused(Map.of("created_at", Timestamp.from(CREATED_AT), column, beforeCreation),
+				"tickets_" + column + "_check");
+	}
+
+	/** An admin can close a ticket in the moment it arrives, as far as the clock can tell. */
+	@ParameterizedTest
+	@ValueSource(strings = { "first_responded_at", "resolved_at", "closed_at" })
+	void somethingCanHappenInTheMomentATicketIsCreated(String column) {
+		Timestamp createdAt = Timestamp.from(CREATED_AT);
+
+		assertThat(insert(Map.of("created_at", createdAt, column, createdAt))).isPositive();
+	}
+
 	private void assertCategoryDeleteRefused(long categoryId, String constraint) {
 		assertThatExceptionOfType(DataIntegrityViolationException.class)
 			.isThrownBy(() -> jdbc.update("delete from categories where id = ?", categoryId))
@@ -251,12 +275,13 @@ class TicketSchemaTest {
 		columns.put("title", "Wi-Fi is down");
 		columns.put("description", "No network in the hostel since morning.");
 		columns.put("customer_id", customerId);
+		columns.put("created_at", Timestamp.from(CREATED_AT));
 		columns.putAll(changed);
 		List<Object> values = new ArrayList<>(columns.values());
 		String placeholders = "?, ".repeat(values.size());
 		return jdbc.queryForObject("insert into tickets (" + String.join(", ", columns.keySet())
-				+ ", first_response_due_at, resolution_due_at, created_at, updated_at) values (" + placeholders
-				+ "now(), now(), now(), now()) returning id", Long.class, values.toArray());
+				+ ", first_response_due_at, resolution_due_at, updated_at) values (" + placeholders
+				+ "now(), now(), now()) returning id", Long.class, values.toArray());
 	}
 
 }

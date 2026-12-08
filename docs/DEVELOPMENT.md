@@ -373,10 +373,10 @@ cd backend
 
 1. As admin, set a short policy: `PUT /api/v1/sla-policies/MEDIUM` with `{ "firstResponseMinutes": 1, "resolutionMinutes": 2 }`.
 2. Create a ticket, wait a minute and look at its events. Put the policy back to 480 / 4320 afterwards.
-3. `ticket.auto_close_days` is at least 1 day, so make a resolved ticket older in the database:
+3. `ticket.auto_close_days` is at least 1 day, so make a resolved ticket older in the database. Move all its times: the database refuses a ticket that was answered, resolved or closed before it was created.
 
    ```powershell
-   docker compose exec postgres psql -U helpdesk -d helpdesk -c "update tickets set resolved_at = resolved_at - interval '4 days' where number = 'HD-1042'"
+   docker compose exec postgres psql -U helpdesk -d helpdesk -c "update tickets set created_at = created_at - interval '4 days', first_responded_at = first_responded_at - interval '4 days', resolved_at = resolved_at - interval '4 days' where number = 'HD-1042'"
    ```
 
 In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.

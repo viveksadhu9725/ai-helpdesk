@@ -75,6 +75,11 @@ COPY --from=build /build/extracted/application/ ./
 
 USER helpdesk:helpdesk
 
+# The image is production-ready by default: the prod profile has no development
+# fallbacks, so a container started without a database address stops and says so,
+# instead of quietly trying localhost. Add demo data with "prod,demo".
+ENV SPRING_PROFILES_ACTIVE=prod
+
 # The port inside the container. Spring binds `server.port`, and SERVER_PORT is the
 # environment-variable spelling of that same setting, so changing this one variable
 # moves both the application and the health check below.

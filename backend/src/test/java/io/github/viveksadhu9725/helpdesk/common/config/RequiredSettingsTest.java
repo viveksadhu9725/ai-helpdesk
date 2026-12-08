@@ -1,0 +1,125 @@
+package io.github.viveksadhu9725.helpdesk.common.config;
+
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.event.ApplicationPreparedEvent;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.mock.env.MockEnvironment;
+
+class RequiredSettingsTest {
+
+	private static final String SECRET = "aGVscGRlc2stdGVzdC1vbmx5LXNpZ25pbmcta2V5LTAxMjM0NTY3ODktbmV2ZXI=";
+
+	@Test
+	void acceptsADevelopmentStartWithTheSigningKeyAlone() {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
+		environment.setActiveProfiles("dev");
+
+		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void acceptsADeploymentWithEveryDatabaseSettingAndTheSigningKey() {
+		assertThatCode(() -> RequiredSettings.check(prod())).doesNotThrowAnyException();
+	}
+
+	@Test
+	void refusesToStartWithoutTheSigningKey() {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles("dev");
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("A required setting is missing")
+			.withMessageContaining("JWT_SECRET");
+	}
+
+	@Test
+	void namesEveryMissingSettingAtOnce() {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles("prod");
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("4 required settings are missing")
+			.withMessageContaining("JWT_SECRET")
+			.withMessageContaining("DB_URL")
+			.withMessageContaining("DB_USERNAME")
+			.withMessageContaining("DB_PASSWORD");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "", "   " })
+	void treatsAnEmptySettingAsMissing(String blank) {
+		MockEnvironment environment = prod().withProperty("spring.datasource.password", blank);
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("DB_PASSWORD")
+			.withMessageNotContaining("DB_URL");
+	}
+
+	@Test
+	void treatsAPlaceholderThatCannotBeResolvedAsMissing() {
+		// What application-prod.yml leaves behind when the DB_URL variable is not set.
+		MockEnvironment environment = prod().withProperty("spring.datasource.url", "${DB_URL}");
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("DB_URL");
+	}
+
+	@Test
+	void asksOnlyForTheSigningKeyOutsideADeployment() {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
+		environment.setActiveProfiles("dev", "demo");
+
+		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void checksTheDatabaseSettingsWheneverTheProdProfileIsOn() {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
+		environment.setActiveProfiles("prod", "demo");
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("DB_URL");
+	}
+
+	@Test
+	void saysWhereToSetTheSettingsAndRepeatsNoValue() {
+		MockEnvironment environment = prod().withProperty("spring.datasource.password", "");
+
+		assertThatIllegalStateException().isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("environment variables")
+			.withMessageContaining(".env")
+			.withMessageNotContaining(SECRET)
+			.withMessageNotContaining("jdbc:postgresql://db.example.com:5432/live");
+	}
+
+	@Test
+	void runsWhenTheApplicationIsPrepared() {
+		MockEnvironment environment = new MockEnvironment();
+		environment.setActiveProfiles("dev");
+		ConfigurableApplicationContext context = mock(ConfigurableApplicationContext.class);
+		when(context.getEnvironment()).thenReturn(environment);
+		var event = new ApplicationPreparedEvent(new SpringApplication(), new String[0],
+				context);
+
+		assertThatIllegalStateException().isThrownBy(() -> new RequiredSettings().onApplicationEvent(event))
+			.withMessageContaining("JWT_SECRET");
+	}
+
+	private static MockEnvironment prod() {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET)
+			.withProperty("spring.datasource.url", "jdbc:postgresql://db.example.com:5432/live")
+			.withProperty("spring.datasource.username", "helpdesk")
+			.withProperty("spring.datasource.password", "a-password");
+		environment.setActiveProfiles("prod");
+		return environment;
+	}
+
+}

@@ -62,8 +62,17 @@ spring:
     enabled: true
     locations: classpath:db/migration
 
+  lifecycle:
+    # How long the shutdown below may take. Long enough for the last emails of a request to
+    # go out (two attempts, 2 s and 6 s apart). docker-compose.yml waits longer than this
+    # before it kills the container.
+    timeout-per-shutdown-phase: 25s
+
 server:
   port: 8080
+  # Spring Boot's default, written down because the deployment depends on it: on a stop signal
+  # the server refuses new requests and lets the running ones finish, instead of cutting them off.
+  shutdown: graceful
 
 helpdesk:
   # Access tokens. JWT_SECRET has no default on purpose: without a valid secret (base64,

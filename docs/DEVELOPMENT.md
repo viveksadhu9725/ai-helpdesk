@@ -181,6 +181,7 @@ A profile is a named set of settings. The shared settings are in `application.ym
 | `dev` | `application-dev.yml` | local development: reads the repository `.env`, more detailed logging for the app's own code, refresh cookie without `Secure` (plain http) |
 | `test` | `src/test/resources/application-test.yml` | automated tests (switched on by the tests themselves) |
 | `prod` | `application-prod.yml` | the deployed app: the database settings **must** come from environment variables |
+| `demo` | none, used together with another one | fills an empty database with [demo data](#demo-data): `dev,demo` locally, `prod,demo` for a public demo |
 
 Choose the profile with `-Dspring-boot.run.profiles=dev` (Maven) or the `SPRING_PROFILES_ACTIVE` environment variable.
 
@@ -242,6 +243,38 @@ docker compose exec postgres psql -U helpdesk -d helpdesk -c "DELETE FROM users 
 ```
 
 Resetting the whole database (see [Resetting the database](#resetting-the-database)) has the same effect, but also deletes everything else.
+
+### Demo data
+
+The `demo` profile fills an empty database with two months in the life of the fictional Northbridge Coaching Institute: 1 admin, 3 agents, 15 customers and 84 tickets with comments, internal notes and history. The times count back from the first start, so the lists and reports look current.
+
+```powershell
+docker compose down -v      # deletes all local data, see "Resetting the database"
+docker compose up -d --wait
+cd backend
+.\mvnw.cmd spring-boot:run "-Dspring-boot.run.profiles=dev,demo"
+```
+
+| Role | Email | Password |
+|---|---|---|
+| Customer | `aarav.mehta@northbridge.example`, `sneha.patil@...`, `vikram.chauhan@...` and 12 more | `Demo-customer-2026` |
+| Agent | `kavita.iyer@northbridge.example`, `imran.qureshi@...`, `sandeep.kulkarni@...` | `Demo-agent-2026` |
+| Admin | `meenakshi.raghavan@northbridge.example` | `DEMO_ADMIN_PASSWORD`, see `.env.example` |
+
+What happens on every start with the `demo` profile:
+
+| Situation | What the backend does |
+|---|---|
+| A demo account exists | Nothing: `Demo data is already there`. Restarting never creates anything twice. |
+| There are tickets, but no demo accounts | Nothing, and a `WARN`. A database that somebody works with is left alone. |
+| A password is missing, too weak or used twice | **Refuses to start** and says which one. With `dev` there are defaults; with `prod,demo` you set all three. |
+| Otherwise | Creates everything in one transaction, in about a second, without notifications or emails. |
+
+Good to know:
+
+- Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` before the first start. Your own admin is created first. Afterwards the demo admin counts as an active admin, so no other one is created.
+- The data gets older. After a few days without a reset, open tickets have missed their deadlines and resolved ones have closed themselves, as in real life. Reset the database to start again.
+- People and tickets are in `backend/src/main/resources/demo/`. `DemoTicketsTest` checks every change there.
 
 ### Run the tests
 

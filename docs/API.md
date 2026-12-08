@@ -7,6 +7,80 @@ The backend serves a JSON REST API under `/api/v1`. This file explains how to us
 
 Times are ISO-8601 in UTC.
 
+## Getting started with the API
+
+One ticket from start to end: a customer signs in, creates a ticket and comments on it, and an agent resolves it. It uses two accounts of the demo data, so start the backend with the profiles `dev,demo` on an empty database first (see [Demo data](DEVELOPMENT.md#demo-data)). With your own accounts, change the emails and passwords.
+
+Run the commands one after the other in the same window.
+
+### With curl (bash)
+
+```bash
+API=http://localhost:8080/api/v1
+login() {
+  curl -s $API/auth/login -H 'Content-Type: application/json' \
+    -d "{\"email\": \"$1\", \"password\": \"$2\"}" | sed -E 's/.*"accessToken":"([^"]+)".*/\1/'
+}
+
+# 1. Log in as a customer and as an agent
+CUSTOMER=$(login aarav.mehta@northbridge.example Demo-customer-2026)
+AGENT=$(login kavita.iyer@northbridge.example Demo-agent-2026)
+
+# 2. The customer creates a ticket. Keep its id
+ID=$(curl -s $API/tickets -H "Authorization: Bearer $CUSTOMER" -H 'Content-Type: application/json' \
+  -d '{"title": "Fee receipt not received", "description": "I paid on Monday, but no receipt has come.", "categoryId": 2}' \
+  | sed -E 's/^\{"id":([0-9]+).*/\1/')
+echo "Ticket $ID"
+
+# 3. The customer adds a comment
+curl -s $API/tickets/$ID/comments -H "Authorization: Bearer $CUSTOMER" -H 'Content-Type: application/json' \
+  -d '{"body": "The UPI reference is 4417 2093 5561."}'
+
+# 4. The agent starts to work on it, and resolves it with an answer
+curl -s $API/tickets/$ID/status -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
+  -d '{"status": "IN_PROGRESS"}'
+curl -s $API/tickets/$ID/status -H "Authorization: Bearer $AGENT" -H 'Content-Type: application/json' \
+  -d '{"status": "RESOLVED", "note": "The receipt is in your inbox now."}'
+
+# 5. What happened, step by step
+curl -s $API/tickets/$ID/events -H "Authorization: Bearer $AGENT"
+```
+
+### With PowerShell
+
+```powershell
+$api = "http://localhost:8080/api/v1"
+function Get-Token($email, $password) {
+  $body = @{ email = $email; password = $password } | ConvertTo-Json
+  (Invoke-RestMethod "$api/auth/login" -Method Post -ContentType "application/json" -Body $body).accessToken
+}
+function Send-Json($path, $token, $data) {
+  Invoke-RestMethod "$api/$path" -Method Post -ContentType "application/json" `
+    -Headers @{ Authorization = "Bearer $token" } -Body ($data | ConvertTo-Json)
+}
+
+# 1. Log in as a customer and as an agent
+$customer = Get-Token "aarav.mehta@northbridge.example" "Demo-customer-2026"
+$agent = Get-Token "kavita.iyer@northbridge.example" "Demo-agent-2026"
+
+# 2. The customer creates a ticket
+$ticket = Send-Json "tickets" $customer @{ title = "Fee receipt not received"; description = "I paid on Monday, but no receipt has come."; categoryId = 2 }
+$ticket.number
+
+# 3. The customer adds a comment
+Send-Json "tickets/$($ticket.id)/comments" $customer @{ body = "The UPI reference is 4417 2093 5561." }
+
+# 4. The agent starts to work on it, and resolves it with an answer
+Send-Json "tickets/$($ticket.id)/status" $agent @{ status = "IN_PROGRESS" }
+Send-Json "tickets/$($ticket.id)/status" $agent @{ status = "RESOLVED"; note = "The receipt is in your inbox now." }
+
+# 5. What happened, step by step
+(Invoke-RestMethod "$api/tickets/$($ticket.id)/events" -Headers @{ Authorization = "Bearer $agent" }).content |
+  Format-Table createdAt, type, oldValue, newValue
+```
+
+The same works in Swagger UI: run `POST /auth/login` (the accounts are filled in), copy the `accessToken`, click **Authorize** and paste it.
+
 ## Errors
 
 Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail (`Content-Type: application/problem+json`) with an extra `code` that clients can rely on:

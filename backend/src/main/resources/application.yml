@@ -9,6 +9,13 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/helpdesk}
     username: ${DB_USERNAME:helpdesk}
     password: ${DB_PASSWORD:helpdesk}
+    hikari:
+      data-source-properties:
+        # Seconds without an answer from the database before a query fails. By default the driver
+        # waits forever, so after a dropped connection a job would hang and never run again. Also the
+        # limit for a single statement of a migration.
+        socketTimeout: 300
+        tcpKeepAlive: true
 
   jpa:
     # Flyway owns the schema. Hibernate only checks that entities match the tables.

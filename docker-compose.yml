@@ -1,6 +1,8 @@
-# Local development infrastructure: PostgreSQL (with pgvector) and Mailpit.
-# Start: docker compose up -d   |   Stop: docker compose down
-# See docs/DEVELOPMENT.md for the full guide.
+# Local infrastructure: PostgreSQL (with pgvector) and Mailpit.
+#   docker compose up -d                      database and mail server only (daily development)
+#   docker compose --profile full up --build   the backend container as well
+# Services in the "full" profile are left out unless that profile is named, so the plain
+# command above never builds or starts the backend. See docs/DEVELOPMENT.md for the full guide.
 name: helpdesk
 
 services:
@@ -36,6 +38,61 @@ services:
       timeout: 5s
       retries: 5
       start_period: 5s
+
+  # The backend, built from backend/Dockerfile. Only in the "full" profile.
+  backend:
+    profiles: [full]
+    build:
+      # Only backend/ is sent to the build, and backend/.dockerignore trims it further.
+      context: ./backend
+    image: helpdesk-backend:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        # Waits for pg_isready, not just for a started container: Flyway runs on the first
+        # connection, and a half-started PostgreSQL would fail it.
+        condition: service_healthy
+      mailpit:
+        condition: service_healthy
+    environment:
+      # prod by default (the image's own default); BACKEND_PROFILES=prod,demo fills an empty
+      # database with the demo institute. See docs/DEVELOPMENT.md.
+      SPRING_PROFILES_ACTIVE: ${BACKEND_PROFILES:-prod}
+
+      # Inside the compose network the services reach each other by their service name, so
+      # these two differ from the values in .env, which are for an application running on the
+      # host. Everything else below comes from .env, and nothing is baked into the image.
+      DB_URL: jdbc:postgresql://postgres:5432/${DB_NAME:-helpdesk}
+      MAIL_HOST: mailpit
+
+      DB_USERNAME: ${DB_USERNAME:-helpdesk}
+      DB_PASSWORD: ${DB_PASSWORD:-helpdesk}
+
+      # Secrets have no default on purpose. Empty or missing, and the backend stops at startup
+      # and says which one it needs (see RequiredSettings).
+      JWT_SECRET: ${JWT_SECRET:-}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      JWT_REFRESH_TTL: ${JWT_REFRESH_TTL:-7d}
+
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_AGENT_PASSWORD: ${DEMO_AGENT_PASSWORD:-}
+      DEMO_CUSTOMER_PASSWORD: ${DEMO_CUSTOMER_PASSWORD:-}
+
+      MAIL_ENABLED: ${MAIL_ENABLED:-true}
+      MAIL_PORT: "1025"
+      MAIL_FROM: ${MAIL_FROM:-helpdesk@localhost}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+    ports:
+      - "8080:8080"
+    # Give the application more than the 25 s it may take to finish the requests and emails it
+    # is holding (spring.lifecycle.timeout-per-shutdown-phase), so Docker never has to kill it.
+    stop_grace_period: 40s
+    # 512 MB is what the free hosting plan offers, so the container is held to the same limit
+    # here. The JVM reads this limit and sizes its heap from it (see backend/Dockerfile).
+    mem_limit: 512m
 
 volumes:
   pgdata:

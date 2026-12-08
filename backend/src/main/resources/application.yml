@@ -108,6 +108,13 @@ helpdesk:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
 
+  # Passwords of the demo accounts, for the demo profile only (see DemoProperties). Without them it creates no
+  # demo data and the app doesn't start. Only the dev profile has defaults.
+  demo:
+    admin-password: ${DEMO_ADMIN_PASSWORD:}
+    agent-password: ${DEMO_AGENT_PASSWORD:}
+    customer-password: ${DEMO_CUSTOMER_PASSWORD:}
+
 management:
   endpoints:
     web:

@@ -1,5 +1,6 @@
 package io.github.viveksadhu9725.helpdesk.user;
 
+import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -18,6 +19,8 @@ import jakarta.persistence.LockModeType;
 public interface UserRepository extends JpaRepository<User, Long>, JpaSpecificationExecutor<User> {
 
 	Optional<User> findByEmail(String normalizedEmail);
+
+	List<User> findByEmailIn(Collection<String> normalizedEmails);
 
 	boolean existsByEmail(String normalizedEmail);
 

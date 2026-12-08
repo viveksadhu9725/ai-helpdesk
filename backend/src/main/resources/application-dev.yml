@@ -13,6 +13,12 @@ helpdesk:
   refresh-token:
     # The dev server runs on plain http://localhost, where a Secure cookie would not be sent back.
     cookie-secure: false
+  demo:
+    # For the database on your own computer (profiles dev,demo). Everybody can read these here, so anywhere
+    # else they must be set to something else.
+    admin-password: ${DEMO_ADMIN_PASSWORD:Local-admin-2026}
+    agent-password: ${DEMO_AGENT_PASSWORD:Demo-agent-2026}
+    customer-password: ${DEMO_CUSTOMER_PASSWORD:Demo-customer-2026}
 
 logging:
   level:

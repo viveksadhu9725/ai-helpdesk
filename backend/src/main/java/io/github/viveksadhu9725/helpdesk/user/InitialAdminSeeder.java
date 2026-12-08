@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -16,7 +17,11 @@ import org.springframework.transaction.annotation.Transactional;
  * no way in.
  */
 @Component
+@Order(InitialAdminSeeder.ORDER)
 public class InitialAdminSeeder implements ApplicationRunner {
+
+	/** Before anything else that creates users on startup. */
+	public static final int ORDER = 0;
 
 	static final String ADMIN_FULL_NAME = "Administrator";
 

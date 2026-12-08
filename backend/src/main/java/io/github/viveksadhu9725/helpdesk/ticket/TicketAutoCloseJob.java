@@ -31,7 +31,7 @@ public class TicketAutoCloseJob {
 		this.batch = new TicketBatch("Auto-close job", pageSize, Outcome.CLOSED, Outcome.BUSY);
 	}
 
-	/** @return empty if the previous run is still going on; only tests use it */
+	/** @return what happened, for tests; empty if another run is still going on */
 	@Scheduled(cron = "${helpdesk.jobs.auto-close-cron}", zone = "UTC")
 	Optional<TicketBatch.Summary> run() {
 		int days = settings.getInt(SettingKey.AUTO_CLOSE_DAYS);

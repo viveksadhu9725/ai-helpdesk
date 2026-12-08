@@ -3,6 +3,7 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +11,9 @@ import java.util.Optional;
 import java.util.stream.LongStream;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.transaction.CannotCreateTransactionException;
 
 import io.github.viveksadhu9725.helpdesk.ticket.TicketBatch.Outcome;
@@ -61,6 +65,21 @@ class TicketBatchTest {
 
 		assertThat(handled).containsExactly(1L);
 		assertThat(batch.run(tickets(0), id -> List.of())).as("the next run can start").isPresent();
+	}
+
+	/** Otherwise nobody could see which ticket it is, or how far the run came. */
+	@Test
+	@ExtendWith(OutputCaptureExtension.class)
+	void theLogNamesBusyTicketsAndARunThatStopped(CapturedOutput output) {
+		assertThatIllegalStateException().isThrownBy(() -> batch.run((afterId, limit) -> {
+			if (afterId > 0) {
+				throw new IllegalStateException("the search failed");
+			}
+			return List.of(1L, 7L);
+		}, id -> List.of(id == 7 ? Outcome.BUSY : Outcome.CLOSED)));
+
+		assertThat(output).contains("Test job: somebody is changing the ticket with id 7")
+			.contains("Test job: stopped early. So far: checked 2, closed 1, busy 1, failed 0");
 	}
 
 	@Test

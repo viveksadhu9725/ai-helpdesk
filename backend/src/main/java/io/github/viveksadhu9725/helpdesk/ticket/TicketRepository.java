@@ -72,11 +72,11 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 			order by t.id""")
 	List<Long> findOverdueIds(Instant now, long afterId, Limit limit);
 
-	/** Tickets resolved at {@code resolvedUntil} or before, without a later comment of the customer. */
+	/** Tickets resolved at {@code resolvedUntil} or before, without a later public comment of the customer. */
 	@Query("""
 			select t.id from Ticket t where t.id > :afterId and t.status = RESOLVED and t.resolvedAt <= :resolvedUntil
 			and not exists (select 1 from TicketComment c
-				where c.ticket = t and c.author = t.customer and c.createdAt > t.resolvedAt)
+				where c.ticket = t and c.author = t.customer and c.internal = false and c.createdAt > t.resolvedAt)
 			order by t.id""")
 	List<Long> findForgottenIds(Instant resolvedUntil, long afterId, Limit limit);
 

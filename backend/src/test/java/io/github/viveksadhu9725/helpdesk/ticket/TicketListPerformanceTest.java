@@ -191,7 +191,10 @@ class TicketListPerformanceTest {
 	private String planOf(String query, Object... parameters) {
 		List<Object> values = new ArrayList<>(List.of(parameters));
 		values.addAll(List.of(0, 20));
-		String sql = sqlOf(() -> assertThat(list(query)).hasStatusOk()).stream().filter(statement -> statement.contains("order by")).findFirst().orElseThrow();
+		String sql = sqlOf(() -> assertThat(list(query)).hasStatusOk()).stream()
+			.filter(statement -> statement.contains("order by"))
+			.findFirst()
+			.orElseThrow();
 		return String.join("\n", jdbc.queryForList("explain " + sql, String.class, values.toArray()));
 	}
 

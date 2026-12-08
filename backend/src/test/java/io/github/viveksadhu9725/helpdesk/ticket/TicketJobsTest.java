@@ -197,6 +197,53 @@ class TicketJobsTest {
 		assertThat(summary(breachJob.run())).isEqualTo("checked 1, breached 2, escalated 2, busy 0, failed 0");
 
 		assertThat(tickets.get(agent.getId(), id).priority()).isEqualTo(Priority.HIGH);
+		clock.advance(Duration.ofMinutes(1));
+		assertThat(breachJob.run().orElseThrow().checked()).as("a second run finds nothing").isZero();
+	}
+
+	/** The solution was due after three days. With the higher priority it is one day, which is now. */
+	@Test
+	void aRaisedPriorityCanMakeTheSecondDeadlineMissedAsWell() {
+		long id = create(Priority.MEDIUM);
+		clock.setInstant(minutes(1440));
+
+		assertThat(summary(breachJob.run())).isEqualTo("checked 1, breached 2, escalated 2, busy 0, failed 0");
+
+		assertThat(marks(id)).isEqualTo("true/true");
+		assertThat(events(id, 1)).containsExactly("SLA_BREACHED null FIRST_RESPONSE by system",
+				"ESCALATED null null by system", "PRIORITY_CHANGED MEDIUM HIGH by system",
+				"SLA_BREACHED null RESOLUTION by system", "ESCALATED null null by system",
+				"PRIORITY_CHANGED HIGH URGENT by system");
+	}
+
+	/** Resolved in time, but the solution did not hold. */
+	@Test
+	void aReopenedTicketKeepsItsDueTimesAndCanMissThem() {
+		long id = resolved();
+		clock.setInstant(minutes(4320));
+		move(customer, id, TicketStatus.IN_PROGRESS);
+		assertThat(tickets.get(agent.getId(), id).resolutionDueAt()).isEqualTo(minutes(4320));
+		assertThat(marks(id)).isEqualTo("false/false");
+
+		breachJob.run();
+
+		assertThat(marks(id)).isEqualTo("false/true");
+		move(agent, id, TicketStatus.RESOLVED);
+		move(customer, id, TicketStatus.IN_PROGRESS);
+		assertThat(breachJob.run().orElseThrow().checked()).as("missed only once").isZero();
+	}
+
+	@Test
+	void theSearchesReturnOnePageAtATime(@Autowired SlaBreachService breaches,
+			@Autowired TicketAutoCloseService autoClose) {
+		List<Long> overdue = List.of(create(Priority.MEDIUM), create(Priority.MEDIUM), create(Priority.MEDIUM));
+		List<Long> forgotten = List.of(resolved(), resolved(), resolved());
+		clock.advance(Duration.ofDays(3));
+
+		assertThat(breaches.findOverdue(0, 2)).isEqualTo(overdue.subList(0, 2));
+		assertThat(breaches.findOverdue(overdue.get(1), 2)).isEqualTo(overdue.subList(2, 3));
+		assertThat(autoClose.findForgotten(3, 0, 2)).isEqualTo(forgotten.subList(0, 2));
+		assertThat(autoClose.findForgotten(3, forgotten.get(1), 2)).isEqualTo(forgotten.subList(2, 3));
 	}
 
 	@Test
@@ -238,19 +285,21 @@ class TicketJobsTest {
 			.containsExactly(id);
 	}
 
-	/** Four tickets in pages of two, and the first one can't be saved. */
+	/** Four tickets in pages of two. The last event of the first one can't be saved. */
 	@Test
 	void aTicketThatFailsKeepsItsStateAndDoesNotStopTheOthers() {
-		long broken = create(Priority.URGENT);
+		long broken = create(Priority.MEDIUM);
 		List<Long> others = List.of(create(Priority.URGENT), create(Priority.URGENT), create(Priority.URGENT));
-		breakHistoryOf(broken);
-		clock.setInstant(minutes(30));
+		refuseEvent(broken, TicketEventType.PRIORITY_CHANGED);
+		clock.setInstant(minutes(480));
 
-		assertThat(summary(breachJob.run())).isEqualTo("checked 4, breached 3, escalated 0, busy 0, failed 1");
+		assertThat(summary(breachJob.run())).isEqualTo("checked 4, breached 6, escalated 0, busy 0, failed 1");
 
 		assertThat(marks(broken)).isEqualTo("false/false");
+		assertThat(tickets.get(agent.getId(), broken).priority()).isEqualTo(Priority.MEDIUM);
+		assertThat(tickets.get(agent.getId(), broken).firstResponseDueAt()).isEqualTo(minutes(480));
 		assertThat(events(broken, 1)).isEmpty();
-		assertThat(others).allSatisfy(id -> assertThat(marks(id)).isEqualTo("true/false"));
+		assertThat(others).allSatisfy(id -> assertThat(marks(id)).isEqualTo("true/true"));
 	}
 
 	/** The job only looks at unanswered tickets, so it would never find this one. */
@@ -330,6 +379,19 @@ class TicketJobsTest {
 		assertThat(status(quiet)).as("a comment of the team is no reply").isEqualTo("CLOSED");
 	}
 
+	/** A former customer who works for the team now and makes a note on their own old ticket. */
+	@Test
+	void anInternalNoteIsNoReplyWhoeverWroteIt(@Autowired TicketAutoCloseService autoClose) {
+		long id = resolved();
+		clock.advance(Duration.ofHours(1));
+		jdbc.update("update users set role = 'AGENT' where id = ?", customer.getId());
+		comments.create(customer.getId(), id, new CreateCommentRequest("Router replaced.", true));
+		clock.advance(Duration.ofDays(3));
+
+		assertThat(autoClose.findForgotten(3, 0, 2)).containsExactly(id);
+		assertThat(autoClose.close(id, 3)).containsExactly(Outcome.CLOSED);
+	}
+
 	/** What they wrote before it was resolved has been dealt with. */
 	@Test
 	void anEarlierCommentOfTheCustomerDoesNotCount() {
@@ -356,16 +418,18 @@ class TicketJobsTest {
 		assertThat(status(id)).isEqualTo(status.name());
 	}
 
+	/** The ticket itself is already written when its comment fails. */
 	@Test
-	void aTicketThatCannotBeClosedStaysResolvedWithoutAComment() {
+	void aTicketIsNotClosedWithoutItsComment() {
 		long broken = resolved();
 		List<Long> others = List.of(resolved(), resolved());
-		breakHistoryOf(broken);
+		refuseEvent(broken, TicketEventType.COMMENTED);
 		clock.advance(Duration.ofDays(3));
 
 		assertThat(summary(autoCloseJob.run())).isEqualTo("checked 3, closed 2, busy 0, failed 1");
 
 		assertThat(status(broken)).isEqualTo("RESOLVED");
+		assertThat(events(broken, 4)).isEmpty();
 		assertThat(comments.list(customer.getId(), broken, PageRequest.of(0, 20)).content()).isEmpty();
 		assertThat(others).allSatisfy(id -> assertThat(status(id)).isEqualTo("CLOSED"));
 	}
@@ -422,9 +486,9 @@ class TicketJobsTest {
 		}).orElseThrow();
 	}
 
-	private void breakHistoryOf(long id) {
+	private void refuseEvent(long id, TicketEventType type) {
 		jdbc.execute("alter table ticket_events add constraint broken_on_purpose check (ticket_id <> " + id
-				+ ") not valid");
+				+ " or type <> '" + type + "') not valid");
 	}
 
 	private long create(Priority priority) {

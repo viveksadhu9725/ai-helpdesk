@@ -15,8 +15,10 @@ import org.springframework.transaction.CannotCreateTransactionException;
 
 /**
  * How a job goes through many tickets: page by page, one at a time, and on to the next one when a
- * ticket fails. Only one page of ids is kept in memory. Every job has its own instance, which allows
- * one run at a time.
+ * ticket fails. Only one page of ids is kept in memory.
+ *
+ * <p>Every job has its own instance, which allows one run at a time. Spring never starts a scheduled
+ * method again before it has ended, so this only matters when something else calls the job.
  */
 final class TicketBatch {
 
@@ -88,9 +90,9 @@ final class TicketBatch {
 	 * fails is tried once per run and never blocks the ones after it.
 	 *
 	 * @param action runs in a transaction of its own and returns everything it did
-	 * @return empty if the previous run is still going on
-	 * @throws CannotCreateTransactionException if the database can't be reached. The other tickets would
-	 * fail as well, each after waiting for a connection, so the run ends here.
+	 * @return empty if another run is still going on
+	 * @throws RuntimeException if the search fails or the database can't be reached. The other tickets
+	 * would fail as well, each after waiting for a connection, so the run ends here.
 	 */
 	Optional<Summary> run(Finder finder, LongFunction<List<Outcome>> action) {
 		if (!running.compareAndSet(false, true)) {
@@ -118,24 +120,36 @@ final class TicketBatch {
 		int failed = 0;
 		long lastId = 0;
 		List<Long> page;
-		do {
-			page = finder.find(lastId, pageSize);
-			for (long id : page) {
-				lastId = id;
-				checked++;
-				try {
-					action.apply(id).forEach(outcome -> outcomes.merge(outcome, 1, Integer::sum));
-				}
-				catch (CannotCreateTransactionException ex) {
-					throw ex;
-				}
-				catch (RuntimeException ex) {
-					failed++;
-					log.error("{}: the ticket with id {} failed, the next run tries it again", job, id, ex);
+		try {
+			do {
+				page = finder.find(lastId, pageSize);
+				for (long id : page) {
+					lastId = id;
+					checked++;
+					try {
+						List<Outcome> done = action.apply(id);
+						done.forEach(outcome -> outcomes.merge(outcome, 1, Integer::sum));
+						if (done.contains(Outcome.BUSY)) {
+							log.info("{}: somebody is changing the ticket with id {}, the next run tries it again",
+									job, id);
+						}
+					}
+					catch (CannotCreateTransactionException ex) {
+						throw ex;
+					}
+					catch (RuntimeException ex) {
+						failed++;
+						log.error("{}: the ticket with id {} failed, the next run tries it again", job, id, ex);
+					}
 				}
 			}
+			while (page.size() == pageSize);
 		}
-		while (page.size() == pageSize);
+		catch (RuntimeException ex) {
+			// Without the stack trace: Spring logs the exception of a scheduled method.
+			log.error("{}: stopped early. So far: {}", job, new Summary(checked, outcomes, failed).text());
+			throw ex;
+		}
 		return new Summary(checked, outcomes, failed);
 	}
 

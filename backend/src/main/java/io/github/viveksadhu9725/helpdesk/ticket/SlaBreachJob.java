@@ -24,7 +24,7 @@ public class SlaBreachJob {
 		this.batch = new TicketBatch("SLA breach job", pageSize, Outcome.BREACHED, Outcome.ESCALATED, Outcome.BUSY);
 	}
 
-	/** @return empty if the previous run is still going on; only tests use it */
+	/** @return what happened, for tests; empty if another run is still going on */
 	@Scheduled(cron = "${helpdesk.jobs.sla-breach-cron}", zone = "UTC")
 	Optional<TicketBatch.Summary> run() {
 		return batch.run(breaches::findOverdue, breaches::check);

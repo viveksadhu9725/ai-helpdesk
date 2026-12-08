@@ -27,7 +27,8 @@ public record UpdateTicketRequest(
 		String description,
 
 		@Schema(example = "HIGH", nullable = true,
-				description = "Only agents and admins, until the ticket is CLOSED. Changes the due times.")
+				description = "Only agents and admins, until the ticket is CLOSED. Changes the due times, "
+						+ "unless it is RESOLVED.")
 		Priority priority,
 
 		@Schema(example = "2", nullable = true,

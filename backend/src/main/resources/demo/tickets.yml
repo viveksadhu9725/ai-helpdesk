@@ -690,11 +690,11 @@ tickets:
     when: 1d 19h ago
     category: Facilities
     title: Locker 87 does not open
-    text: The lock of my locker turns, but the door stays shut. My calculator is inside and I need it for the test.
+    text: The lock of my locker turns, but the door stays shut. My notes for tomorrow's test are inside.
     then:
       - { after: 7h, by: sandeep.kulkarni, do: start, text: "The caretaker has a master key and is on the way." }
       - { after: 9h, by: sandeep.kulkarni, do: resolve, text: "It is open and the lock is replaced. Your new key is at the front desk." }
-      - { after: 10h, do: close, text: "Calculator saved" }
+      - { after: 10h, do: close, text: "Notes saved :)" }
 
   - customer: harpreet.kaur
     when: 1d 16h ago

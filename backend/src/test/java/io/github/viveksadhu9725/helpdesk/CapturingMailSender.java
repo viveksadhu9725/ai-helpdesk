@@ -1,9 +1,12 @@
 package io.github.viveksadhu9725.helpdesk;
 
+import java.net.ConnectException;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.eclipse.angus.mail.util.MailConnectException;
+import org.eclipse.angus.mail.util.SocketConnectException;
 import org.springframework.mail.MailSendException;
 import org.springframework.mail.javamail.JavaMailSenderImpl;
 
@@ -22,7 +25,8 @@ public class CapturingMailSender extends JavaMailSenderImpl {
 	protected void doSend(MimeMessage[] messages, Object[] originals) {
 		attempts.incrementAndGet();
 		if (failures.getAndUpdate(left -> Math.max(0, left - 1)) > 0) {
-			throw new MailSendException("The mail server is down");
+			throw new MailSendException("Mail server connection failed", new MailConnectException(
+					new SocketConnectException("Refused", new ConnectException(), "localhost", 1025, 5000)));
 		}
 		sent.addAll(List.of(messages));
 	}

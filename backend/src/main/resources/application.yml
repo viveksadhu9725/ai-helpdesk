@@ -52,9 +52,10 @@ spring:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
     properties:
-      # Milliseconds. By default a thread waits forever for a server that doesn't answer.
+      # Milliseconds. By default a thread waits forever for a server that doesn't answer. Some servers
+      # check an email for a while before they say that they took it, so "timeout" is longer.
       "[mail.smtp.connectiontimeout]": 5000
-      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.timeout]": 30000
       "[mail.smtp.writetimeout]": 5000
 
   flyway:
@@ -95,6 +96,7 @@ helpdesk:
   # them on.
   mail:
     enabled: ${MAIL_ENABLED:false}
+    host: ${MAIL_HOST:localhost}
     from: ${MAIL_FROM:helpdesk@localhost}
     # Where people open the web app. Emails link to it.
     base-url: ${APP_BASE_URL:http://localhost:5173}

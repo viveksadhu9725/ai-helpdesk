@@ -22,7 +22,7 @@ record NotificationEmail(Person recipient, String message, String ticketTitle, l
 			Ticket: %3$s
 			%4$s
 
-			You get this email because you are involved in this ticket. Please don't reply to it: answer in the app.
+			You get this email because this ticket concerns you. Please don't reply to it: answer in the app.
 			""";
 
 	/** The same values, already escaped. */
@@ -35,7 +35,7 @@ record NotificationEmail(Person recipient, String message, String ticketTitle, l
 			<p>Ticket: <strong>%3$s</strong></p>
 			<p><a href="%4$s">Open the ticket</a><br>
 			<span style="color: #6b7280; font-size: 13px;">%4$s</span></p>
-			<p style="color: #6b7280; font-size: 13px;">You get this email because you are involved in this ticket. \
+			<p style="color: #6b7280; font-size: 13px;">You get this email because this ticket concerns you. \
 			Please don't reply to it: answer in the app.</p>
 			</body>
 			</html>

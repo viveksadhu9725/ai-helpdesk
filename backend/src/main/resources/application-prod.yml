@@ -10,6 +10,7 @@ spring:
 
 helpdesk:
   mail:
-    # With MAIL_ENABLED=true both are required: the app doesn't start without them.
+    # With MAIL_ENABLED=true these are required: the app doesn't start without them.
+    host: ${MAIL_HOST:}
     from: ${MAIL_FROM:}
     base-url: ${APP_BASE_URL:}

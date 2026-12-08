@@ -10,20 +10,25 @@ import jakarta.mail.internet.InternetAddress;
 
 /**
  * Settings for emails, bound from {@code helpdesk.mail.*}. Checked at startup when emails are switched
- * on, so nobody gets an email with a broken link. The mail server itself is in {@code spring.mail.*}.
+ * on, so a missing setting doesn't show up only when the first email fails. How to talk to the mail
+ * server is in {@code spring.mail.*}.
  *
  * @param enabled whether emails are sent at all ({@code MAIL_ENABLED})
+ * @param host the mail server ({@code MAIL_HOST}). Only checked here, {@code spring.mail.host} is used.
  * @param from the sender ({@code MAIL_FROM}), for example {@code Helpdesk <help@example.com>}
  * @param baseUrl where people open the app ({@code APP_BASE_URL}), without a slash at the end
- * @param retryDelay how long to wait after the first failed attempt. After the second it is five times
- * as long.
+ * @param retryDelay how long to wait after the first failed attempt. After the second it is three
+ * times as long.
  */
 @ConfigurationProperties("helpdesk.mail")
-record NotificationMailProperties(boolean enabled, String from, String baseUrl, Duration retryDelay) {
+record NotificationMailProperties(boolean enabled, String host, String from, String baseUrl, Duration retryDelay) {
 
 	NotificationMailProperties {
 		baseUrl = baseUrl == null ? "" : baseUrl.strip().replaceAll("/+$", "");
 		if (enabled) {
+			if (host == null || host.isBlank()) {
+				throw new IllegalArgumentException("MAIL_HOST must be the mail server, for example smtp.example.com.");
+			}
 			if (!isWebAddress(baseUrl)) {
 				throw new IllegalArgumentException(
 						"APP_BASE_URL must be the address of the web app, for example https://help.example.com. "
@@ -48,7 +53,16 @@ record NotificationMailProperties(boolean enabled, String from, String baseUrl, 
 
 	private static boolean isSender(String text) {
 		try {
-			return text != null && InternetAddress.parse(text, true).length == 1;
+			if (text == null) {
+				return false;
+			}
+			InternetAddress[] addresses = InternetAddress.parse(text, true);
+			if (addresses.length != 1) {
+				return false;
+			}
+			// parse() accepts a name without a domain, validate() doesn't.
+			addresses[0].validate();
+			return true;
 		}
 		catch (AddressException ex) {
 			return false;

@@ -3,6 +3,8 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -17,9 +19,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
@@ -57,6 +64,7 @@ import jakarta.mail.MessagingException;
 @IntegrationTest
 @Import(TicketNotificationTest.Configuration.class)
 @TestPropertySource(properties = { "helpdesk.mail.enabled=true", "helpdesk.mail.retry-delay=1ms" })
+@ExtendWith(OutputCaptureExtension.class)
 class TicketNotificationTest {
 
 	private static final Instant START = Instant.parse("2026-12-08T09:00:00Z");
@@ -253,6 +261,37 @@ class TicketNotificationTest {
 		assertTold("Asha TEAM_REPLIED: Ravi replied to your ticket " + number(id) + ".");
 	}
 
+	/** "Which room?" needs an answer, so that is what the customer should read first. */
+	@Test
+	void aQuestionOfTheTeamIsAboutTheAnswerItNeeds() {
+		long id = started();
+
+		tickets.changeStatus(agent.getId(), id,
+				new ChangeStatusRequest(TicketStatus.WAITING_ON_CUSTOMER, "Which room?", false));
+
+		assertTold("Asha TICKET_WAITING: Ravi needs your answer on ticket " + number(id) + ".");
+	}
+
+	@Test
+	void closingWithALastWordIsAboutTheClosing() {
+		long id = create();
+
+		tickets.changeStatus(admin.getId(), id, new ChangeStatusRequest(TicketStatus.CLOSED, "A duplicate.", false));
+
+		assertTold("Asha TICKET_CLOSED: Nila closed your ticket " + number(id) + ".");
+	}
+
+	/** A former customer who works for the team now. The old ticket is still theirs. */
+	@Test
+	void aCustomerWhoJoinedTheTeamStillHearsAboutTheirTicket() {
+		long id = assigned();
+		jdbc.update("update users set role = 'AGENT' where id = ?", customer.getId());
+
+		comment(agent, id, false);
+
+		assertTold("Asha TEAM_REPLIED: Ravi replied to your ticket " + number(id) + ".");
+	}
+
 	// --- what the assignee is told ---
 
 	@Test
@@ -264,6 +303,25 @@ class TicketNotificationTest {
 		assertTold("Ravi ASSIGNED_TO_YOU: Nila assigned ticket " + number(id) + " to you.",
 				"Asha AGENT_ASSIGNED: Ravi is now looking after your ticket " + number(id) + ".");
 		assertMailed("Ravi");
+	}
+
+	@Test
+	void aTicketThatMovesToAColleagueIsNewsForThatColleague() {
+		long id = assigned();
+
+		assign(admin, id, colleague);
+
+		assertTold("Meera ASSIGNED_TO_YOU: Nila assigned ticket " + number(id) + " to you.",
+				"Asha AGENT_ASSIGNED: Meera is now looking after your ticket " + number(id) + ".");
+	}
+
+	@Test
+	void anAnswerOfAColleagueIsOnlyForTheCustomer() {
+		long id = assigned();
+
+		comment(colleague, id, false);
+
+		assertTold("Asha TEAM_REPLIED: Meera replied to your ticket " + number(id) + ".");
 	}
 
 	@Test
@@ -389,10 +447,11 @@ class TicketNotificationTest {
 		assertMailed("Nila", "Omar");
 	}
 
-	@Test
-	void anAssigneeWhoCannotHelpAnyMoreCountsAsNobody() {
-		long id = assigned();
-		jdbc.update("update users set active = false where id = ?", agent.getId());
+	@ParameterizedTest
+	@ValueSource(strings = { "active = false", "role = 'CUSTOMER'" })
+	void anAssigneeWhoCannotHelpAnyMoreCountsAsNobody(String change) {
+		assigned();
+		jdbc.update("update users set " + change + " where id = ?", agent.getId());
 		clock.setInstant(START.plus(Duration.ofMinutes(480)));
 
 		breachJob.run();
@@ -423,6 +482,17 @@ class TicketNotificationTest {
 		comment(agent, id, false);
 
 		assertTold("Asha TEAM_REPLIED: Ravi replied to your ticket " + number(id) + ".");
+	}
+
+	/** Here the mark, which nobody "did", comes before the change of the status. */
+	@Test
+	void anAgentIsNotToldAboutTheDeadlineTheirOwnSolutionMissed() {
+		long id = started();
+		clock.setInstant(START.plus(Duration.ofMinutes(4320)));
+
+		move(agent, id, TicketStatus.RESOLVED);
+
+		assertTold("Asha TICKET_RESOLVED: Ravi resolved your ticket " + number(id) + ".");
 	}
 
 	// --- the customer escalates ---
@@ -571,7 +641,7 @@ class TicketNotificationTest {
 
 	@Test
 	@Timeout(60)
-	void aFullQueueLosesTheNotificationButNotTheChange() {
+	void aFullQueueLosesTheNotificationButNotTheChange(CapturedOutput log) {
 		long id = started();
 		CountDownLatch release = block(notificationExecutor);
 		try {
@@ -587,6 +657,7 @@ class TicketNotificationTest {
 		finally {
 			release.countDown();
 		}
+		assertThat(log).contains("Nobody was notified about TicketAction[ticketId=" + id);
 		Awaitility.await().until(() -> notificationExecutor.getQueueSize() == 0);
 		assertTold();
 		assertThat(tickets.get(customer.getId(), id).status()).isEqualTo(TicketStatus.RESOLVED);
@@ -600,6 +671,7 @@ class TicketNotificationTest {
 		comment(agent, id, false);
 		assertTold("Asha TEAM_REPLIED: Ravi replied to your ticket " + number(id) + ".");
 		jdbc.update("update notifications set read_at = now()");
+		clock.advance(Duration.ofMinutes(1));
 
 		transactions.executeWithoutResult(status -> events.publishEvent(actions.published.getFirst()));
 
@@ -608,6 +680,21 @@ class TicketNotificationTest {
 	}
 
 	// --- emails ---
+
+	@Test
+	void anEmailHasTheMessageTheTitleAndALinkButNothingFromTheConversation() throws Exception {
+		long id = assigned();
+
+		comment(agent, id, false);
+
+		assertMailed("Asha");
+		assertThat(mails.sent().getFirst().getSubject()).isEqualTo("Ravi replied to your ticket " + number(id) + ".");
+		ByteArrayOutputStream raw = new ByteArrayOutputStream();
+		mails.sent().getFirst().writeTo(raw);
+		assertThat(raw.toString(StandardCharsets.UTF_8))
+			.contains("Ticket: Wi-Fi is down", "https://help.example.com/tickets/" + id)
+			.doesNotContain("A secret text.");
+	}
 
 	@Test
 	void anEmailIsTriedAgainWhenTheMailServerFails() {

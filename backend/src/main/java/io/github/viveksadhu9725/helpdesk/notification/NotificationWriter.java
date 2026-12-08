@@ -8,6 +8,8 @@ import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -17,10 +19,13 @@ import io.github.viveksadhu9725.helpdesk.ticket.TicketAction;
 
 /**
  * Saves the notifications about something that happened to a ticket. With plain SQL, because it needs
- * only a few columns, and an insert that skips rows that exist already.
+ * only a few columns, and an insert that skips rows that exist already. It also keeps this background
+ * work out of the Hibernate statistics, which some tests use to count the statements of a request.
  */
 @Component
 class NotificationWriter {
+
+	private static final Logger log = LoggerFactory.getLogger(NotificationWriter.class);
 
 	private record TicketRow(String number, String title, long customerId) {
 	}
@@ -44,6 +49,7 @@ class NotificationWriter {
 			.optional()
 			.orElse(null);
 		if (ticket == null) {
+			log.warn("Nobody was notified about {}, because the ticket is gone", action);
 			return List.of();
 		}
 		List<NotificationEmail> emails = new ArrayList<>();

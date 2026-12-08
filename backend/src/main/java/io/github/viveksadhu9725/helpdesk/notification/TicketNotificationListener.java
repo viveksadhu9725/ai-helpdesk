@@ -1,10 +1,8 @@
 package io.github.viveksadhu9725.helpdesk.notification;
 
-import java.util.List;
-
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Async;
+import org.springframework.core.task.TaskRejectedException;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
@@ -12,37 +10,29 @@ import org.springframework.transaction.event.TransactionalEventListener;
 import io.github.viveksadhu9725.helpdesk.ticket.TicketAction;
 
 /**
- * Tells people what happened to a ticket. It runs after the commit and on a thread of its own, so it
- * can't undo a change or keep somebody waiting, and a change that is rolled back is never announced.
- *
- * <p>What fails here is logged and lost: the ticket itself still shows what happened.
+ * Hears what happened to a ticket after the commit, so a change that is rolled back is never announced.
+ * The work itself is done by {@link TicketNotifier} on another thread.
  */
 @Component
 class TicketNotificationListener {
 
 	private static final Logger log = LoggerFactory.getLogger(TicketNotificationListener.class);
 
-	private final NotificationWriter notifications;
+	private final TicketNotifier notifier;
 
-	private final NotificationMailer mailer;
-
-	TicketNotificationListener(NotificationWriter notifications, NotificationMailer mailer) {
-		this.notifications = notifications;
-		this.mailer = mailer;
+	TicketNotificationListener(TicketNotifier notifier) {
+		this.notifier = notifier;
 	}
 
-	@Async(NotificationConfig.NOTIFICATION_EXECUTOR)
 	@TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
-	void tellPeople(TicketAction action) {
-		List<NotificationEmail> emails;
+	void onTicketAction(TicketAction action) {
 		try {
-			emails = notifications.save(action);
+			notifier.tellPeople(action);
 		}
-		catch (RuntimeException ex) {
-			log.error("Nobody was notified about {}", action, ex);
-			return;
+		catch (TaskRejectedException ex) {
+			// Spring would log it too, but without saying which ticket it was.
+			log.error("Nobody was notified about {}, because the queue is full or the app is stopping", action, ex);
 		}
-		emails.forEach(mailer::send);
 	}
 
 }

@@ -3,24 +3,40 @@ package io.github.viveksadhu9725.helpdesk.notification;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockingDetails;
 
+import java.io.IOException;
+import java.net.ServerSocket;
 import java.time.Duration;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.core.task.SyncTaskExecutor;
 import org.springframework.core.task.TaskRejectedException;
 import org.springframework.mail.MailAuthenticationException;
+import org.springframework.mail.MailSendException;
+import org.springframework.mail.javamail.JavaMailSender;
+import org.springframework.mail.javamail.JavaMailSenderImpl;
+import org.springframework.mail.javamail.MimeMessagePreparator;
 
 import io.github.viveksadhu9725.helpdesk.CapturingMailSender;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import jakarta.mail.Message;
+import jakarta.mail.MessagingException;
 import jakarta.mail.Multipart;
 import jakarta.mail.Part;
+import jakarta.mail.Transport;
 import jakarta.mail.internet.MimeMessage;
 
 /** What an email about a ticket looks like, and when it is sent. */
+@ExtendWith(OutputCaptureExtension.class)
 class NotificationMailerTest {
 
 	private static final String LINK = "https://help.example.com/tickets/1042";
@@ -56,10 +72,11 @@ class NotificationMailerTest {
 
 	@Test
 	void textFromUsersIsEscapedInHtml() throws Exception {
-		mailer.send(email("<b>Asha</b>", "</p><script>alert('x')</script><a href=\"https://evil.example\">Login</a>"));
+		mailer.send(email("<b>Asha</b>", "</p><script>alert('x')</script><a href=\"https://evil.example\">Login</a>",
+				"<i>Ravi</i> replied."));
 
 		String html = body(onlyMail(), "text/html");
-		assertThat(html).doesNotContain("<b>", "<script>", "https://evil.example\"");
+		assertThat(html).doesNotContain("<b>", "<script>", "https://evil.example\"", "<i>");
 		assertThat(html).contains("&lt;b&gt;Asha&lt;/b&gt;",
 				"&lt;/p&gt;&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;&lt;a href=&quot;https://evil.example&quot;&gt;");
 		assertThat(body(onlyMail(), "text/plain")).as("plain text needs no escaping").contains("<b>Asha</b>");
@@ -89,21 +106,57 @@ class NotificationMailerTest {
 		assertThat(server.attempts()).isZero();
 	}
 
+	/** Mail servers repeat the address in their answer. The log says who it was by id. */
+	@Test
+	void theLogSaysWhyAnEmailFailedButNotTheAddress(CapturedOutput log) {
+		sendWith(new MailSendException("550 5.1.1 <Asha@Example.com> User unknown",
+				new IllegalStateException("asha@example.com")));
+
+		assertThat(log).contains("Could not send", "id=7", "ticketId=1042", "MailSendException", "User unknown")
+			.doesNotContainIgnoringCase("asha@example.com");
+	}
+
+	@Test
+	void evenABrokenLibraryEndsUpInTheLog(CapturedOutput log) {
+		sendWith(new NoClassDefFoundError("jakarta/mail/Something"));
+
+		assertThat(log).contains("Could not send", "ticketId=1042", "jakarta/mail/Something");
+	}
+
 	/** A wrong password is still wrong two seconds later. */
 	@Test
 	void onlyFailuresThatCanPassAreTriedAgain() {
+		assertThat(sendWith(new MailAuthenticationException("Wrong password"))).isEqualTo(1);
+	}
+
+	/**
+	 * The server may have taken the email and only failed to say so. Trying again could send it twice.
+	 * And an unknown address stays unknown.
+	 */
+	@Test
+	void anEmailThatMayHaveArrivedIsNotSentAgain() {
+		assertThat(sendWith(new MailSendException("Read timed out"))).isEqualTo(1);
+	}
+
+	/** With the real mail sender, because the retry depends on what exactly it throws. */
+	@Test
+	void aServerThatCannotBeReachedIsTriedThreeTimes() throws IOException {
 		int[] attempts = { 0 };
-		CapturingMailSender refusing = new CapturingMailSender() {
+		JavaMailSenderImpl real = new JavaMailSenderImpl() {
 			@Override
-			protected void doSend(MimeMessage[] messages, Object[] originals) {
+			protected Transport connectTransport() throws MessagingException {
 				attempts[0]++;
-				throw new MailAuthenticationException("Wrong password");
+				return super.connectTransport();
 			}
 		};
+		real.setHost("localhost");
+		try (ServerSocket socket = new ServerSocket(0)) {
+			real.setPort(socket.getLocalPort());
+		}
 
-		new NotificationMailer(refusing, new SyncTaskExecutor(), settings(true)).send(email("Asha", "Wi-Fi is down"));
+		new NotificationMailer(real, new SyncTaskExecutor(), settings(true)).send(email("Asha", "Wi-Fi is down"));
 
-		assertThat(attempts[0]).isEqualTo(1);
+		assertThat(attempts[0]).isEqualTo(3);
 	}
 
 	@Test
@@ -131,10 +184,18 @@ class NotificationMailerTest {
 	}
 
 	@ParameterizedTest
-	@ValueSource(strings = { "", "help desk", "@example.com" })
+	@ValueSource(strings = { "", "help desk", "@example.com", "helpdesk", "Helpdesk <help>" })
 	void emailsNeedASender(String from) {
 		assertThatIllegalArgumentException().isThrownBy(() -> settings(true, from, "https://help.example.com"))
 			.withMessageContaining("MAIL_FROM");
+	}
+
+	@Test
+	void emailsNeedAMailServer() {
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> new NotificationMailProperties(true, "", "helpdesk@example.com",
+					"https://help.example.com", Duration.ZERO))
+			.withMessageContaining("MAIL_HOST");
 	}
 
 	@Test
@@ -151,9 +212,21 @@ class NotificationMailerTest {
 
 	// --- helpers ---
 
+	/** @return how often it was tried */
+	private static int sendWith(Throwable failure) {
+		JavaMailSender failing = mock(JavaMailSender.class);
+		doThrow(failure).when(failing).send(any(MimeMessagePreparator.class));
+		new NotificationMailer(failing, new SyncTaskExecutor(), settings(true)).send(email("Asha", "Wi-Fi is down"));
+		return mockingDetails(failing).getInvocations().size();
+	}
+
 	private static NotificationEmail email(String name, String title) {
-		return new NotificationEmail(new Person(7, "asha@example.com", name, Role.CUSTOMER, true),
-				"Ravi replied to your ticket HD-1042.", title, 1042);
+		return email(name, title, "Ravi replied to your ticket HD-1042.");
+	}
+
+	private static NotificationEmail email(String name, String title, String message) {
+		return new NotificationEmail(new Person(7, "asha@example.com", name, Role.CUSTOMER, true), message, title,
+				1042);
 	}
 
 	private static NotificationMailProperties settings(boolean enabled) {
@@ -161,7 +234,7 @@ class NotificationMailerTest {
 	}
 
 	private static NotificationMailProperties settings(boolean enabled, String from, String baseUrl) {
-		return new NotificationMailProperties(enabled, from, baseUrl, Duration.ofMillis(1));
+		return new NotificationMailProperties(enabled, "localhost", from, baseUrl, Duration.ofMillis(1));
 	}
 
 	/** As it would arrive: written to bytes and read again. */

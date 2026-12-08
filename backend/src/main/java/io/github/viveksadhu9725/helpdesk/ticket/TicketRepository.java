@@ -72,13 +72,18 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 			order by t.id""")
 	List<Long> findOverdueIds(Instant now, long afterId, Limit limit);
 
-	/** Tickets resolved at {@code resolvedUntil} or before, without a later public comment of the customer. */
+	/**
+	 * Tickets that were resolved at {@code until} or before. If the customer wrote something after that,
+	 * the team must also have answered it at {@code until} or before.
+	 */
 	@Query("""
-			select t.id from Ticket t where t.id > :afterId and t.status = RESOLVED and t.resolvedAt <= :resolvedUntil
+			select t.id from Ticket t where t.id > :afterId and t.status = RESOLVED and t.resolvedAt <= :until
 			and not exists (select 1 from TicketComment c
-				where c.ticket = t and c.author = t.customer and c.internal = false and c.createdAt > t.resolvedAt)
+				where c.ticket = t and c.author = t.customer and c.internal = false and c.createdAt > t.resolvedAt
+				and not exists (select 1 from TicketComment a where a.ticket = t and a.author <> c.author
+					and a.internal = false and a.id > c.id and a.createdAt <= :until))
 			order by t.id""")
-	List<Long> findForgottenIds(Instant resolvedUntil, long afterId, Limit limit);
+	List<Long> findForgottenIds(Instant until, long afterId, Limit limit);
 
 	@Override
 	@EntityGraph(attributePaths = { "category", "customer", "assignee" })

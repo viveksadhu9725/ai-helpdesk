@@ -484,7 +484,7 @@ A few settings change how the helpdesk behaves without a deploy. Only these keys
 |---|---|---|---|---|
 | `ai.auto_apply_classification` | `BOOLEAN` | `false` | `true` / `false` | Apply the AI's suggested category and priority to new tickets at once, without an agent accepting them |
 | `ticket.auto_close_days` | `INTEGER` | `3` | 1 to 30 | Days after which a resolved ticket [closes by itself](#deadlines-and-automatic-changes) if the customer does not react |
-| `ticket.reopen_window_days` | `INTEGER` | `7` | 1 to 30 | Days after resolution during which the customer can still reopen a ticket. Once it has closed by itself it can't be reopened, so a value above `ticket.auto_close_days` only helps when the customer commented |
+| `ticket.reopen_window_days` | `INTEGER` | `7` | 1 to 30 | Days after resolution during which the customer can still reopen a ticket. Once it has closed by itself it can't be reopened, so a value above `ticket.auto_close_days` only helps when the customer commented in time |
 
 Every endpoint needs an admin (`403` for anyone else, also for reading). A setting looks like this:
 
@@ -772,7 +772,7 @@ Each missed deadline also raises the priority by one level, until `URGENT`. The 
 - `RESOLVED` and `CLOSED` tickets get no new marks.
 - A reopened ticket keeps its due times. If the resolution was due in the meantime, the next check marks it.
 
-**Closing.** Once an hour the application closes tickets that have been `RESOLVED` for `ticket.auto_close_days` days ([settings](#settings-admin-only), 3 by default). It adds a public comment that says why. A ticket stays `RESOLVED` when its customer commented after `resolvedAt`, also if the team answered: it may say "still broken", so somebody has to decide. The customer or an admin closes it, or an agent reopens it.
+**Closing.** Once an hour the application closes tickets that have been `RESOLVED` for `ticket.auto_close_days` days ([settings](#settings-admin-only), 3 by default). It adds a public comment that says why. When the customer commented after `resolvedAt`, the ticket stays `RESOLVED` until the team answers with a public comment: the customer may have written "still broken". The same number of days then counts from that answer.
 
 All of this is in the [history](#events) with `actor: null`.
 
@@ -897,7 +897,7 @@ Response `201 Created` with `Location: /api/v1/tickets/{id}/comments/{commentId}
 
 The first response and the move to `IN_PROGRESS` also raise the ticket's `version`. Read the ticket again before you change it.
 
-A comment on a `RESOLVED` ticket doesn't reopen it. A comment by the customer does keep it from [closing by itself](#deadlines-and-automatic-changes), also a "thank you". To reopen it, the customer [changes the status](#post-apiv1ticketsidstatus), with a note if they like.
+A comment on a `RESOLVED` ticket doesn't reopen it. A comment by the customer keeps it from [closing by itself](#deadlines-and-automatic-changes) until the team has answered, also a "thank you". To reopen it, the customer [changes the status](#post-apiv1ticketsidstatus), with a note if they like.
 
 | Problem | Answer |
 |---|---|

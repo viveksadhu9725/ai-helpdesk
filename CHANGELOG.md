@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Tickets show a `commentCount`, which leaves out internal comments for customers.
 - Ticket history (`GET /api/v1/tickets/{id}/events`): every change of a ticket is recorded with who, when, and the old and new value, in the same transaction as the change. Agents and admins can read it.
 - Missed SLA deadlines are found every minute, marked on the ticket and escalated by one priority level. A late answer between two checks counts too.
-- Resolved tickets close themselves after `ticket.auto_close_days`, with a comment that says why. Tickets whose customer replied after the solution stay open for the team.
+- Resolved tickets close themselves after `ticket.auto_close_days`, with a comment that says why. If the customer replied after the solution, the ticket waits for an answer of the team first.
 - The first status change by an agent or admin is recorded as the first response.
 - Nobody overwrites someone else's change: ticket updates carry the `version` they are based on, and the second of two simultaneous changes gets a `409 CONFLICT`.
 

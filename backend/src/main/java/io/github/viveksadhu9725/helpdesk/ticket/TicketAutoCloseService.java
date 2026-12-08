@@ -16,8 +16,8 @@ import io.github.viveksadhu9725.helpdesk.ticket.TicketBatch.Outcome;
 /**
  * Closes resolved tickets the customer no longer reacts to. Used by {@link TicketAutoCloseJob}.
  *
- * <p>A ticket whose customer wrote something after it was resolved stays as it is. It may say "still
- * broken", so somebody has to read it.
+ * <p>When the customer wrote something after it was resolved, the ticket stays as it is until the team
+ * has answered. It may say "still broken". After the answer the customer gets the same days again.
  */
 @Service
 public class TicketAutoCloseService {
@@ -38,14 +38,14 @@ public class TicketAutoCloseService {
 
 	@Transactional(readOnly = true)
 	List<Long> findForgotten(int days, long afterId, int limit) {
-		return tickets.findForgottenIds(resolvedUntil(days, clock.instant()), afterId, Limit.of(limit));
+		return tickets.findForgottenIds(daysBefore(days, clock.instant()), afterId, Limit.of(limit));
 	}
 
 	/**
 	 * Closes this ticket and tells the customer why, all or nothing. Looks at the ticket again, because
 	 * it may have changed since it was found. The lock keeps new comments out until it is closed.
 	 *
-	 * @param days how long it must have been resolved
+	 * @param days how long the solution and the last answer must have been there
 	 * @return empty if it should no longer be closed
 	 */
 	@Transactional
@@ -55,8 +55,9 @@ public class TicketAutoCloseService {
 			return List.of(Outcome.BUSY);
 		}
 		Instant now = clock.instant();
-		if (ticket.getStatus() != TicketStatus.RESOLVED || ticket.getResolvedAt().isAfter(resolvedUntil(days, now))
-				|| comments.customerRepliedAfter(id, ticket.getResolvedAt())) {
+		Instant until = daysBefore(days, now);
+		if (ticket.getStatus() != TicketStatus.RESOLVED || ticket.getResolvedAt().isAfter(until)
+				|| comments.hasOpenReply(id, until)) {
 			return List.of();
 		}
 		ticket.apply(TicketStateMachine.require(ticket.getStatus(), TicketStatus.CLOSED, TicketActor.SYSTEM), null, now);
@@ -66,14 +67,13 @@ public class TicketAutoCloseService {
 		return List.of(Outcome.CLOSED);
 	}
 
-	private static Instant resolvedUntil(int days, Instant now) {
+	private static Instant daysBefore(int days, Instant now) {
 		return now.minus(Duration.ofDays(days));
 	}
 
 	private static String explanation(int days) {
-		return "This ticket was closed automatically, because there was no reply for " + days
-				+ (days == 1 ? " day" : " days")
-				+ " after it was resolved. If you still need help, please create a new ticket.";
+		return "This ticket was closed automatically, because we have not heard from you for " + days
+				+ (days == 1 ? " day" : " days") + ". If you still need help, please create a new ticket.";
 	}
 
 }

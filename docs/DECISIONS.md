@@ -595,13 +595,13 @@ Template:
 
 - Decision:
   - Once an hour, `RESOLVED` tickets are closed when `resolvedAt` is `ticket.auto_close_days` or more ago. The step goes through the state machine as `SYSTEM`.
-  - A ticket stays open when its customer commented after `resolvedAt`, whatever they wrote.
+  - When the customer commented after `resolvedAt`, whatever they wrote, the ticket is not closed until the team has answered with a public comment. The days then count from that answer. (Changed on the same day: at first such a ticket never closed by itself.)
   - The customer gets a public comment that says why. It has no author and the source `SYSTEM`, so V12 allows comments without an author, but only for that source.
 - Why:
   - A comment doesn't reopen a ticket (D47). Closing over "still broken" would be the worst answer we can give. The lock makes sure: a reply that is being saved during the run is never closed over.
   - A closed ticket can't be reopened, so the customer should know what happened and what to do next. A comment is where they look, and an invented "System" user would show up in user lists and could be given a role.
   - Hourly instead of daily: a ticket that was busy waits an hour, not a day.
-- Trade-offs / alternatives: a "thank you" also keeps a ticket from closing, even after an agent answered it. Then the customer or an admin has to close it. An agent can only reopen and resolve it again, and that counts as a missed deadline if the solution was due in the meantime. Letting the ticket close when the team has the last word would solve most of this; I kept the simple rule for now. A comment that arrives just before an agent clicks "resolve" is older than `resolvedAt`, so it doesn't keep the ticket open, even if the agent had not seen it. With the defaults the customer has 3 days to reopen, not the 7 of `ticket.reopen_window_days`, because the ticket is closed by then.
+- Trade-offs / alternatives: a "thank you" also keeps a ticket from closing until somebody answers it. With my first rule only the customer or an admin could end such a ticket, because agents can't close one. Any public comment of the team counts as an answer, also "we'll look into it"; an agent who sees that the problem is back should reopen the ticket. A comment that arrives just before an agent clicks "resolve" is older than `resolvedAt`, so it doesn't keep the ticket open, even if the agent had not seen it. With the defaults the customer has 3 days to reopen, not the 7 of `ticket.reopen_window_days`, because the ticket is closed by then.
 
 ## D55: One instance, no lock between servers, no extra metrics (2026-12-08, task H-015)
 

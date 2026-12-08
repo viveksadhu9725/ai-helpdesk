@@ -205,8 +205,7 @@ Generate one and paste it into `.env` after `JWT_SECRET=`:
 $b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
-With bash: `openssl rand -base64 64 | tr -d '
-'`. Keep it secret: anyone who has it can create valid tokens for any user. Changing it signs everyone out, because existing tokens stop being accepted. `JWT_ACCESS_TTL` (default `15m`) sets how long a token is valid. Tests use their own fixed test-only key from `application-test.yml`.
+With bash: `openssl rand -base64 64 | tr -d '\r\n'`. Keep it secret: anyone who has it can create valid tokens for any user. Changing it signs everyone out, because existing tokens stop being accepted. `JWT_ACCESS_TTL` (default `15m`) sets how long a token is valid. Tests use their own fixed test-only key from `application-test.yml`.
 
 ### First admin account
 

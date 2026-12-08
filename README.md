@@ -41,7 +41,7 @@ backend\mvnw.cmd -f backend spring-boot:run "-Dspring-boot.run.profiles=dev,demo
 **bash**
 
 ```bash
-export JWT_SECRET=$(openssl rand -base64 64 | tr -d '\n')
+export JWT_SECRET=$(openssl rand -base64 64 | tr -d '\r\n')
 docker compose up -d --wait
 ./backend/mvnw -f backend spring-boot:run -Dspring-boot.run.profiles=dev,demo
 ```

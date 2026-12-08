@@ -26,6 +26,7 @@ import io.github.viveksadhu9725.helpdesk.user.UserAccess;
  * at the first one. Otherwise a ticket that arrives in between would be in some numbers and not in others.
  */
 @Service
+@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 public class ReportService {
 
 	static final String STAFF_ONLY = "Only agents and admins can read reports.";
@@ -51,7 +52,6 @@ public class ReportService {
 	 * @throws ForbiddenException if the caller is a customer
 	 * @throws RequestValidationException if the period ends before it starts, or is too long
 	 */
-	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public ReportSummaryResponse summary(long actorId, Instant from, Instant to) {
 		requireStaff(actorId);
 		ReportPeriod period = ReportPeriod.of(from, to, clock.instant());
@@ -71,7 +71,6 @@ public class ReportService {
 	 * @throws RequestValidationException also if the interval is unknown; everything else is as in
 	 * {@link #summary}
 	 */
-	@Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
 	public ReportTrendResponse trend(long actorId, Instant from, Instant to, String interval) {
 		requireStaff(actorId);
 		ReportPeriod period = ReportPeriod.of(from, to, clock.instant());

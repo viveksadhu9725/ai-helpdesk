@@ -107,6 +107,20 @@ class TicketReportTest {
 		assertThat(summary.sla().firstResponse()).isEqualTo(new BreachRate(0, 0, 0));
 	}
 
+	/** The status change of an admin is saved as a first response (D44), but nobody was helped. */
+	@Test
+	void closingATicketIsNoAnswerToIt() {
+		long id = create();
+		clock.advance(Duration.ofMinutes(5));
+		move(testUsers.create(Role.ADMIN), id, TicketStatus.CLOSED);
+
+		ReportSummaryResponse summary = summaryUntilNow();
+
+		assertThat(summary.tickets()).isEqualTo(new TicketCounts(1, 0, 1, 1, 0));
+		assertThat(summary.firstResponseTime()).isEqualTo(new TimeTaken(0, 0, 0));
+		assertThat(summary.sla().firstResponse()).isEqualTo(new BreachRate(0, 0, 0));
+	}
+
 	/** Only the solution that holds counts, also for the time before it was reopened. */
 	@Test
 	void aReopenedTicketIsNotResolvedAndBackInTheBacklog() {
@@ -128,7 +142,7 @@ class TicketReportTest {
 		assertThat(summaryUntilNow().resolutionTime()).isEqualTo(new TimeTaken(1, 90, 90));
 	}
 
-	/** MEDIUM has 480 minutes for the first response. The customer escalates, then the job raises it again. */
+	/** The customer raises it to HIGH. After 480 minutes both deadlines have passed, and the job raises it to URGENT. */
 	@Test
 	void theCustomersEscalationAndTheSystemsAreCountedApart() {
 		long id = create();

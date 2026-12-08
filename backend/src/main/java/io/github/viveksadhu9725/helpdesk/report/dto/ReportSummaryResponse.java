@@ -93,7 +93,7 @@ public record ReportSummaryResponse(
 
 	public record BreachRate(
 			@Schema(description = "Tickets that have met or missed this deadline. Not those that still have time, nor "
-					+ "those cancelled in time", example = "15")
+					+ "those cancelled in time without an answer", example = "15")
 			long eligible,
 
 			@Schema(example = "4")

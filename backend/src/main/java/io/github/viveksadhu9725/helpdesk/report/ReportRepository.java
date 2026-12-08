@@ -39,6 +39,12 @@ class ReportRepository {
 	/** The statuses in which the team still has work to do. */
 	private static final String ACTIVE = "status in ('OPEN', 'IN_PROGRESS', 'WAITING_ON_CUSTOMER')";
 
+	/**
+	 * An admin who closes an OPEN ticket, for example spam, also gets a first response saved at that same
+	 * moment. Nobody was helped by it, so it doesn't count as an answer here.
+	 */
+	private static final String ANSWERED = "first_responded_at is not null and first_responded_at is distinct from closed_at";
+
 	private final JdbcClient jdbc;
 
 	ReportRepository(JdbcClient jdbc) {
@@ -116,22 +122,22 @@ class ReportRepository {
 	}
 
 	TimeTaken firstResponseTime(ReportPeriod period) {
-		return timeUntil("first_responded_at", period);
+		return timeUntil("first_responded_at", ANSWERED, period);
 	}
 
 	TimeTaken resolutionTime(ReportPeriod period) {
-		return timeUntil("resolved_at", period);
+		return timeUntil("resolved_at", "resolved_at is not null", period);
 	}
 
 	/** From creation to the time in this column, for the tickets where that time lies in the period. */
-	private TimeTaken timeUntil(String column, ReportPeriod period) {
+	private TimeTaken timeUntil(String column, String condition, ReportPeriod period) {
 		return in(period, """
 				select count(*) as tickets,
 				  coalesce(round(avg(minutes), 1), 0) as average,
 				  coalesce(round((percentile_cont(0.5) within group (order by minutes))::numeric, 1), 0) as median
 				from (
 				  select extract(epoch from %1$s - created_at) / 60 as minutes from tickets
-				  where %1$s >= :from and %1$s < :to) as times""".formatted(column))
+				  where %1$s >= :from and %1$s < :to and %2$s) as times""".formatted(column, condition))
 			.query((rs, row) -> new TimeTaken(rs.getLong("tickets"), rs.getDouble("average"), rs.getDouble("median")))
 			.single();
 	}
@@ -143,11 +149,11 @@ class ReportRepository {
 	Sla sla(ReportPeriod period) {
 		return in(period, """
 				select
-				  count(*) filter (where first_responded_at is not null or first_response_breached) as response_eligible,
+				  count(*) filter (where (%s) or first_response_breached) as response_eligible,
 				  count(*) filter (where first_response_breached) as response_breached,
 				  count(*) filter (where resolved_at is not null or resolution_breached) as resolution_eligible,
 				  count(*) filter (where resolution_breached) as resolution_breached
-				from tickets where created_at >= :from and created_at < :to""")
+				from tickets where created_at >= :from and created_at < :to""".formatted(ANSWERED))
 			.query((rs, row) -> new Sla(
 					BreachRate.of(rs.getLong("response_eligible"), rs.getLong("response_breached")),
 					BreachRate.of(rs.getLong("resolution_eligible"), rs.getLong("resolution_breached"))))

@@ -667,6 +667,7 @@ Template:
   - "Resolved" means `resolvedAt` lies in the period. Only the solution that holds counts, because reopening clears that time.
   - Cancelled tickets (closed without a solution) get a number of their own. With it, backlog at the start + created - resolved - cancelled = backlog at the end.
   - A deadline counts for the breach rate when it was met or missed. Tickets that still have time, and tickets cancelled in time, are left out.
+  - Closing an `OPEN` ticket is no answer. D44 saves it as a first response when an admin does it; the reports leave it out, also when the admin adds a note.
   - Response and resolution times have an average and a median (`percentile_cont(0.5)`).
   - Without any data the times and percentages are 0, not null. The count next to them says whether there was something to measure.
   - A ticket counts for the person who has it. The list has all active agents and admins, also those with zeros.
@@ -674,6 +675,7 @@ Template:
   - If the breach rate only looked at resolved tickets, the worst ones, which nobody ever solved, would not be in it. If it looked at all tickets, new ones that still have time would make it look better than it is.
   - Speed by creation date has the opposite problem: last week's slow tickets are not solved yet, so last week would always look fast.
   - One ticket that waits over a holiday can double an average. The median shows what is typical. I show both, because the gap between them says that a few tickets went wrong. `percentile_cont` takes the middle between two values; `percentile_disc` would pick the lower one.
+  - If closing counted as an answer, 40 spam tickets closed within two minutes would turn a breach rate of 50 % (5 of 10) into 10 %. Both times are set in the same moment, so the query can tell them apart.
   - The breach marks decide what was late, not a comparison with the due times, because those change with the priority (D52).
 - Trade-offs / alternatives:
   - A reopened ticket changes the numbers of the past: yesterday's "resolved" goes down by one, and the backlog up. Counting from the history would keep them fixed, but it would praise solutions that didn't work, and tickets from before D49 have no history.

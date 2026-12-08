@@ -1121,25 +1121,25 @@ They add up: backlog at the start + `created` - `resolved` - `cancelled` = `back
 
 **`byStatus`, `byPriority`, `byCategory`** each add up to `created`. All statuses and priorities are always there. The categories are sorted by name: every active one, and inactive ones that have tickets in the period. The last entry is always `Uncategorised`, with `categoryId: null`.
 
-**`firstResponseTime`, `resolutionTime`** count from `createdAt` to `firstRespondedAt` or `resolvedAt`, around the clock, in minutes with one decimal. `count` is the number of tickets behind the two times. If it is 0, both times are 0 as well, which means "nothing to measure", not "at once".
+**`firstResponseTime`, `resolutionTime`** count from `createdAt` to `firstRespondedAt` or `resolvedAt`, around the clock, in minutes with one decimal. `count` is the number of tickets behind the two times. If it is 0, both times are 0 as well, which means "nothing to measure", not "at once". Closing an `OPEN` ticket, which admins do with spam, sets `firstRespondedAt` too, but is no answer here.
 
 - The **median** is the time in the middle: half of the tickets were faster, half slower. With an even number of tickets it lies halfway between the two in the middle.
 - The **average** alone misleads, because one forgotten ticket can move it a lot. In the example twelve answers took between 5 minutes and 3 hours and one took two days. The average is 267.7 minutes, the median 40. A large gap between the two says: look for a few very slow tickets.
 
 **`sla`** looks at both [deadlines](#deadlines-and-automatic-changes) separately.
 
-- `eligible`: the deadline was met or missed. For the first response that means the ticket was answered, or has the mark `firstResponseBreached`. For the resolution: it is resolved or closed after a solution, or has the mark `resolutionBreached`.
-- Not eligible: tickets that still have time, and tickets that were cancelled in time.
-- `breached`: the eligible tickets with the mark. An unanswered ticket counts as soon as its deadline has passed, not only when somebody answers it.
+- `eligible`: the deadline was met or missed. For the first response that means the ticket was answered (closing it is no answer), or has the mark `firstResponseBreached`. For the resolution: it is resolved or closed after a solution, or has the mark `resolutionBreached`.
+- Not eligible: tickets that still have time, and tickets that were cancelled in time. The first response of a cancelled ticket counts if somebody answered before.
+- `breached`: the eligible tickets with the mark. An unanswered ticket counts as soon as it gets its mark, normally within a minute after the deadline, and not only when somebody answers it.
 - `breachedPercent`: `breached` of `eligible`, with one decimal. 0 when nothing is eligible.
 
 For the last few days the percentage can look a little too good: a ticket solved quickly counts at once, one that will be late counts only from its deadline on.
 
-**`escalations`** come from the [events](#events). `byCustomers` are the ones by customers, at most one per ticket. `bySystem` is how often a missed deadline raised a priority; a ticket can count more than once.
+**`escalations`** come from the [events](#events). `byCustomers` are the ones by customers, at most one per ticket. `bySystem` is how often a missed deadline raised a priority; a ticket can count more than once. Tickets from before the history existed have no events, so their escalations are missing.
 
 **`current`**: `active` tickets are `OPEN`, `IN_PROGRESS` or `WAITING_ON_CUSTOMER`. `unassigned` and `breached` (one or both marks) are parts of it.
 
-**`agents`**: every active agent and admin, sorted by name, also without any tickets. A ticket counts for the person who has it now, not for the one who clicked "resolve". Tickets of disabled or former colleagues and tickets that nobody has are in the totals only, so the sum over the list can be lower than `tickets.resolved`. `averageResolutionMinutes` is 0 when `resolved` is 0.
+**`agents`**: every active agent and admin, sorted by name, also without any tickets. A ticket counts for the person who has it now, not for the one who clicked "resolve". Tickets of disabled or former colleagues and tickets that nobody has are in the totals only, so the sums over the list can be lower than `tickets.resolved` and `current.active`. `averageResolutionMinutes` is 0 when `resolved` is 0.
 
 ### GET /api/v1/reports/trend
 

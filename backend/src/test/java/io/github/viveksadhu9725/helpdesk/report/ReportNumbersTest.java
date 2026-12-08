@@ -47,6 +47,8 @@ class ReportNumbersTest {
 	 * <p>On the boundary: 3 was resolved and 6 created exactly at the start, which belongs to the week.
 	 * 9 was closed, 12 resolved, 23 answered and 24 created exactly at the end, which doesn't. 2 and 22
 	 * were created one microsecond before the start and the end.
+	 *
+	 * <p>The customers cancelled 5 and 15. An admin closed 14, which the application also saves as a response.
 	 */
 	private static final String TICKETS = """
 			no | created           | answered | resolved | closed  | status              | priority | category  | assignee | marks
@@ -63,7 +65,7 @@ class ReportNumbersTest {
 			11 | 3 10:00           | 3 10:05  | 3 10:30  | 4 10:30 | CLOSED              | URGENT   | -         | Cara     | -
 			12 | 4 09:00           | 4 09:45  | 9 00:00  | -       | RESOLVED            | LOW      | Technical | Ben      | -
 			13 | 4 10:00           | 4 10:40  | 10 10:00 | 11 9:00 | CLOSED              | HIGH     | Old       | Eve      | R
-			14 | 4 11:00           | -        | -        | 4 11:30 | CLOSED              | LOW      | -         | -        | -
+			14 | 4 11:00           | 4 11:30  | -        | 4 11:30 | CLOSED              | LOW      | -         | -        | -
 			15 | 4 12:00           | -        | -        | 6 12:00 | CLOSED              | HIGH     | Billing   | -        | F
 			16 | 5 08:00           | 5 08:30  | -        | -       | IN_PROGRESS         | MEDIUM   | Technical | Ben      | R
 			17 | 5 09:00           | 5 09:10  | -        | -       | IN_PROGRESS         | HIGH     | Technical | Asha     | R
@@ -117,7 +119,7 @@ class ReportNumbersTest {
 		jdbc.update("update categories set active = false");
 		category("Technical", true);
 		category("Billing", true);
-		category("Empty", true);
+		category("Wi-Fi", true);
 		category("Old", false);
 		category("Old and empty", false);
 		person("customer", Role.CUSTOMER);
@@ -184,17 +186,17 @@ class ReportNumbersTest {
 
 	/**
 	 * Billing 6, 7, 10, 15, 18, 19, 23; Technical 8, 9, 12, 16, 17; Old 13, 21; none 11, 14, 20, 22. Active
-	 * categories are always there, inactive ones only with tickets.
+	 * categories are always there, inactive ones only with tickets. "Uncategorised" is last, not sorted by name.
 	 */
 	@Test
 	void theTicketsCreatedInThePeriodByCategory() {
 		assertThat(summary(WEEK).get("byCategory")).isEqualTo(json("""
 				[ { "categoryId": %d, "name": "Billing", "count": 7 },
-				  { "categoryId": %d, "name": "Empty", "count": 0 },
 				  { "categoryId": %d, "name": "Old", "count": 2 },
 				  { "categoryId": %d, "name": "Technical", "count": 5 },
+				  { "categoryId": %d, "name": "Wi-Fi", "count": 0 },
 				  { "categoryId": null, "name": "Uncategorised", "count": 4 } ]""".formatted(categories.get("Billing"),
-				categories.get("Empty"), categories.get("Old"), categories.get("Technical"))));
+				categories.get("Old"), categories.get("Technical"), categories.get("Wi-Fi"))));
 	}
 
 	/**
@@ -221,7 +223,7 @@ class ReportNumbersTest {
 	/**
 	 * Of the tickets created in the period.
 	 *
-	 * <p>First response: 18 without 14 (cancelled in time), 19 and 22 (still in time) = 15. Missed: 10, 15
+	 * <p>First response: 18 without 14 (closed in time, which is no answer), 19 and 22 (still in time) = 15. Missed: 10, 15
 	 * (cancelled too late), 20, 23 = 4. 4 / 15 = 26.67 %.
 	 *
 	 * <p>Resolution: 6 to 13 are resolved, 16, 17 and 20 are not but have missed it = 11. Missed: 10, 13, 16,
@@ -285,7 +287,7 @@ class ReportNumbersTest {
 				{ "LOW": 0, "MEDIUM": 0, "HIGH": 0, "URGENT": 0 }"""));
 		assertThat(summary.get("byCategory").valueStream().map(category -> category.get("name").asString() + " "
 				+ category.get("count")))
-			.containsExactly("Billing 0", "Empty 0", "Technical 0", "Uncategorised 0");
+			.containsExactly("Billing 0", "Technical 0", "Wi-Fi 0", "Uncategorised 0");
 		JsonNode noTimes = json("""
 				{ "count": 0, "averageMinutes": 0.0, "medianMinutes": 0.0 }""");
 		assertThat(summary.get("firstResponseTime")).isEqualTo(noTimes);
@@ -345,21 +347,34 @@ class ReportNumbersTest {
 	}
 
 	/**
-	 * From Wednesday noon to Tuesday noon. 4 was resolved and 15 created exactly at the start. The backlog
-	 * there is 5: 2, 4, 10, 12, 13.
+	 * From Wednesday noon to Tuesday 10:00. 4 was resolved and 15 created exactly at the start, where the
+	 * backlog is 5: 2, 4, 10, 12, 13. 13 was resolved and 26 created exactly at the end.
 	 */
 	@Test
 	void theFirstAndLastBucketEndWithThePeriod() {
-		JsonNode buckets = trend("from=2026-11-04T12:00:00Z&to=2026-11-10T12:00:00Z&interval=week").get("buckets");
+		JsonNode buckets = trend("from=2026-11-04T12:00:00Z&to=2026-11-10T10:00:00Z&interval=week").get("buckets");
 
 		assertThat(buckets).isEqualTo(json("""
 				[ { "from": "2026-11-04T12:00:00Z", "to": "2026-11-09T00:00:00Z", "created": 9, "resolved": 2,
 				    "cancelled": 1, "backlog": 11 },
-				  { "from": "2026-11-09T00:00:00Z", "to": "2026-11-10T12:00:00Z", "created": 3, "resolved": 3,
+				  { "from": "2026-11-09T00:00:00Z", "to": "2026-11-10T10:00:00Z", "created": 2, "resolved": 2,
 				    "cancelled": 0, "backlog": 11 } ]"""));
 	}
 
-	/** At 22:30 UTC it is already the next day in India. */
+	/**
+	 * 14 was cancelled exactly at the start, 15 exactly at the end. Created: 15 to 20. Resolved: 4, 10.
+	 * Closed: 4, 8, 14. Backlog at the start 6 (2, 4, 10, 12, 13, 14), at the end 9 (2, 12, 13, 15 to 20).
+	 */
+	@Test
+	void cancelledAtTheStartCountsAndAtTheEndDoesNot() {
+		String period = "from=2026-11-04T11:30:00Z&to=2026-11-06T12:00:00Z";
+
+		assertThat(summary(period).get("tickets")).isEqualTo(json("""
+				{ "created": 6, "resolved": 2, "closed": 3, "cancelled": 1, "backlog": 9 }"""));
+		assertThat(buckets(trend(period + "&interval=week"))).containsExactly("2026-11-04T11:30:00Z +6 -2 -1 = 9");
+	}
+
+	/** In India a day starts at 18:30 UTC. */
 	@Test
 	void daysAreUtcDaysWhateverTheTimeZoneOfTheDatabaseConnection() {
 		List<String> expected = buckets(trend(WEEK));
@@ -383,7 +398,7 @@ class ReportNumbersTest {
 	}
 
 	private void category(String name, boolean active) {
-		// The seeded categories keep their names until the rollback.
+		// Names are unique. A seeded category with this name gets another one until the rollback.
 		jdbc.update("update categories set name = 'Seeded ' || id where lower(name) = lower(?)", name);
 		categories.put(name, jdbc.queryForObject("insert into categories (name, active, created_at, updated_at) "
 				+ "values (?, ?, now(), now()) returning id", Long.class, name, active));

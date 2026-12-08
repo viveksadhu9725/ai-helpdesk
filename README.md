@@ -11,7 +11,7 @@ A support-ticket system with SLA workflows and AI built in: RAG replies with cit
 AI Helpdesk is a support-ticket system for one organization, such as a college department, coaching institute, shop or NGO.
 
 - **Customers** raise tickets, follow their status and confirm when they're resolved.
-- **Agents** work a queue and resolve tickets within SLA deadlines.
+- **Agents** work a queue, resolve tickets within SLA deadlines and see reports.
 - **Admins** configure categories, SLA policies, the knowledge base and users, and see reports.
 
 AI helps on both sides. It classifies new tickets, drafts replies from the organization's own documents (with citations), finds duplicates, summarizes long threads, and runs a chat assistant that can look up and create tickets for customers. Its tools are also exposed to any AI agent through an MCP server.

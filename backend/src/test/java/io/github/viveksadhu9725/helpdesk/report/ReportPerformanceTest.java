@@ -117,6 +117,7 @@ class ReportPerformanceTest {
 			logger.detachAppender(events);
 		}
 		return events.list.stream()
+			.filter(event -> event.getThreadName().equals(Thread.currentThread().getName()))
 			.map(ILoggingEvent::getFormattedMessage)
 			.filter(message -> message.startsWith("Executing prepared SQL statement"))
 			.toList();

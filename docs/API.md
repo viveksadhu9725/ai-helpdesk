@@ -1049,3 +1049,123 @@ Emails have the same message, the title of the ticket and a link to it. The link
 curl -s "http://localhost:8080/api/v1/notifications?unread=true" -H "Authorization: Bearer $TOKEN"
 curl -s -X POST http://localhost:8080/api/v1/notifications/read-all -H "Authorization: Bearer $TOKEN"
 ```
+
+## Reports
+
+How the helpdesk is doing, for agents and admins. Customers get `403 FORBIDDEN`. Everything is counted at the moment of the request; nothing is stored.
+
+### The period
+
+Both reports take `from` and `to`, written like the times of the [ticket list](#get-apiv1tickets).
+
+- `from` belongs to the period, `to` doesn't. November is `from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z`, and a ticket from midnight on 1 December counts for December only.
+- Without `to` the period ends now. Without `from` it has 30 days: the UTC day in which it ends, up to that moment, and the 29 days before. So the default is today and the 29 days before.
+- It can have at most 366 days.
+- If it ends in the future, the numbers are those of now.
+
+| Problem | Field and message (`400 VALIDATION_FAILED`) |
+|---|---|
+| The period ends before it starts | `from` "Must not be after to." |
+| `from` is in the future and there is no `to` | `from` "Must not be in the future when to is left out." |
+| More than 366 days | `from` "The period must not be longer than 366 days." |
+| A date without time and time zone | that field, "Must be a date and time with a time zone, for example 2026-12-01T00:00:00Z." |
+| An unknown interval (trend) | `interval` "Must be day or week." |
+| A parameter is repeated | that field, "Must be sent only once." |
+
+### GET /api/v1/reports/summary
+
+```json
+{
+  "from": "2026-11-02T00:00:00Z",
+  "to": "2026-11-09T00:00:00Z",
+  "tickets": { "created": 18, "resolved": 8, "closed": 7, "cancelled": 3, "backlog": 11 },
+  "byStatus": { "OPEN": 3, "IN_PROGRESS": 4, "WAITING_ON_CUSTOMER": 1, "RESOLVED": 3, "CLOSED": 7 },
+  "byPriority": { "LOW": 4, "MEDIUM": 5, "HIGH": 6, "URGENT": 3 },
+  "byCategory": [
+    { "categoryId": 2, "name": "Billing / Fees", "count": 14 },
+    { "categoryId": null, "name": "Uncategorised", "count": 4 }
+  ],
+  "firstResponseTime": { "count": 13, "averageMinutes": 267.7, "medianMinutes": 40.0 },
+  "resolutionTime": { "count": 8, "averageMinutes": 1241.3, "medianMinutes": 540.0 },
+  "sla": {
+    "firstResponse": { "eligible": 15, "breached": 4, "breachedPercent": 26.7 },
+    "resolution": { "eligible": 11, "breached": 5, "breachedPercent": 45.5 }
+  },
+  "escalations": { "byCustomers": 2, "bySystem": 4 },
+  "current": { "active": 11, "unassigned": 4, "breached": 5 },
+  "agents": [
+    { "id": 3, "fullName": "Ravi Kumar", "open": 1, "inProgress": 1, "waitingOnCustomer": 1, "resolved": 4, "averageResolutionMinutes": 975.0 }
+  ]
+}
+```
+
+The parts look at different tickets:
+
+| Part | Which tickets |
+|---|---|
+| `byStatus`, `byPriority`, `byCategory`, `sla` | **created** in the period, as they are now |
+| `tickets`, `firstResponseTime`, `resolutionTime`, `escalations`, `resolved` of an agent | those to which it **happened** in the period, whenever they were created |
+| `current`, and `open`, `inProgress`, `waitingOnCustomer` of an agent | as they are **now**, whatever the period |
+
+**`tickets`**
+
+| Field | Counts |
+|---|---|
+| `created` | `createdAt` is in the period |
+| `resolved` | `resolvedAt` is in the period. Reopening clears `resolvedAt`, so a reopened ticket doesn't count until it is resolved again, and then with the new time |
+| `closed` | `closedAt` is in the period: confirmed by the customer, closed by an admin, closed by itself or cancelled |
+| `cancelled` | the part of `closed` that was never resolved, which means closed while it was `OPEN` |
+| `backlog` | created before `to`, and not resolved or cancelled before `to` |
+
+They add up: backlog at the start + `created` - `resolved` - `cancelled` = `backlog`. A ticket that was reopened counts as backlog for the whole time, also while it was resolved.
+
+**`byStatus`, `byPriority`, `byCategory`** each add up to `created`. All statuses and priorities are always there. The categories are sorted by name: every active one, and inactive ones that have tickets in the period. The last entry is always `Uncategorised`, with `categoryId: null`.
+
+**`firstResponseTime`, `resolutionTime`** count from `createdAt` to `firstRespondedAt` or `resolvedAt`, around the clock, in minutes with one decimal. `count` is the number of tickets behind the two times. If it is 0, both times are 0 as well, which means "nothing to measure", not "at once".
+
+- The **median** is the time in the middle: half of the tickets were faster, half slower. With an even number of tickets it lies halfway between the two in the middle.
+- The **average** alone misleads, because one forgotten ticket can move it a lot. In the example twelve answers took between 5 minutes and 3 hours and one took two days. The average is 267.7 minutes, the median 40. A large gap between the two says: look for a few very slow tickets.
+
+**`sla`** looks at both [deadlines](#deadlines-and-automatic-changes) separately.
+
+- `eligible`: the deadline was met or missed. For the first response that means the ticket was answered, or has the mark `firstResponseBreached`. For the resolution: it is resolved or closed after a solution, or has the mark `resolutionBreached`.
+- Not eligible: tickets that still have time, and tickets that were cancelled in time.
+- `breached`: the eligible tickets with the mark. An unanswered ticket counts as soon as its deadline has passed, not only when somebody answers it.
+- `breachedPercent`: `breached` of `eligible`, with one decimal. 0 when nothing is eligible.
+
+For the last few days the percentage can look a little too good: a ticket solved quickly counts at once, one that will be late counts only from its deadline on.
+
+**`escalations`** come from the [events](#events). `byCustomers` are the ones by customers, at most one per ticket. `bySystem` is how often a missed deadline raised a priority; a ticket can count more than once.
+
+**`current`**: `active` tickets are `OPEN`, `IN_PROGRESS` or `WAITING_ON_CUSTOMER`. `unassigned` and `breached` (one or both marks) are parts of it.
+
+**`agents`**: every active agent and admin, sorted by name, also without any tickets. A ticket counts for the person who has it now, not for the one who clicked "resolve". Tickets of disabled or former colleagues and tickets that nobody has are in the totals only, so the sum over the list can be lower than `tickets.resolved`. `averageResolutionMinutes` is 0 when `resolved` is 0.
+
+### GET /api/v1/reports/trend
+
+What came in and what was finished, for a chart. `interval` is `day` (default) or `week`.
+
+```json
+{
+  "from": "2026-11-02T00:00:00Z",
+  "to": "2026-11-04T00:00:00Z",
+  "interval": "day",
+  "buckets": [
+    { "from": "2026-11-02T00:00:00Z", "to": "2026-11-03T00:00:00Z", "created": 3, "resolved": 3, "cancelled": 0, "backlog": 4 },
+    { "from": "2026-11-03T00:00:00Z", "to": "2026-11-04T00:00:00Z", "created": 3, "resolved": 3, "cancelled": 1, "backlog": 3 }
+  ]
+}
+```
+
+- There is a bucket for every day or week, with zeros when nothing happened.
+- Days start at midnight **UTC**, which is 05:30 in India, and weeks on Monday. There is no option for another time zone yet.
+- The first and the last bucket are cut off at `from` and `to`. So all buckets together give the same `created`, `resolved` and `cancelled` as the summary of the same period, and the last `backlog` is the one of the summary.
+- `backlog` is the number at the end of the bucket.
+- If `from` and `to` are the same moment, `buckets` is empty.
+
+```bash
+# The last 30 days
+curl -s http://localhost:8080/api/v1/reports/summary -H "Authorization: Bearer $TOKEN"
+# November, week by week
+curl -s "http://localhost:8080/api/v1/reports/trend?from=2026-11-01T00:00:00Z&to=2026-12-01T00:00:00Z&interval=week" -H "Authorization: Bearer $TOKEN"
+```

@@ -30,7 +30,7 @@ AI helps on both sides. It classifies new tickets, drafts replies from the organ
 - [x] SLA deadlines per priority: missed ones are marked and escalated automatically, and resolved tickets close themselves after some days
 - [x] In-app and email notifications
 - [x] Audit trail for every ticket
-- [ ] Reports: volume, response and resolution times, breach rate, agent workload
+- [x] Reports: volume, response and resolution times, breach rate, agent workload
 
 ### AI
 - [ ] Automatic category and priority suggestions

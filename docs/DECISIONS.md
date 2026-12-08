@@ -658,3 +658,58 @@ Template:
   - People choose their own names and titles. Without escaping, a title could put its own link into an email from us.
   - If health included the mail server, a hosting platform would restart a working app because of it.
 - Trade-offs / alternatives: a server that says "try again later" gets no second try; such servers often mean minutes, not seconds. Thymeleaf would be nicer for many templates, but for two short texts it is one more dependency.
+
+## D59: What the numbers in the reports mean (2026-12-08, task H-017)
+
+- Context: "how many tickets", "how fast" and "how often too late" can each be counted in several ways, and the answers differ.
+- Decision:
+  - Volumes by status, priority and category, and the breach rate, look at the tickets created in the period. Everything that happened (resolved, closed, first responses, escalations) counts in the period in which it happened.
+  - "Resolved" means `resolvedAt` lies in the period. Only the solution that holds counts, because reopening clears that time.
+  - Cancelled tickets (closed without a solution) get a number of their own. With it, backlog at the start + created - resolved - cancelled = backlog at the end.
+  - A deadline counts for the breach rate when it was met or missed. Tickets that still have time, and tickets cancelled in time, are left out.
+  - Response and resolution times have an average and a median (`percentile_cont(0.5)`).
+  - Without any data the times and percentages are 0, not null. The count next to them says whether there was something to measure.
+  - A ticket counts for the person who has it. The list has all active agents and admins, also those with zeros.
+- Why:
+  - If the breach rate only looked at resolved tickets, the worst ones, which nobody ever solved, would not be in it. If it looked at all tickets, new ones that still have time would make it look better than it is.
+  - Speed by creation date has the opposite problem: last week's slow tickets are not solved yet, so last week would always look fast.
+  - One ticket that waits over a holiday can double an average. The median shows what is typical. I show both, because the gap between them says that a few tickets went wrong. `percentile_cont` takes the middle between two values; `percentile_disc` would pick the lower one.
+  - The breach marks decide what was late, not a comparison with the due times, because those change with the priority (D52).
+- Trade-offs / alternatives:
+  - A reopened ticket changes the numbers of the past: yesterday's "resolved" goes down by one, and the backlog up. Counting from the history would keep them fixed, but it would praise solutions that didn't work, and tickets from before D49 have no history.
+  - The breach rate of the last few days is a little too good, because quick solutions are known earlier than missed deadlines.
+  - An agent who hands over a ticket just before it is solved gets nothing for it.
+  - 0 for an average of nothing is easy for a chart but must not be read as "at once". Null would be stricter.
+
+## D60: Periods include their start but not their end, and days are UTC days (2026-12-08, task H-017)
+
+- Decision:
+  - `from` and `to` are moments with a time zone, as in the ticket list (D37). `from` is included, `to` is not.
+  - Default: today and the 29 days before. At most 366 days.
+  - The trend uses UTC days, and weeks that start on Monday. Its first and last bucket are cut off at the ends of the period.
+- Why:
+  - Two periods next to each other never count a ticket twice and never lose one.
+  - The default starts at midnight. "30 times 24 hours ago" would start the chart with a part of a day, which looks like a dip.
+  - Because the ends are cut off, the buckets add up to the summary of the same period.
+- Trade-offs / alternatives: a day in India starts at 18:30 UTC, so a ticket from the early morning there counts for the day before. The summary can already be asked for local days. For the trend, a later version can take a time zone; `date_trunc` has a parameter for it, and the Java code that builds the buckets would need it too.
+
+## D61: Reports are counted in the database, on one snapshot (2026-12-08, task H-017)
+
+- Decision:
+  - Plain SQL with `JdbcClient`, about one query for each part: 11 for the summary, 2 for the trend, however many tickets or agents there are.
+  - Each report runs in a `REPEATABLE READ` transaction.
+  - The trend counts the backlog once, at the start, and then adds and subtracts what each bucket changed. Java fills the days without tickets.
+  - One new index: escalation events by time.
+- Why:
+  - JPQL has no `percentile_cont`, and Hibernate would add nothing here: nothing is loaded or changed.
+  - By default every query in PostgreSQL sees what was committed until it starts. A ticket that arrives between two queries would be in "created" but not in "by status". `ReportSnapshotTest` stops a report halfway, adds a ticket and checks this; it fails without `REPEATABLE READ`. Nobody has to wait for a report, because reading takes no locks that block changes.
+- Measured in a separate database, for the last 30 days of two years:
+
+  | | 20,000 tickets | 200,000 tickets |
+  |---|---|---|
+  | Main queries together, no new index | 46 ms | 347 ms |
+  | Escalations, without and with the new index | 9 ms, 0.04 ms | 71 ms, 0.1 ms |
+  | Main queries together, with four more indexes on `tickets` | | 26 ms |
+
+  The index on escalations has 0.3 MB for 1.2 million events, and other events don't touch it. The four on `tickets` (resolved, closed, first response, end of work) made an update of 5,000 tickets about 10 % slower. Reports are opened a few times a day and one organization is far from 200,000 tickets, so I left them out.
+- Trade-offs / alternatives: one large query with `GROUPING SETS` would read the tickets fewer times, but I could not explain it as easily. Storing daily totals would be faster still, and they would be wrong after every reopened ticket.

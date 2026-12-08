@@ -55,6 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Resolved tickets close themselves after `ticket.auto_close_days`, with a comment that says why. If the customer replied after the solution, the ticket waits for an answer of the team first.
 - The first status change by an agent or admin is recorded as the first response.
 - Nobody overwrites someone else's change: ticket updates carry the `version` they are based on, and the second of two simultaneous changes gets a `409 CONFLICT`.
+- Notifications: customers and the team are told what happened to their tickets, never about their own actions. `GET /api/v1/notifications` (paged, `unread=true`), `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read` and `POST /api/v1/notifications/read-all`.
+- Emails for the notifications that need attention, as plain text and HTML with a link to the ticket. Switched by `MAIL_ENABLED`; a mail server that is down never affects the action itself.
 
 ### Changed
 - JSON numbers and booleans must be real ones: text such as `"3"`, `"true"` or `""` in their place is a `400` instead of being converted or read as `null`.

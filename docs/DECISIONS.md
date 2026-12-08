@@ -247,7 +247,7 @@ Template:
 - Trade-offs / alternatives:
   - The wrong-current-password answer is a `401`, like a failed login. A client that refreshes and retries on every `401` must treat this endpoint differently; the API docs say so. A `400` or `403` would avoid that, but would not match how a wrong password is answered elsewhere.
   - Access tokens of the ended sessions work until they expire (at most 15 minutes), as in D23.
-  - No email is sent about the change yet; that belongs with notifications.
+  - No email is sent about the change. Notifications (D57) are only about tickets so far.
 
 ## D25: Values of the wrong type are field errors (2026-12-02, task H-009)
 - Context: a JSON body with `"role": "BOSS"` or `"active": "yes"` used to get the general "Request body is missing or is not valid JSON." answer, and a path value like `/sla-policies/CRITICAL` got Spring's own message, which repeats the value that was sent. A client can't tell which field is wrong from either.
@@ -614,3 +614,47 @@ Template:
   - The app runs on one server. With two, both would do the same search, but the row lock and the second check already keep a ticket from being handled twice. What is lost is work, not data.
   - Spring Boot already times every scheduled method (`tasks.scheduled.execution`). Only `health` and `info` are reachable over HTTP, so nobody could read more counters. The numbers that matter, such as how many tickets are late, are in the database, where the reports will use them.
 - Trade-offs / alternatives: with several instances I would add ShedLock, which stores in a table who runs a job at the moment. If the app is down, deadlines are marked after the next start, with that later time in the history.
+
+## D56: Notifications are written after the commit, in the background (2026-12-08, task H-016)
+
+- Decision:
+  - `TicketActionCollector` gathers all changes of one ticket in one transaction into one `TicketAction`. A listener gets it after the commit and hands it to a thread of its own (`@Async`). Emails have a second thread.
+  - `TicketChange` got one new field, `assigneeId`: who has the ticket after the change. It stays inside the `ticket` package. Other packages see only `TicketAction`.
+  - Whatever fails is logged with the ticket and lost. Nothing is thrown back.
+  - The same action twice tells nobody twice. Person, ticket, type and time are unique together in the database, and an email only goes out for a row that was really inserted.
+- Why:
+  - After the commit, a change that is rolled back is never announced. On another thread, a slow or broken mail server can't hold up or undo what a person did.
+  - One action often makes several changes (D50). Resolving a late ticket with a note makes three. One by one they would be three notifications, and the one about the deadline has no actor, so the agent would be told about their own action.
+  - With one thread for both, a slow mail server would also delay what people see in the app.
+- Trade-offs / alternatives:
+  - The queues are in memory, 10,000 places each. When the app stops, they get 10 seconds each; what is left then is lost. An outbox table, written in the same transaction, would lose nothing. It needs a job that empties it and cleans up, which is too much for messages whose content is on the ticket anyway.
+  - A container must get more than 20 seconds to stop, or it is killed before the queues are empty.
+
+## D57: Who is told what, and what is worth an email (2026-12-08, task H-016)
+
+- Decision: the rules are in one class, `NotificationRules`, and as a table in [`API.md`](API.md#who-is-told-what).
+  - One action, at most one notification for each person, the most important one. Never for whoever did it.
+  - An email is for what needs an answer, a decision or a look now: resolved, waiting, a reply, closed by an admin, assigned, escalated, deadline missed, reopened. Started, assigned (for the customer), priority raised, closed by itself and internal notes are only in the app.
+  - Admins hear about every escalation by a customer, but about missed deadlines only when nobody else can act.
+  - Messages have names and the ticket number, no title and no text of a comment.
+- Why:
+  - Too many emails teach people to ignore them. The automatic closing gets none because the email about the solution came before it.
+  - People keep their notifications when they lose access to a ticket, for example an agent who becomes a customer. So a notification must not hold anything they could no longer read. The title is only in the email.
+- Trade-offs / alternatives:
+  - A customer's reply on a ticket that nobody has tells nobody. It is in the queue; telling every agent would be noise.
+  - A late answer on a ticket that nobody has still tells the admins about the missed deadline.
+  - Whoever loses a ticket to a colleague is not told, and a customer gets nothing when the team creates a ticket for them.
+
+## D58: How emails are sent (2026-12-08, task H-016)
+
+- Decision:
+  - Off by default, on in the `dev` profile, where Mailpit catches them. In production `MAIL_ENABLED=true` needs `MAIL_HOST`, `MAIL_FROM` and `APP_BASE_URL`, or the app doesn't start.
+  - Each email is plain text and HTML, from two templates in `NotificationEmail`. Names and titles are escaped for HTML, and line breaks in them become spaces.
+  - Only a failed connection is tried again, after 2 and after 6 more seconds.
+  - The log has the id of the person, and the answer of the mail server with the addresses removed.
+  - The mail server is not part of `/actuator/health`.
+- Why:
+  - Without a connection the email was surely not sent. After any other failure it may have arrived, and a second try could send it twice; or the server refused it and would do so again.
+  - People choose their own names and titles. Without escaping, a title could put its own link into an email from us.
+  - If health included the mail server, a hosting platform would restart a working app because of it.
+- Trade-offs / alternatives: a server that says "try again later" gets no second try; such servers often mean minutes, not seconds. Thymeleaf would be nicer for many templates, but for two short texts it is one more dependency.

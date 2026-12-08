@@ -116,6 +116,22 @@ To connect from a desktop tool (DBeaver, IntelliJ, pgAdmin), use host `localhost
 
 Open http://localhost:8025 in your browser. Every email the backend sends locally lands here instead of reaching a real inbox, so testing never emails real people.
 
+With the `dev` profile emails are on. To see one, create a ticket as a customer and answer it as an agent: a few moments later the customer's email is in Mailpit. [`API.md`](API.md#who-is-told-what) lists what is emailed to whom. Mailpit keeps emails only until its container stops.
+
+| Variable | Meaning | Default |
+|---|---|---|
+| `MAIL_ENABLED` | `false` sends nothing. Notifications in the app still work. | `true` with `dev`, otherwise `false` |
+| `MAIL_HOST`, `MAIL_PORT` | The mail server | `localhost`, `1025` (Mailpit) |
+| `MAIL_FROM` | The sender | `helpdesk@localhost` |
+| `APP_BASE_URL` | The web app. Emails link to it. | `http://localhost:5173` |
+
+At startup the log says whether emails are on or off. If Mailpit is not running, the app works as usual and logs `Could not send ...` for each email. Tests never send emails.
+
+In production there are no defaults for `MAIL_HOST`, `MAIL_FROM` and `APP_BASE_URL`: with `MAIL_ENABLED=true` the app doesn't start without them. Set `MAIL_PORT` too. A real mail server usually also needs Spring's own settings, as environment variables:
+
+- `SPRING_MAIL_USERNAME` and `SPRING_MAIL_PASSWORD`
+- `SPRING_APPLICATION_JSON={"spring.mail.properties":{"mail.smtp.auth":"true","mail.smtp.starttls.enable":"true","mail.smtp.starttls.required":"true"}}`
+
 ## Resetting the database
 
 > ⚠️ **Warning: this deletes all local data** (every table, ticket and user in your local database). It cannot be undone. It only affects your local Docker volume, never a deployed database.

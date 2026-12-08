@@ -217,7 +217,7 @@ class TicketConcurrencyTest {
 	/** The customer is told, so the text is not lost without a word. */
 	@Test
 	void theCustomerRepliesWhileTheJobClosesTheTicket() throws Exception {
-		set("status = 'RESOLVED', resolved_at = now() - interval '4 days'");
+		set("status = 'RESOLVED', created_at = now() - interval '5 days', resolved_at = now() - interval '4 days'");
 
 		Race race = race(job(() -> autoClose.close(ticketId, 3)), comment(customer, "Still broken."));
 

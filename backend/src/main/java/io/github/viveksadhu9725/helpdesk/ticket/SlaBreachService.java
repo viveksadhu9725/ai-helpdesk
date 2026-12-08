@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.BiFunction;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,6 +13,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
+import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
 import io.github.viveksadhu9725.helpdesk.sla.SlaPolicyService;
 import io.github.viveksadhu9725.helpdesk.ticket.TicketBatch.Outcome;
 
@@ -58,14 +60,10 @@ public class SlaBreachService {
 		List<SlaDeadline> missed = new ArrayList<>();
 		List<Outcome> outcomes = new ArrayList<>();
 		for (SlaDeadline deadline : SlaDeadline.values()) {
-			if (!ticket.markIfMissed(deadline, now)) {
-				continue;
-			}
-			missed.add(deadline);
-			outcomes.add(Outcome.BREACHED);
-			Priority raised = ticket.getPriority().oneLevelUp();
-			if (ticket.escalateAfterBreach(raised, slaPolicies.dueTimes(raised, ticket.getCreatedAt()), now)) {
-				outcomes.add(Outcome.ESCALATED);
+			List<Outcome> done = check(ticket, deadline, slaPolicies::dueTimes, now);
+			if (!done.isEmpty()) {
+				missed.add(deadline);
+				outcomes.addAll(done);
 			}
 		}
 		if (!missed.isEmpty()) {
@@ -75,6 +73,22 @@ public class SlaBreachService {
 					ticket.getPriority());
 		}
 		return outcomes;
+	}
+
+	/**
+	 * The rule itself, for one deadline.
+	 *
+	 * @param dueTimes of a priority, counted from a moment
+	 * @return empty if the deadline is not missed, or was marked before
+	 */
+	static List<Outcome> check(Ticket ticket, SlaDeadline deadline,
+			BiFunction<Priority, Instant, SlaDueTimes> dueTimes, Instant now) {
+		if (!ticket.markIfMissed(deadline, now)) {
+			return List.of();
+		}
+		Priority raised = ticket.getPriority().oneLevelUp();
+		return ticket.escalateAfterBreach(raised, dueTimes.apply(raised, ticket.getCreatedAt()), now)
+				? List.of(Outcome.BREACHED, Outcome.ESCALATED) : List.of(Outcome.BREACHED);
 	}
 
 }

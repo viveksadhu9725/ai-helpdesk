@@ -1,0 +1,211 @@
+{
+  "POST /api/v1/auth/login": {
+    "request": {
+      "Customer of the demo data": {
+        "email": "aarav.mehta@northbridge.example",
+        "password": "Demo-customer-2026"
+      },
+      "Agent of the demo data": {
+        "email": "kavita.iyer@northbridge.example",
+        "password": "Demo-agent-2026"
+      }
+    },
+    "200": {
+      "accessToken": "eyJhbGciOiJIUzI1NiJ9.payload.signature",
+      "tokenType": "Bearer",
+      "expiresIn": 900,
+      "user": {
+        "id": 6,
+        "email": "aarav.mehta@northbridge.example",
+        "fullName": "Aarav Mehta",
+        "role": "CUSTOMER",
+        "active": true,
+        "createdAt": "2026-06-13T08:15:00Z",
+        "lastLoginAt": "2026-12-09T09:30:00Z"
+      }
+    },
+    "401": {
+      "title": "Unauthorized",
+      "status": 401,
+      "detail": "Invalid email or password",
+      "code": "UNAUTHORIZED"
+    }
+  },
+  "POST /api/v1/tickets": {
+    "request": {
+      "As a customer": {
+        "title": "Fee receipt not received",
+        "description": "I paid the second instalment by UPI on Monday, but no receipt has come.",
+        "categoryId": 2
+      },
+      "As an agent, for a customer": {
+        "title": "Parking for a visitor with a wheelchair",
+        "description": "Asked by phone: is there a parking space near the entrance on Saturday?",
+        "categoryId": 1,
+        "priority": "LOW",
+        "customerId": 6
+      }
+    },
+    "201": {
+      "id": 1085,
+      "number": "HD-1085",
+      "title": "Fee receipt not received",
+      "description": "I paid the second instalment by UPI on Monday, but no receipt has come.",
+      "status": "OPEN",
+      "priority": "MEDIUM",
+      "category": { "id": 2, "name": "Billing / Fees" },
+      "customer": { "id": 6, "fullName": "Aarav Mehta", "email": "aarav.mehta@northbridge.example" },
+      "assignee": null,
+      "firstResponseDueAt": "2026-12-09T17:30:00Z",
+      "resolutionDueAt": "2026-12-12T09:30:00Z",
+      "firstRespondedAt": null,
+      "resolvedAt": null,
+      "closedAt": null,
+      "firstResponseBreached": false,
+      "resolutionBreached": false,
+      "escalatedAt": null,
+      "escalationReason": null,
+      "commentCount": 0,
+      "createdAt": "2026-12-09T09:30:00Z",
+      "updatedAt": "2026-12-09T09:30:00Z",
+      "version": 0
+    },
+    "400": {
+      "title": "Bad Request",
+      "status": 400,
+      "detail": "Request validation failed.",
+      "code": "VALIDATION_FAILED",
+      "errors": [
+        { "field": "title", "message": "Title must be 5 to 150 characters long." },
+        { "field": "description", "message": "Description is required." }
+      ]
+    }
+  },
+  "GET /api/v1/tickets": {
+    "200": {
+      "content": [
+        {
+          "id": 1078,
+          "number": "HD-1078",
+          "title": "Lost a small gold earring",
+          "description": "I lost a small gold earring today, probably in the library.",
+          "status": "IN_PROGRESS",
+          "priority": "HIGH",
+          "category": { "id": 1, "name": "General" },
+          "customer": { "id": 16, "fullName": "Harpreet Kaur", "email": "harpreet.kaur@northbridge.example" },
+          "assignee": { "id": 3, "fullName": "Kavita Iyer" },
+          "firstResponseDueAt": "2026-12-09T08:30:00Z",
+          "resolutionDueAt": "2026-12-10T06:30:00Z",
+          "firstRespondedAt": "2026-12-09T07:02:00Z",
+          "resolvedAt": null,
+          "closedAt": null,
+          "firstResponseBreached": false,
+          "resolutionBreached": false,
+          "escalatedAt": null,
+          "escalationReason": null,
+          "commentCount": 1,
+          "createdAt": "2026-12-09T06:30:00Z",
+          "updatedAt": "2026-12-09T07:02:00Z",
+          "version": 2
+        }
+      ],
+      "page": 0,
+      "size": 20,
+      "totalElements": 1,
+      "totalPages": 1
+    }
+  },
+  "POST /api/v1/tickets/{id}/status": {
+    "request": {
+      "Resolve it, with a message to the customer": {
+        "status": "RESOLVED",
+        "note": "The receipt is in your inbox now."
+      },
+      "Start working on it": {
+        "status": "IN_PROGRESS"
+      }
+    },
+    "200": {
+      "id": 1085,
+      "number": "HD-1085",
+      "title": "Fee receipt not received",
+      "description": "I paid the second instalment by UPI on Monday, but no receipt has come.",
+      "status": "RESOLVED",
+      "priority": "MEDIUM",
+      "category": { "id": 2, "name": "Billing / Fees" },
+      "customer": { "id": 6, "fullName": "Aarav Mehta", "email": "aarav.mehta@northbridge.example" },
+      "assignee": { "id": 3, "fullName": "Kavita Iyer" },
+      "firstResponseDueAt": "2026-12-09T17:30:00Z",
+      "resolutionDueAt": "2026-12-12T09:30:00Z",
+      "firstRespondedAt": "2026-12-09T09:41:00Z",
+      "resolvedAt": "2026-12-09T10:05:00Z",
+      "closedAt": null,
+      "firstResponseBreached": false,
+      "resolutionBreached": false,
+      "escalatedAt": null,
+      "escalationReason": null,
+      "commentCount": 2,
+      "createdAt": "2026-12-09T09:30:00Z",
+      "updatedAt": "2026-12-09T10:05:00Z",
+      "version": 2
+    },
+    "409": {
+      "title": "Conflict",
+      "status": 409,
+      "detail": "A ticket can't go from CLOSED to IN_PROGRESS. From CLOSED you can't move it.",
+      "code": "INVALID_STATUS_TRANSITION"
+    }
+  },
+  "POST /api/v1/tickets/{ticketId}/comments": {
+    "request": {
+      "Public comment": {
+        "body": "The UPI reference is 4417 2093 5561."
+      },
+      "Internal note (agents and admins)": {
+        "body": "Accounts found the payment under the old email address.",
+        "internal": true
+      }
+    },
+    "201": {
+      "id": 209,
+      "body": "The UPI reference is 4417 2093 5561.",
+      "internal": false,
+      "source": "HUMAN",
+      "author": { "id": 6, "fullName": "Aarav Mehta", "role": "CUSTOMER" },
+      "createdAt": "2026-12-09T09:35:00Z"
+    }
+  },
+  "GET /api/v1/reports/summary": {
+    "200": {
+      "from": "2026-11-10T00:00:00Z",
+      "to": "2026-12-09T09:30:00Z",
+      "tickets": { "created": 62, "resolved": 36, "closed": 32, "cancelled": 2, "backlog": 25 },
+      "byStatus": { "OPEN": 9, "IN_PROGRESS": 11, "WAITING_ON_CUSTOMER": 5, "RESOLVED": 7, "CLOSED": 30 },
+      "byPriority": { "LOW": 5, "MEDIUM": 36, "HIGH": 12, "URGENT": 9 },
+      "byCategory": [
+        { "categoryId": 2, "name": "Billing / Fees", "count": 34 },
+        { "categoryId": 3, "name": "Technical", "count": 23 },
+        { "categoryId": null, "name": "Uncategorised", "count": 5 }
+      ],
+      "firstResponseTime": { "count": 51, "averageMinutes": 201.7, "medianMinutes": 120.0 },
+      "resolutionTime": { "count": 36, "averageMinutes": 1731.5, "medianMinutes": 1350.0 },
+      "sla": {
+        "firstResponse": { "eligible": 53, "breached": 8, "breachedPercent": 15.1 },
+        "resolution": { "eligible": 40, "breached": 9, "breachedPercent": 22.5 }
+      },
+      "escalations": { "byCustomers": 4, "bySystem": 16 },
+      "current": { "active": 25, "unassigned": 7, "breached": 8 },
+      "agents": [
+        {
+          "id": 3,
+          "fullName": "Kavita Iyer",
+          "open": 1,
+          "inProgress": 2,
+          "waitingOnCustomer": 2,
+          "resolved": 11,
+          "averageResolutionMinutes": 2176.8
+        }
+      ]
+    }
+  }
+}

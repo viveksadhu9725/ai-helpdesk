@@ -715,3 +715,43 @@ Template:
 
   The index on escalations has 0.3 MB for 1.2 million events, and other events don't touch it. The four on `tickets` (resolved, closed, first response, end of work) made an update of 5,000 tickets about 10 % slower. Reports are opened a few times a day and one organization is far from 200,000 tickets, so I left them out.
 - Trade-offs / alternatives: one large query with `GROUPING SETS` would read the tickets fewer times, but I could not explain it as easily. Storing daily totals would be faster still, and they would be wrong after every reopened ticket.
+
+## D62: The database refuses impossible ticket times (2026-12-09, task H-018)
+
+- Decision: three check constraints say that a ticket can't be answered, resolved or closed before it was created. The same migration (V15) first repairs old rows, from the ticket's history where there is one, otherwise with the creation time.
+- Why:
+  - The reports showed a negative resolution time. The application was right: I had moved `resolved_at` back by hand to test auto-closing, as my own development guide said, and left `created_at` where it was.
+  - A rule that only the Java code follows doesn't protect against SQL by hand, an import or a future bug. Wrong numbers in a report are hard to notice; a refused update is not.
+  - The history has the real times, so the repair restores them instead of guessing. It only looks at impossible rows: a time that was moved by hand but is still after the creation stays as it is.
+- Trade-offs / alternatives:
+  - The constraints only compare with `created_at`. "Closed after resolved" would be wrong for cancelled tickets, and "answered before resolved" for tickets from before D44.
+  - Adding a check reads the whole table while it is locked. With a few thousand tickets that takes milliseconds; a big table would use `NOT VALID` and `VALIDATE CONSTRAINT`.
+
+## D63: Demo tickets are replayed through the real rules (2026-12-09, task H-018)
+
+- Decision:
+  - `demo/tickets.yml` tells the story of each ticket: who did what, how long after its creation. `PastTicket` plays it with the same `Ticket` methods and the same state machine as the API, at times in the past, and also does what the scheduled jobs would have done.
+  - The result is written with JDBC in four batches, in one transaction.
+  - It exists only in the `demo` profile and runs once: not when a demo account exists, and not when the database already has tickets.
+- Why:
+  - Statuses, missed deadlines, history and comments always fit together, because nobody types them in. A story that breaks a rule fails in a test.
+  - Through the API it would need more than 300 calls, and everything would have happened today. Saving entities with Hibernate would send notifications and emails about things that never happened.
+  - It runs after the seeder of the first admin. The other way round, the demo admin would count as the first admin and the real one would never be created.
+  - Recent tickets are "5 hours ago" and not "at 10:00", so the demo looks the same at any time of the day. A test replays it for every half hour.
+- Trade-offs / alternatives:
+  - The data gets older after the first start. A public demo needs a reset from time to time.
+  - SQL inserts would be shorter, but 84 tickets with 670 history rows can't be kept consistent by hand.
+  - If two instances start at the same moment on an empty database, the second one fails on the unique emails and has to start again. I run one instance.
+
+## D64: Demo passwords: defaults only for local use, and none of them opens the real admin account (2026-12-09, task H-018)
+
+- Decision:
+  - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them, and it refuses the admin's default, because that one is in the public repository.
+  - All three and `ADMIN_PASSWORD` must be different.
+  - Only the customer and agent passwords are meant to be published.
+  - The addresses end with `.example`, which nobody can register, so no email can reach a stranger.
+- Why: visitors should click around without signing up, but an admin can disable accounts and change settings for everybody. If one password were used twice, publishing it for agents would give away the admin as well.
+- Trade-offs / alternatives:
+  - A visitor can change the password of a shared account, or write nonsense into tickets. Resetting the demo database fixes both.
+  - The defaults for agents and customers may be used on a public demo. They are published anyway, and the login examples in Swagger UI work with them.
+  - Whoever starts `dev,demo` on a public server still has an admin account with a known password. The `dev` profile is not for servers.

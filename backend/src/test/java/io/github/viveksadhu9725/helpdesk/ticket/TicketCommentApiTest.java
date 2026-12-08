@@ -198,7 +198,7 @@ class TicketCommentApiTest {
 				new Case(agentToken, Map.of("body", "Public")),
 				new Case(agentToken, Map.of("body", "Internal", "internal", true)))) {
 			long quiet = ticket(Map.of());
-			long busy = ticket(Map.of("first_responded_at", yesterday));
+			long busy = ticket(Map.of("created_at", yesterday, "first_responded_at", yesterday));
 			jdbc.update("update tickets set updated_at = ? where id in (?, ?)", yesterday, quiet, busy);
 
 			JsonNode comment = created(comment(one.token(), busy, one.request()));
@@ -375,7 +375,8 @@ class TicketCommentApiTest {
 
 	@Test
 	void customersExplainWhyTheyReopenOrClose() {
-		long id = ticket(Map.of("status", "RESOLVED", "resolved_at", Timestamp.from(Instant.now())));
+		Timestamp now = Timestamp.from(Instant.now());
+		long id = ticket(Map.of("created_at", now, "status", "RESOLVED", "resolved_at", now));
 
 		assertFieldErrors(status(owner, id, Map.of("status", "CLOSED", "note", "Secret", "internal", true)),
 				"internal");

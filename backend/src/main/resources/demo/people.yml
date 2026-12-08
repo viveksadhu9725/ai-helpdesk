@@ -1,0 +1,27 @@
+# The people of the fictional Northbridge Coaching Institute (see DemoDataSeeder). All of them are invented.
+# The key is also the start of the email address: <key>@northbridge.example. Nobody can own a domain that ends
+# with .example, so no email can ever reach a real person.
+# joined: how many days ago the account was created.
+people:
+  # --- the team ---
+  meenakshi.raghavan: { name: Meenakshi Raghavan, role: ADMIN, joined: 420 }
+  kavita.iyer: { name: Kavita Iyer, role: AGENT, joined: 400 }
+  imran.qureshi: { name: Imran Qureshi, role: AGENT, joined: 310 }
+  sandeep.kulkarni: { name: Sandeep Kulkarni, role: AGENT, joined: 265 }
+
+  # --- students and parents ---
+  aarav.mehta: { name: Aarav Mehta, role: CUSTOMER, joined: 178 }
+  diya.nair: { name: Diya Nair, role: CUSTOMER, joined: 176 }
+  rohan.deshmukh: { name: Rohan Deshmukh, role: CUSTOMER, joined: 175 }
+  sneha.patil: { name: Sneha Patil, role: CUSTOMER, joined: 171 }
+  arjun.reddy: { name: Arjun Reddy, role: CUSTOMER, joined: 168 }
+  fatima.sheikh: { name: Fatima Sheikh, role: CUSTOMER, joined: 160 }
+  karan.malhotra: { name: Karan Malhotra, role: CUSTOMER, joined: 152 }
+  ananya.bose: { name: Ananya Bose, role: CUSTOMER, joined: 149 }
+  vikram.chauhan: { name: Vikram Chauhan, role: CUSTOMER, joined: 147 }
+  priyanka.joshi: { name: Priyanka Joshi, role: CUSTOMER, joined: 140 }
+  harpreet.kaur: { name: Harpreet Kaur, role: CUSTOMER, joined: 131 }
+  nikhil.jain: { name: Nikhil Jain, role: CUSTOMER, joined: 118 }
+  lakshmi.menon: { name: Lakshmi Menon, role: CUSTOMER, joined: 96 }
+  yash.thakur: { name: Yash Thakur, role: CUSTOMER, joined: 81 }
+  ritika.saxena: { name: Ritika Saxena, role: CUSTOMER, joined: 66 }

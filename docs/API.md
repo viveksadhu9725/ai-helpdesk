@@ -772,7 +772,7 @@ Each missed deadline also raises the priority by one level, until `URGENT`. The 
 - `RESOLVED` and `CLOSED` tickets get no new marks.
 - A reopened ticket keeps its due times. If the resolution was due in the meantime, the next check marks it.
 
-**Closing.** Once an hour the application closes tickets that have been `RESOLVED` for `ticket.auto_close_days` days ([settings](#settings-admin-only), 3 by default). It adds a public comment that says why. A ticket stays `RESOLVED` when its customer commented after `resolvedAt`: it may say "still broken", so somebody has to read it. Confirm, reopen or resolve it again from there.
+**Closing.** Once an hour the application closes tickets that have been `RESOLVED` for `ticket.auto_close_days` days ([settings](#settings-admin-only), 3 by default). It adds a public comment that says why. A ticket stays `RESOLVED` when its customer commented after `resolvedAt`, also if the team answered: it may say "still broken", so somebody has to decide. The customer or an admin closes it, or an agent reopens it.
 
 All of this is in the [history](#events) with `actor: null`.
 
@@ -897,7 +897,7 @@ Response `201 Created` with `Location: /api/v1/tickets/{id}/comments/{commentId}
 
 The first response and the move to `IN_PROGRESS` also raise the ticket's `version`. Read the ticket again before you change it.
 
-A comment on a `RESOLVED` ticket doesn't reopen it, so a "thank you" does no harm. To reopen it, the customer [changes the status](#post-apiv1ticketsidstatus), with a note if they like.
+A comment on a `RESOLVED` ticket doesn't reopen it. A comment by the customer does keep it from [closing by itself](#deadlines-and-automatic-changes), also a "thank you". To reopen it, the customer [changes the status](#post-apiv1ticketsidstatus), with a note if they like.
 
 | Problem | Answer |
 |---|---|

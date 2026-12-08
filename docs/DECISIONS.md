@@ -443,7 +443,7 @@ Template:
 - Decision:
   - Changing the priority or escalating counts both due times again from `createdAt`, with the SLA policy as it is now.
   - Each breach mark is looked at separately. It is removed only if its own new due time is later than now. Exactly now or earlier keeps it.
-  - These requests never set a mark. The job that looks for missed deadlines will do that.
+  - These requests never set a mark. The job that looks for missed deadlines does that (D52). Since H-015 `RESOLVED` tickets keep their due times and marks (D53).
   - Escalation works once per ticket, only for its customer, and not for `RESOLVED` or `CLOSED` tickets. An `URGENT` ticket can be escalated too: priority and due times stay, but the team sees the reason. Counting again could even move the deadline back if the policy was relaxed in the meantime.
 - Why: counting from `createdAt` means nobody gains time by changing the priority back and forth. A mark for a deadline that is now in the future would be wrong, and a mark for one that has passed is still true.
 - Trade-offs / alternatives: after an escalation a due time can already be in the past. That is honest: an urgent ticket from yesterday is late. A first response that came after the old deadline but before the new one keeps its mark if the new deadline has passed as well.
@@ -572,6 +572,8 @@ Template:
 - Trade-offs / alternatives:
   - A mark can come up to a minute late. An agent whose request hits the same moment as the job gets a `409` and tries again (D43).
   - A reopened ticket keeps its due times, so it can be marked right after it is reopened, even if the first solution was in time. The clock runs from creation to a solution that holds. Stopping it while a ticket is resolved would be fairer and needs a second set of times.
+  - An agent who lowers the priority after a missed deadline, but before the next run, gives the ticket a new deadline. The old one then leaves no event.
+  - Tickets that were answered or finished late before this task get no mark. There is no real data yet, so I didn't correct old rows.
   - I first added indexes on the two due times. With 200,000 tickets PostgreSQL ignored them and read the whole table, about 106 to 136 ms. One small index on the ids of active tickets brings it to about 3 ms.
 
 ## D53: A missed deadline raises the priority, apart from the customer's escalation (2026-12-08, task H-015)
@@ -599,12 +601,13 @@ Template:
   - A comment doesn't reopen a ticket (D47). Closing over "still broken" would be the worst answer we can give. The lock makes sure: a reply that is being saved during the run is never closed over.
   - A closed ticket can't be reopened, so the customer should know what happened and what to do next. A comment is where they look, and an invented "System" user would show up in user lists and could be given a role.
   - Hourly instead of daily: a ticket that was busy waits an hour, not a day.
-- Trade-offs / alternatives: a "thank you" also keeps a ticket from closing. An agent has to resolve it again, which takes a reopen first, or an admin closes it. Reading the text to tell the two apart is a job for later. With the defaults the customer has 3 days to reopen, not the 7 of `ticket.reopen_window_days`, because the ticket is closed by then.
+- Trade-offs / alternatives: a "thank you" also keeps a ticket from closing, even after an agent answered it. Then the customer or an admin has to close it. An agent can only reopen and resolve it again, and that counts as a missed deadline if the solution was due in the meantime. Letting the ticket close when the team has the last word would solve most of this; I kept the simple rule for now. A comment that arrives just before an agent clicks "resolve" is older than `resolvedAt`, so it doesn't keep the ticket open, even if the agent had not seen it. With the defaults the customer has 3 days to reopen, not the 7 of `ticket.reopen_window_days`, because the ticket is closed by then.
 
 ## D55: One instance, no lock between servers, no extra metrics (2026-12-08, task H-015)
 
 - Decision:
-  - The jobs assume one running instance. There is no distributed lock. On one instance a second run of the same job doesn't start while the first one is running.
+  - The jobs assume one running instance. There is no distributed lock. On one instance Spring starts a scheduled method again only after it has ended. A flag in `TicketBatch` does the same for a run that is started in another way.
+  - A query that gets no answer for 5 minutes fails (`socketTimeout`). The driver would wait forever, and a job that hangs never starts again.
   - Every run writes a summary line to the log: at `INFO` when it found something, at `DEBUG` when not.
   - No counters of my own in Micrometer.
 - Why:

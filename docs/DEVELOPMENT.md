@@ -346,7 +346,7 @@ The jobs run on threads named `job-1`, `job-2` and so on. The two ticket jobs en
 [job-1] TicketBatch : SLA breach job: checked 3, breached 3, escalated 2, busy 0, failed 0, 48 ms
 ```
 
-`busy` are tickets somebody was changing at that moment, and `failed` are tickets with an error, which is logged above. The next run tries both again. A run that finds nothing logs its line at `DEBUG`, which the `dev` profile shows. `helpdesk.jobs.page-size` (100) is how many ticket ids a job loads at once.
+`busy` are tickets somebody was changing at that moment, and `failed` are tickets with an error. Both are logged above with their id, and the next run tries them again. A run that finds nothing logs its line at `DEBUG`, which the `dev` profile shows. `helpdesk.jobs.page-size` (100) is how many ticket ids a job loads at once.
 
 **Trying them locally.** Start the backend with shorter schedules:
 

@@ -225,7 +225,7 @@ class TicketAuditGuardTest {
 		ReflectionTestUtils.setField(ticket, "id", 1001L);
 
 		assertThat(ticket.takeChanges())
-			.containsExactly(new TicketChange(1001L, CREATED, 20L, Role.AGENT, null, "OPEN", CREATED_AT));
+			.containsExactly(new TicketChange(1001L, CREATED, 20L, Role.AGENT, null, "OPEN", CREATED_AT, null));
 		assertThat(ticket.takeChanges()).as("each change is handed over once").isEmpty();
 	}
 

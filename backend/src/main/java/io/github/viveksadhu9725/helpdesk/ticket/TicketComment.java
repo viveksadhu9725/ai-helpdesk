@@ -91,8 +91,9 @@ public class TicketComment implements TicketChangeSource {
 	/** Called once, after the insert: a comment is never updated. */
 	@Override
 	public List<TicketChange> takeChanges() {
-		return List.of(TicketChange.of(ticket.getId(), TicketEventType.COMMENTED, author, null,
-				internal ? "INTERNAL" : "PUBLIC", createdAt));
+		return List.of(TicketChange
+			.of(TicketEventType.COMMENTED, author, null, internal ? TicketChange.INTERNAL : TicketChange.PUBLIC, createdAt)
+			.on(ticket));
 	}
 
 	public Long getId() {

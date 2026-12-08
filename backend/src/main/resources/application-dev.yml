@@ -7,6 +7,9 @@ spring:
     import: optional:file:../.env[.properties]
 
 helpdesk:
+  mail:
+    # Mailpit catches them, so nobody gets a real email.
+    enabled: ${MAIL_ENABLED:true}
   refresh-token:
     # The dev server runs on plain http://localhost, where a Secure cookie would not be sent back.
     cookie-secure: false

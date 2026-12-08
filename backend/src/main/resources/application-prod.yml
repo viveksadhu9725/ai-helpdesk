@@ -7,3 +7,10 @@ spring:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+
+helpdesk:
+  mail:
+    # With MAIL_ENABLED=true these are required: the app doesn't start without them.
+    host: ${MAIL_HOST:}
+    from: ${MAIL_FROM:}
+    base-url: ${APP_BASE_URL:}

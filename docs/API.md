@@ -974,3 +974,78 @@ Events never contain the text of a ticket or a comment. Tickets from before this
 ```bash
 curl -s "http://localhost:8080/api/v1/tickets/1042/events?size=50" -H "Authorization: Bearer $TOKEN"
 ```
+
+## Notifications
+
+What happened to the tickets that concern you. Everybody sees only their own notifications. They are written just after the change, in the background, so a new one can show up a moment later.
+
+```json
+{
+  "id": 301,
+  "type": "TEAM_REPLIED",
+  "message": "Ravi Kumar replied to your ticket HD-1042.",
+  "ticketId": 1042,
+  "readAt": null,
+  "createdAt": "2026-12-08T10:15:30.123456Z"
+}
+```
+
+- **`message`** is ready to show, on one line. It has names and the ticket number, never the title or a text from the conversation.
+- **`readAt`** is `null` while it is unread.
+- **`createdAt`** is when it happened.
+
+### GET /api/v1/notifications
+
+One [page](#lists-and-paging) of your notifications, newest first. `unread=true` gives only the unread ones. `sort` is not supported.
+
+### GET /api/v1/notifications/unread-count
+
+`{ "unreadCount": 3 }`, for the number on the bell. Cheap enough to ask for every 30 seconds.
+
+### POST /api/v1/notifications/{id}/read
+
+Marks one as read. `204 No Content`, also when it was read before. An unknown id or somebody else's is `404 NOT_FOUND`.
+
+### POST /api/v1/notifications/read-all
+
+Marks all of yours as read. `204 No Content`.
+
+### Who is told what
+
+- Nobody is told about what they did themselves.
+- One action gives each person at most one notification: the first row that fits, from top to bottom. An agent who resolves a ticket with a note sends the customer `TICKET_RESOLVED`, not `TEAM_REPLIED` as well.
+- Disabled users are told nothing. Notifications for the team only go to people who are agents or admins now.
+- Customers are never told about internal notes.
+
+**The customer of the ticket**
+
+| Type | When | Email |
+|---|---|---|
+| `TICKET_RESOLVED` | The team resolved it | yes |
+| `TICKET_AUTO_CLOSED` | It closed by itself | no |
+| `TICKET_CLOSED` | An admin closed it | yes |
+| `TICKET_WAITING` | The team needs an answer | yes |
+| `TEAM_REPLIED` | A public comment of the team | yes |
+| `TICKET_IN_PROGRESS` | Somebody started working on it, or reopened it for them | no |
+| `AGENT_ASSIGNED` | Somebody has the ticket now | no |
+| `PRIORITY_RAISED` | A missed deadline raised the priority | no |
+
+**The team**
+
+| Type | When | Who | Email |
+|---|---|---|---|
+| `ASSIGNED_TO_YOU` | Somebody else gave them the ticket | assignee | yes |
+| `CUSTOMER_ESCALATED` | The customer escalated it | assignee and all admins | yes |
+| `DEADLINE_MISSED` | A deadline was missed | assignee; all admins when nobody has the ticket, or the assignee is disabled or left the team | yes |
+| `TICKET_REOPENED` | It was reopened | assignee | yes |
+| `CUSTOMER_REPLIED` | The customer commented | assignee | yes |
+| `INTERNAL_NOTE` | A colleague added an internal note | assignee | no |
+
+Everything else tells nobody: a new ticket, a customer's comment on a ticket that nobody has, a cancelled ticket, a ticket taken away from somebody, and changes of the category, the text or (by hand) the priority.
+
+Emails have the same message, the title of the ticket and a link to it. The link has no token in it, so it only works for somebody who is signed in. If an email can't be sent, the notification is still in the app.
+
+```bash
+curl -s "http://localhost:8080/api/v1/notifications?unread=true" -H "Authorization: Bearer $TOKEN"
+curl -s -X POST http://localhost:8080/api/v1/notifications/read-all -H "Authorization: Bearer $TOKEN"
+```

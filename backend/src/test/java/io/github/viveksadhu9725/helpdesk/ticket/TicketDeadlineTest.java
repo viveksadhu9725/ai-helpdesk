@@ -187,7 +187,7 @@ class TicketDeadlineTest {
 	}
 
 	private static TicketChange system(TicketEventType type, String oldValue, String newValue, Instant at) {
-		return new TicketChange(1001L, type, null, null, oldValue, newValue, at);
+		return new TicketChange(1001L, type, null, null, oldValue, newValue, at, null);
 	}
 
 	private static SlaDueTimes due(int firstResponse, int resolution) {

@@ -355,9 +355,9 @@ public class Ticket implements TicketChangeSource {
 		record(TicketEventType.ESCALATED, actor, null, null, now);
 	}
 
-	/** The id is only known after the insert, so it is added when the changes are handed over. */
+	/** The id is only known after the insert, so the ticket is added when the changes are handed over. */
 	private void record(TicketEventType type, User actor, String oldValue, String newValue, Instant now) {
-		changes.add(TicketChange.of(null, type, actor, oldValue, newValue, now));
+		changes.add(TicketChange.of(type, actor, oldValue, newValue, now));
 	}
 
 	private static String describe(User user) {
@@ -388,7 +388,7 @@ public class Ticket implements TicketChangeSource {
 			throw new IllegalStateException(this + " was changed without a note for its history. Load and change it "
 					+ "in one transaction, with methods that note what they do.");
 		}
-		List<TicketChange> taken = changes.stream().map(change -> change.on(id)).toList();
+		List<TicketChange> taken = changes.stream().map(change -> change.on(this)).toList();
 		changes.clear();
 		return taken;
 	}

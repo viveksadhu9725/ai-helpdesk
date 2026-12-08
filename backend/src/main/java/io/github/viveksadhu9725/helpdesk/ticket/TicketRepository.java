@@ -1,7 +1,10 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
+import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 
+import org.springframework.data.domain.Limit;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.domain.Specification;
@@ -10,8 +13,10 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.jpa.repository.QueryHints;
 
 import jakarta.persistence.LockModeType;
+import jakarta.persistence.QueryHint;
 
 /**
  * Tickets. Every read that ends up in an API response uses an entity graph: category, customer and
@@ -19,6 +24,9 @@ import jakarta.persistence.LockModeType;
  * ticket of a page could cost up to three more queries (the N+1 problem).
  */
 public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecificationExecutor<Ticket> {
+
+	/** Hibernate's value for {@code for update skip locked} ({@code Timeouts.SKIP_LOCKED_MILLI}). */
+	String SKIP_LOCKED = "-2";
 
 	@EntityGraph(attributePaths = { "category", "customer", "assignee" })
 	Optional<Ticket> findWithDetailsById(Long id);
@@ -42,6 +50,35 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 	@Lock(LockModeType.PESSIMISTIC_WRITE)
 	@Query("select t from Ticket t where t.id = :id and t.customer.id = :customerId")
 	Optional<Ticket> findByIdAndCustomerIdForUpdate(Long id, Long customerId);
+
+	/**
+	 * The same for a job, which doesn't wait. Empty when somebody else is changing the ticket, or when
+	 * it no longer exists.
+	 */
+	@Lock(LockModeType.PESSIMISTIC_WRITE)
+	@QueryHints(@QueryHint(name = "jakarta.persistence.lock.timeout", value = SKIP_LOCKED))
+	@Query("select t from Ticket t where t.id = :id")
+	Optional<Ticket> findByIdForUpdateSkipLocked(Long id);
+
+	/**
+	 * Tickets with a missed deadline that is not marked yet, as {@link Ticket#markIfMissed} decides it.
+	 * The statuses are written out, because PostgreSQL only uses {@code tickets_active_idx} when it sees
+	 * them in the query.
+	 */
+	@Query("""
+			select t.id from Ticket t where t.id > :afterId and t.status in (OPEN, IN_PROGRESS, WAITING_ON_CUSTOMER)
+			and ((t.firstRespondedAt is null and not t.firstResponseBreached and t.firstResponseDueAt <= :now)
+				or (not t.resolutionBreached and t.resolutionDueAt <= :now))
+			order by t.id""")
+	List<Long> findOverdueIds(Instant now, long afterId, Limit limit);
+
+	/** Tickets resolved at {@code resolvedUntil} or before, without a later public comment of the customer. */
+	@Query("""
+			select t.id from Ticket t where t.id > :afterId and t.status = RESOLVED and t.resolvedAt <= :resolvedUntil
+			and not exists (select 1 from TicketComment c
+				where c.ticket = t and c.author = t.customer and c.internal = false and c.createdAt > t.resolvedAt)
+			order by t.id""")
+	List<Long> findForgottenIds(Instant resolvedUntil, long afterId, Limit limit);
 
 	@Override
 	@EntityGraph(attributePaths = { "category", "customer", "assignee" })

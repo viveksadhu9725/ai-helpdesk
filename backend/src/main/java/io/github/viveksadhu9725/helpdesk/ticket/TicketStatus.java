@@ -20,6 +20,11 @@ public enum TicketStatus {
 	/** An agent considers it solved; the customer can still reopen it. */
 	RESOLVED,
 
-	CLOSED
+	CLOSED;
+
+	/** Whether the team still has work to do. Only these tickets can miss a deadline. */
+	boolean isActive() {
+		return this != RESOLVED && this != CLOSED;
+	}
 
 }

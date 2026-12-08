@@ -21,6 +21,8 @@ final class TicketRows {
 	}
 
 	/**
+	 * Due tomorrow and the day after.
+	 *
 	 * @param columns values for single columns; everything else gets a valid default
 	 * @return the id
 	 */
@@ -33,7 +35,8 @@ final class TicketRows {
 		row.putAll(columns);
 		return jdbc.queryForObject("insert into tickets (" + String.join(", ", row.keySet())
 				+ ", first_response_due_at, resolution_due_at, updated_at) overriding system value values ("
-				+ String.join(", ", Collections.nCopies(row.size(), "?")) + ", now(), now(), now()) returning id",
+				+ String.join(", ", Collections.nCopies(row.size(), "?"))
+				+ ", now() + interval '1 day', now() + interval '2 days', now()) returning id",
 				Long.class, row.values().toArray());
 	}
 

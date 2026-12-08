@@ -9,6 +9,13 @@ spring:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/helpdesk}
     username: ${DB_USERNAME:helpdesk}
     password: ${DB_PASSWORD:helpdesk}
+    hikari:
+      data-source-properties:
+        # Seconds without an answer from the database before a query fails. By default the driver
+        # waits forever, so after a dropped connection a job would hang and never run again. Also the
+        # limit for a single statement of a migration.
+        socketTimeout: 300
+        tcpKeepAlive: true
 
   jpa:
     # Flyway owns the schema. Hibernate only checks that entities match the tables.
@@ -32,6 +39,13 @@ spring:
         # Jackson would read a number as the position of an enum constant: "priority": 1 would mean
         # MEDIUM. Only names are accepted.
         fail-on-numbers-for-enums: true
+
+  task:
+    scheduling:
+      # The threads of the @Scheduled jobs. One for each job, so a slow one doesn't hold up the others.
+      thread-name-prefix: job-
+      pool:
+        size: 3
 
   flyway:
     enabled: true
@@ -57,6 +71,15 @@ helpdesk:
     cookie-secure: true
     # Daily at 03:30 UTC: delete tokens that expired more than a day ago. "-" turns it off.
     cleanup-cron: "0 30 3 * * *"
+
+  # Jobs that watch the tickets. Times are UTC, and "-" turns a job off.
+  jobs:
+    # Every minute: mark missed deadlines (see SlaBreachJob).
+    sla-breach-cron: "0 * * * * *"
+    # Every hour at :10: close tickets resolved for ticket.auto_close_days (see TicketAutoCloseJob).
+    auto-close-cron: "0 10 * * * *"
+    # How many ticket ids a job loads at once.
+    page-size: 100
 
   # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
   # Empty by default: then the app starts without creating one and logs a warning.

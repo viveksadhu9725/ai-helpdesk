@@ -3,6 +3,7 @@ package io.github.viveksadhu9725.helpdesk.ticket;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -80,6 +81,23 @@ class TicketCommentSchemaTest {
 	}
 
 	@Test
+	void onlyCommentsOfTheSystemHaveNoAuthor() {
+		assertThat(insert(row("SYSTEM", null, null))).isPositive();
+		assertRefused(row("SYSTEM", agentId, "AGENT"), "ticket_comments_author_check");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "HUMAN", "AI_ASSISTED" })
+	void aPersonHasBothAnIdAndARole(String source) {
+		assertRefused(row(source, null, null), "ticket_comments_author_check");
+	}
+
+	@Test
+	void anAuthorWithoutARoleIsRefused() {
+		assertRefused(row("HUMAN", agentId, null), "ticket_comments_author_check");
+	}
+
+	@Test
 	void unknownSourcesAreRefused() {
 		assertRefused(Map.of("source", "ROBOT"), "ticket_comments_source_check");
 	}
@@ -127,6 +145,14 @@ class TicketCommentSchemaTest {
 		assertThat(jdbc.queryForObject("select indexdef from pg_indexes where indexname = "
 				+ "'ticket_comments_ticket_id_created_at_idx'", String.class))
 			.endsWith("(ticket_id, created_at, id)");
+	}
+
+	private static Map<String, Object> row(String source, Long authorId, String authorRole) {
+		Map<String, Object> row = new HashMap<>();
+		row.put("source", source);
+		row.put("author_id", authorId);
+		row.put("author_role", authorRole);
+		return row;
 	}
 
 	private void assertRefused(Map<String, Object> changed, String reason) {

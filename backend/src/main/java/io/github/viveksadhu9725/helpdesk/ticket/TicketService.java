@@ -297,7 +297,7 @@ public class TicketService {
 	 * Changes single fields; null fields stay as they are. The customer edits title and description
 	 * while the ticket is OPEN; agents and admins change priority and category until it is CLOSED. A
 	 * new priority also means new due times, counted from the creation of the ticket with the current
-	 * SLA policy.
+	 * SLA policy, unless the ticket is resolved.
 	 *
 	 * @throws UnauthorizedException if the caller no longer exists or is disabled
 	 * @throws NotFoundException if there is no such ticket, or the caller may not see it
@@ -364,7 +364,7 @@ public class TicketService {
 		if (actor.getRole().isStaff()) {
 			throw new ForbiddenException(ESCALATE_CUSTOMER_ONLY);
 		}
-		if (ticket.getStatus() == TicketStatus.RESOLVED || ticket.getStatus() == TicketStatus.CLOSED) {
+		if (!ticket.getStatus().isActive()) {
 			throw new ConflictException(ESCALATE_FINISHED);
 		}
 		if (ticket.getEscalatedAt() != null) {

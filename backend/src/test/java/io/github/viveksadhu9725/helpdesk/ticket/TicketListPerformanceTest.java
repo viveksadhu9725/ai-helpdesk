@@ -33,7 +33,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The ticket list with 500 tickets: right results, no extra queries, and the indexes of migration
- * V9 in use.
+ * V9 in use. Also the search of the breach job, which needs many finished tickets to be worth testing.
  *
  * <p>Each test runs in one transaction that is rolled back, so the tickets never reach the tests
  * that share this database. MockMvc handles requests on the test's own thread, so they run inside
@@ -68,6 +68,9 @@ class TicketListPerformanceTest {
 
 	@Autowired
 	private EntityManager entityManager;
+
+	@Autowired
+	private SlaBreachService breaches;
 
 	private String token;
 
@@ -159,6 +162,19 @@ class TicketListPerformanceTest {
 				"Bitmap Index Scan on tickets_text_search_idx", "Bitmap Index Scan on tickets_number_prefix_idx");
 	}
 
+	/** Runs every minute, so it must not read all the finished tickets. */
+	@Test
+	void theSearchForMissedDeadlinesOnlyReadsActiveTickets() {
+		collectStatistics();
+		jdbc.execute("set local enable_seqscan = off");
+
+		String sql = sqlOf(() -> breaches.findOverdue(0, 100)).getFirst();
+
+		Timestamp now = Timestamp.from(NEWEST);
+		assertThat(String.join("\n", jdbc.queryForList("explain " + sql, String.class, 0, now, now, 100)))
+			.contains("tickets_active_idx");
+	}
+
 	/** What autovacuum does in a running system: collect statistics and tidy the text index. */
 	private void collectStatistics() {
 		// The joined tables too: without their statistics the plan depends on whether autovacuum ran.
@@ -175,11 +191,14 @@ class TicketListPerformanceTest {
 	private String planOf(String query, Object... parameters) {
 		List<Object> values = new ArrayList<>(List.of(parameters));
 		values.addAll(List.of(0, 20));
-		String sql = sqlOf(query).stream().filter(statement -> statement.contains("order by")).findFirst().orElseThrow();
+		String sql = sqlOf(() -> assertThat(list(query)).hasStatusOk()).stream()
+			.filter(statement -> statement.contains("order by"))
+			.findFirst()
+			.orElseThrow();
 		return String.join("\n", jdbc.queryForList("explain " + sql, String.class, values.toArray()));
 	}
 
-	private List<String> sqlOf(String query) {
+	private static List<String> sqlOf(Runnable action) {
 		Logger logger = (Logger) LoggerFactory.getLogger("org.hibernate.SQL");
 		Level before = logger.getLevel();
 		ListAppender<ILoggingEvent> statements = new ListAppender<>();
@@ -188,7 +207,7 @@ class TicketListPerformanceTest {
 		logger.setAdditive(false);
 		logger.setLevel(Level.DEBUG);
 		try {
-			assertThat(list(query)).hasStatusOk();
+			action.run();
 		}
 		finally {
 			logger.setLevel(before);

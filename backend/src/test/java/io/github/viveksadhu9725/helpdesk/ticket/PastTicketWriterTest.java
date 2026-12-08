@@ -36,7 +36,7 @@ class PastTicketWriterTest {
 		User customer = entities.persist(new User("asha@example.com", "hash", "Asha Patel", Role.CUSTOMER));
 		User agent = entities.persist(new User("ravi@example.com", "hash", "Ravi Shah", Role.AGENT));
 		Category category = entities.persist(new Category("Sports", ""));
-		PastTicket past = new PastTicket(new PastTicket.Rules(PastTicketWriterTest::dueTimes, 3), "Wi-Fi is down",
+		PastTicket past = new PastTicket(new PastTicket.Rules(PastTicketWriterTest::dueTimes, 3, 7), "Wi-Fi is down",
 				"No network since morning.", Priority.LOW, category, customer, agent, CREATED);
 		past.escalate("The exam is tomorrow.", after(10));
 		past.comment(agent, "Router again.", true, after(20));

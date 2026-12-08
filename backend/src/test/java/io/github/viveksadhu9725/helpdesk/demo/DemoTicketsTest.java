@@ -42,7 +42,7 @@ class DemoTicketsTest {
 			"Facilities", "Account");
 
 	private static final PastTicket.Rules RULES = new PastTicket.Rules(DemoTicketsTest::dueTimes,
-			DemoContent.AUTO_CLOSE_DAYS);
+			DemoContent.AUTO_CLOSE_DAYS, DemoContent.REOPEN_DAYS);
 
 	private static final DemoContent CONTENT = DemoContent.load();
 

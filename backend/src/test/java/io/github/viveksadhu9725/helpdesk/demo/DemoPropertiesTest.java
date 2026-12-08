@@ -32,9 +32,9 @@ class DemoPropertiesTest {
 	void threeDifferentPasswordsAreFine() {
 		var properties = new DemoProperties("Demo-admin-1", "Demo-agent-1", "Demo-customer-1");
 
-		assertThatCode(() -> properties.check(policy, REAL_ADMIN)).doesNotThrowAnyException();
-		assertThatCode(() -> properties.check(policy, "")).doesNotThrowAnyException();
-		assertThatCode(() -> properties.check(policy, null)).doesNotThrowAnyException();
+		assertThatCode(() -> properties.check(policy, REAL_ADMIN, false)).doesNotThrowAnyException();
+		assertThatCode(() -> properties.check(policy, "", false)).doesNotThrowAnyException();
+		assertThatCode(() -> properties.check(policy, null, false)).doesNotThrowAnyException();
 	}
 
 	@ParameterizedTest
@@ -45,7 +45,7 @@ class DemoPropertiesTest {
 			"Demo-admin-1, Demo-agent-1, no-digit-here,   DEMO_CUSTOMER_PASSWORD" })
 	void aMissingOrWeakPasswordIsRefused(String admin, String agent, String customer, String variable) {
 		assertThatIllegalStateException()
-			.isThrownBy(() -> new DemoProperties(admin, agent, customer).check(policy, REAL_ADMIN))
+			.isThrownBy(() -> new DemoProperties(admin, agent, customer).check(policy, REAL_ADMIN, false))
 			.withMessageContaining(variable)
 			.satisfies(ex -> assertThat(ex.getMessage()).doesNotContain("Demo-", "short1", "no-digit-here"));
 	}
@@ -61,7 +61,7 @@ class DemoPropertiesTest {
 			"Demo-admin-1, Demo-agent-1, Demo-agent-1" })
 	void aPasswordUsedTwiceIsRefused(String admin, String agent, String customer) {
 		assertThatIllegalStateException()
-			.isThrownBy(() -> new DemoProperties(admin, agent, customer).check(policy, REAL_ADMIN))
+			.isThrownBy(() -> new DemoProperties(admin, agent, customer).check(policy, REAL_ADMIN, false))
 			.withMessageContaining("different")
 			.satisfies(ex -> assertThat(ex.getMessage()).doesNotContain("Demo-", "Real-"));
 	}
@@ -80,12 +80,24 @@ class DemoPropertiesTest {
 			logins = JsonMapper.shared().readTree(file).get("POST /api/v1/auth/login").get("request");
 		}
 
-		assertThatCode(() -> local.check(policy, REAL_ADMIN)).doesNotThrowAnyException();
+		assertThatCode(() -> local.check(policy, REAL_ADMIN, true)).doesNotThrowAnyException();
 		assertThat(logins).hasSize(2).allSatisfy(login -> {
 			var person = DemoContent.load().people().get(login.get("email").asString().split("@")[0]);
 			assertThat(login.get("password").asString())
 				.isEqualTo(person.role() == Role.AGENT ? local.agentPassword() : local.customerPassword());
 		});
+	}
+
+	/** Copied from {@code .env.example}, for example. Those of the agents and customers are public anyway. */
+	@Test
+	void onlyTheLocalDefaultOfTheAdminIsRefusedElsewhere() throws IOException {
+		DemoProperties local = bind("application-dev.yml", "application.yml");
+
+		assertThatIllegalStateException().isThrownBy(() -> local.check(policy, REAL_ADMIN, false))
+			.withMessageContaining("DEMO_ADMIN_PASSWORD")
+			.satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(local.adminPassword()));
+		assertThatCode(() -> new DemoProperties("Own-admin-1", local.agentPassword(), local.customerPassword())
+			.check(policy, REAL_ADMIN, false)).doesNotThrowAnyException();
 	}
 
 	/** Binds the settings from the given files only (first file wins), without the shell's variables. */

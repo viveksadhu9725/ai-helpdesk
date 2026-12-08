@@ -11,6 +11,7 @@ import java.util.stream.Stream;
 import io.github.viveksadhu9725.helpdesk.category.Category;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.sla.SlaDueTimes;
+import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
 
 /**
@@ -26,8 +27,9 @@ public final class PastTicket {
 	/**
 	 * @param dueTimes of a priority, counted from a moment
 	 * @param autoCloseDays after which a resolved ticket closes by itself
+	 * @param reopenDays for which the customer can reopen a resolved ticket
 	 */
-	public record Rules(BiFunction<Priority, Instant, SlaDueTimes> dueTimes, int autoCloseDays) {
+	public record Rules(BiFunction<Priority, Instant, SlaDueTimes> dueTimes, int autoCloseDays, int reopenDays) {
 	}
 
 	/** The minute of the hour at which tickets are closed, as in {@code helpdesk.jobs.auto-close-cron}. */
@@ -56,7 +58,12 @@ public final class PastTicket {
 	/** @param note a public comment that goes with it, or null */
 	public void move(User by, TicketStatus to, String note, Instant at) {
 		runJobsUntil(at);
-		ticket.apply(TicketStateMachine.require(ticket.getStatus(), to, TicketActor.of(by, ticket)), by, at);
+		TicketActor role = TicketActor.of(by, ticket);
+		TicketTransition step = TicketStateMachine.require(ticket.getStatus(), to, role);
+		require(role != TicketActor.OWNER || !step.effects().contains(TicketTransition.Effect.REOPEN)
+				|| !at.isAfter(ticket.getResolvedAt().plus(Duration.ofDays(rules.reopenDays()))),
+				"can't be reopened any more");
+		ticket.apply(step, by, at);
 		ticket.recordResponse(by, at);
 		written();
 		if (note != null) {
@@ -82,6 +89,7 @@ public final class PastTicket {
 		runJobsUntil(at);
 		TicketService.checkMayAssign(by, ticket.getAssignee() == null ? null : ticket.getAssignee().getId(), to.getId());
 		require(ticket.getStatus() != TicketStatus.CLOSED, "can't be assigned");
+		require(ticket.getAssignee() == null || by.getRole() == Role.ADMIN, "is already assigned to someone");
 		ticket.assignTo(to, by, at);
 		written();
 	}

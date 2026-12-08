@@ -27,6 +27,9 @@ record DemoContent(Map<String, DemoPerson> people, List<DemoTicket> tickets) {
 	 */
 	static final int AUTO_CLOSE_DAYS = 3;
 
+	/** How long its customers could reopen a resolved ticket. Not the setting, for the same reason. */
+	static final int REOPEN_DAYS = 7;
+
 	/** Nobody can register a domain that ends with .example (RFC 2606). */
 	private static final String DOMAIN = "@northbridge.example";
 

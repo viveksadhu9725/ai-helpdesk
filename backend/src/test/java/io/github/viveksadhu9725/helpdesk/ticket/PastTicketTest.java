@@ -23,7 +23,7 @@ class PastTicketTest {
 
 	private static final Instant CREATED = Instant.parse("2026-12-01T10:00:20Z");
 
-	private static final PastTicket.Rules RULES = new PastTicket.Rules(PastTicketTest::dueTimes, 3);
+	private static final PastTicket.Rules RULES = new PastTicket.Rules(PastTicketTest::dueTimes, 3, 7);
 
 	private final User customer = user(10L, "Asha Patel", Role.CUSTOMER);
 
@@ -81,6 +81,31 @@ class PastTicketTest {
 			.isThrownBy(() -> past.move(customer, TicketStatus.RESOLVED, null, after("1m")));
 		assertThatExceptionOfType(ForbiddenException.class)
 			.isThrownBy(() -> past.assign(agent, colleague, after("2m")));
+	}
+
+	@Test
+	void onlyAnAdminTakesATicketAwayFromSomebody() {
+		past.assign(agent, agent, after("1m"));
+
+		assertThatIllegalStateException().isThrownBy(() -> past.assign(colleague, colleague, after("2m")));
+		past.assign(admin, colleague, after("3m"));
+
+		assertThat(past.ticket().getAssignee()).isEqualTo(colleague);
+	}
+
+	/** The reply keeps the ticket from being closed, so only the window can stop the customer. */
+	@Test
+	void theCustomerReopensOnlyWithinTheWindow() {
+		past.move(agent, TicketStatus.IN_PROGRESS, null, after("10m"));
+		past.move(agent, TicketStatus.RESOLVED, "Restarted.", after("60m"));
+		past.comment(customer, "Not sure yet.", false, after("70m"));
+		Instant end = after("60m").plus(Duration.ofDays(7));
+
+		assertThatIllegalStateException()
+			.isThrownBy(() -> past.move(customer, TicketStatus.IN_PROGRESS, "Down again.", end.plusSeconds(1)));
+		past.move(agent, TicketStatus.IN_PROGRESS, "It is down again.", end.plusSeconds(2));
+
+		assertThat(past.ticket().getStatus()).isEqualTo(TicketStatus.IN_PROGRESS);
 	}
 
 	@Test

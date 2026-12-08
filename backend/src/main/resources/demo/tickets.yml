@@ -50,8 +50,8 @@ tickets:
 
       I have the bank reference number. This is the second time I am writing about a billing problem and I expect it to be sorted out properly.
     then:
-      - { after: 12h 15m, by: kavita.iyer, do: start, text: "Sorry for the late reply, Mr. Chauhan. Payments after 6 pm are booked on the next day, but the grace period of 5 days should have covered that. I am checking with accounts." }
-      - { after: 12h 40m, by: kavita.iyer, do: note, text: "The grace period is not applied when the booking date falls on a holiday. Telling accounts, there may be more of these." }
+      - { after: 12h 15m, by: kavita.iyer, do: start, text: "Sorry for the late reply, Mr. Chauhan. What counts is the day you paid, so there should be no late fee. I am checking with accounts." }
+      - { after: 12h 40m, by: kavita.iyer, do: note, text: "The portal counted from the day the money reached our account. Telling accounts, there may be more of these." }
       - { after: 18h, by: kavita.iyer, do: resolve, text: "You are right, the late fee was a mistake. The ₹500 is removed and the balance is ₹0. I am sorry for the trouble." }
 
   - customer: sneha.patil
@@ -514,7 +514,7 @@ tickets:
     text: I would like a re-check of Section B in my last biology paper. I have paid the ₹200 in the portal.
     then:
       - { after: 5h, by: sandeep.kulkarni, do: start, text: "Your request is with the examiner." }
-      - { after: 2d 2h, by: sandeep.kulkarni, do: resolve, text: "Question 14 was not counted. You get 3 more marks, and the ₹200 is returned because the mistake was ours." }
+      - { after: 2d 2h, by: sandeep.kulkarni, do: resolve, text: "Question 14 was not counted. You get 4 more marks, and the ₹200 is returned because the mistake was ours." }
       - { after: 2d 4h, do: close, text: "I knew it! Thank you." }
 
   - customer: priyanka.joshi

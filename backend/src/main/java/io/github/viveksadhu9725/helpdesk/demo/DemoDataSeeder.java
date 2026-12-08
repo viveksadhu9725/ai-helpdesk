@@ -15,6 +15,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Profile;
 import org.springframework.core.annotation.Order;
+import org.springframework.core.env.Environment;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
 import org.springframework.jdbc.core.namedparam.SqlParameterSource;
@@ -74,10 +75,12 @@ class DemoDataSeeder implements ApplicationRunner {
 
 	private final Clock clock;
 
+	private final Environment environment;
+
 	DemoDataSeeder(DemoProperties properties, AdminProperties realAdmin, PasswordPolicy passwordPolicy,
 			PasswordEncoder passwordEncoder, UserRepository users, CategoryRepository categories,
 			SlaPolicyService slaPolicies, NamedParameterJdbcTemplate jdbc,
-			PlatformTransactionManager transactionManager, Clock clock) {
+			PlatformTransactionManager transactionManager, Clock clock, Environment environment) {
 		this.properties = properties;
 		this.realAdmin = realAdmin;
 		this.passwordPolicy = passwordPolicy;
@@ -88,6 +91,7 @@ class DemoDataSeeder implements ApplicationRunner {
 		this.jdbc = jdbc;
 		this.transaction = new TransactionTemplate(transactionManager);
 		this.clock = clock;
+		this.environment = environment;
 	}
 
 	@Override
@@ -120,7 +124,7 @@ class DemoDataSeeder implements ApplicationRunner {
 					+ "Use an empty database for the demo, or start without the demo profile.");
 			return Outcome.OTHER_TICKETS;
 		}
-		properties.check(passwordPolicy, realAdmin.password());
+		properties.check(passwordPolicy, realAdmin.password(), environment.matchesProfiles("dev & !prod"));
 		// Slow on purpose, as it must be for passwords. So once for each role, and before the transaction.
 		Map<Role, String> hashes = new EnumMap<>(Map.of(Role.ADMIN, passwordEncoder.encode(properties.adminPassword()),
 				Role.AGENT, passwordEncoder.encode(properties.agentPassword()), Role.CUSTOMER,
@@ -141,7 +145,8 @@ class DemoDataSeeder implements ApplicationRunner {
 		Map<String, Category> byName = new HashMap<>();
 		categories.findByActiveTrue().forEach(category -> byName.put(category.getName(), category));
 
-		PastTicket.Rules rules = new PastTicket.Rules(slaPolicies::dueTimes, DemoContent.AUTO_CLOSE_DAYS);
+		PastTicket.Rules rules = new PastTicket.Rules(slaPolicies::dueTimes, DemoContent.AUTO_CLOSE_DAYS,
+				DemoContent.REOPEN_DAYS);
 		List<PastTicket> tickets = content.tickets()
 			.stream()
 			.map(ticket -> ticket.replay(rules, people, byName, now))

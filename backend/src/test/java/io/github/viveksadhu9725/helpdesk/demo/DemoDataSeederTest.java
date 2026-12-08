@@ -188,6 +188,19 @@ class DemoDataSeederTest {
 		assertThat(count("users")).isZero();
 	}
 
+	/** These tests run without the dev profile, like a public demo. */
+	@Test
+	@Transactional
+	void theAdminPasswordFromTheRepositoryIsRefused() {
+		clear();
+
+		assertThatIllegalStateException()
+			.isThrownBy(() -> runWith(new DemoProperties("Local-admin-2026", "Demo-agent-2026", "Demo-customer-2026")))
+			.withMessageContaining("only works with the dev profile");
+
+		assertThat(count("users")).isZero();
+	}
+
 	/** People without tickets would look like finished demo data to the next start. */
 	@Test
 	@Transactional

@@ -1,0 +1,882 @@
+# The tickets of the fictional Northbridge Coaching Institute, oldest first. How to read them: DemoTicket and
+# DemoTimes. "after" counts from the creation of the ticket, and a step without "by" is done by the customer.
+# Missed deadlines, and tickets that close by themselves, are not written here: they follow from the times.
+tickets:
+  # ------------------------------------------------------------------ one to two months ago
+  - customer: aarav.mehta
+    when: 60d ago at 10:20
+    category: Billing / Fees
+    title: Fee receipt not received
+    text: Paid the first instalment by UPI last Friday. Money is gone from my father's account but no receipt has come on email.
+    then:
+      - { after: 40m, by: kavita.iyer, do: start, text: "Hello Aarav, I can see the payment. Please give me a few minutes to check why the receipt did not go out." }
+      - { after: 1h 10m, by: kavita.iyer, do: resolve, text: "The email address on the fee account had a spelling mistake (gmial). I have corrected it and sent the receipt again." }
+      - { after: 2h, do: close, text: "Got it, thank you ma'am." }
+
+  - customer: lakshmi.menon
+    when: 59d ago at 16:05
+    category: Academics
+    title: Request to share my daughter's test scores for the last three Sundays
+    text: |-
+      Dear team,
+
+      Good afternoon. I am the mother of a student in the NEET Two-Year evening batch. I travel a lot for work and could not attend the last parents' meeting.
+
+      Would it be possible to share the marks of the last three Sunday tests, along with the batch average? If there is a subject where extra practice is needed, I would be grateful if the teacher could mention it.
+
+      Thank you for your time,
+      Lakshmi Menon
+    then:
+      - { after: 1h 30m, by: sandeep.kulkarni, do: start, text: "Good afternoon Mrs. Menon, of course. I am collecting the marks from the exam cell." }
+      - { after: 20h, by: sandeep.kulkarni, do: resolve, text: "The marks are 512, 538 and 561 out of 720; the batch average was 497, 503 and 510. The physics teacher suggests extra practice in rotational motion. You can also see every result in the parent view of the portal." }
+      - { after: 1d 2h, do: close, text: "This is exactly what I needed. Many thanks to you and the teacher." }
+
+  - customer: yash.thakur
+    when: 57d ago at 11:45
+    category: Account
+    title: Login not working
+    text: portal says account locked. i didnt do anything
+    then:
+      - { after: 15m, by: imran.qureshi, do: start }
+      - { after: 25m, by: imran.qureshi, do: resolve, text: "Five wrong passwords lock the account for 30 minutes. I have unlocked it now. If you forgot the password, use the reset link on the login page." }
+      - { after: 30m, do: close }
+
+  - customer: vikram.chauhan
+    when: 55d ago at 21:30
+    category: Billing / Fees
+    title: Late fee charged although I paid on time
+    text: |-
+      I paid my son's instalment on the last date, at around 7 pm. The app still shows a late fee of ₹500.
+
+      I have the bank reference number. This is the second time I am writing about a billing problem and I expect it to be sorted out properly.
+    then:
+      - { after: 12h 15m, by: kavita.iyer, do: start, text: "Sorry for the late reply, Mr. Chauhan. Payments after 6 pm are booked on the next day, but the grace period of 5 days should have covered that. I am checking with accounts." }
+      - { after: 12h 40m, by: kavita.iyer, do: note, text: "The grace period is not applied when the booking date falls on a holiday. Telling accounts, there may be more of these." }
+      - { after: 18h, by: kavita.iyer, do: resolve, text: "You are right, the late fee was a mistake. The ₹500 is removed and the balance is ₹0. I am sorry for the trouble." }
+
+  - customer: sneha.patil
+    when: 54d ago at 09:10
+    category: Academics
+    title: Batch timings clash with my school practicals
+    text: My school has moved chemistry practicals to Tuesday and Thursday, 12 to 2. My afternoon batch starts at 12. Can I move to the evening batch?
+    then:
+      - { after: 2h, by: sandeep.kulkarni, do: start, text: "Hi Sneha, the evening batch (4:30 to 8:30 pm) has seats. Let me ask the coordinator." }
+      - { after: 5h, by: sandeep.kulkarni, do: wait, text: "The coordinator agrees. Please upload the letter from your school to the portal, then I can make the change." }
+      - { after: 1d 1h, do: reply, text: "Uploaded the letter just now." }
+      - { after: 1d 3h, by: sandeep.kulkarni, do: resolve, text: "Done. You are in evening batch E2 from Monday. There is no fee, because your school changed its timings." }
+      - { after: 1d 8h, do: close, text: "Thank you so much sir!" }
+
+  - customer: karan.malhotra
+    when: 52d ago at 19:20
+    category: Facilities
+    title: AC in room A-204 drips on the last bench
+    text: Water drips from the AC on the last bench on the left. My notes got wet yesterday.
+    then:
+      - { after: 15h, by: sandeep.kulkarni, do: priority, to: low }
+      - { after: 15h 5m, by: sandeep.kulkarni, do: start, text: "Thanks for telling us. Please don't use that bench today. A technician is booked." }
+      - { after: 2d 16h, by: sandeep.kulkarni, do: resolve, text: "The drain pipe was blocked. It is clean now and the bench is dry." }
+
+  - customer: fatima.sheikh
+    when: 51d ago at 12:00
+    category: Billing / Fees
+    title: Scholarship form shows an error when I upload the income certificate
+    text: |-
+      Assalamu alaikum,
+
+      I am applying for the need-based scholarship. Every time I upload my father's income certificate, the form says "file not supported". It is a photo from my phone (HEIC, 4 MB).
+
+      The last date is close and I am worried that I will miss it because of this. Please help.
+    then:
+      - { after: 20m, by: kavita.iyer, do: start, text: "Walaikum assalam Fatima, please don't worry. The form takes PDF, JPG and PNG up to 5 MB. If you attach the certificate as a JPG it should work." }
+      - { after: 1h, do: reply, text: "I converted it and now it says uploaded. Will my form still count if you check it after the last date?" }
+      - { after: 1h 30m, by: kavita.iyer, do: resolve, text: "Yes. What counts is the day you submit it, and that is today. The committee decides after the last date." }
+      - { after: 3h, do: close, text: "Thank you for the quick help." }
+
+  - customer: rohan.deshmukh
+    when: 50d ago at 22:40
+    category: Technical
+    title: Hostel wifi dead again
+    text: third time this week. 2nd floor sahyadri. test tomorrow and cant open the recorded lecture
+    then:
+      - { after: 11h, by: imran.qureshi, do: start, text: "Sorry Rohan, nobody was on duty at night. The access point on the second floor has no power. An electrician is on the way." }
+      - { after: 15h, by: imran.qureshi, do: resolve, text: "The power adapter was faulty and has been replaced. The Wi-Fi is back on the whole floor." }
+      - { after: 1d 18h, do: reopen, text: "its down again since 4" }
+      - { after: 1d 18h 30m, by: imran.qureshi, do: note, text: "Same adapter type failed twice. Ordering a different model and putting the spare from Block B there until it comes." }
+      - { after: 1d 20h, by: imran.qureshi, do: resolve, text: "There is a different device now, not only a new adapter. Please tell me if you notice anything." }
+      - { after: 3d 20h, do: close, text: "ok working since 2 days" }
+
+  - customer: ananya.bose
+    when: 48d ago at 14:15
+    category: General
+    title: Is the institute open on the festival weekend?
+    text: Are the library and the doubt counter open on Saturday? I want to plan my trip home.
+    then:
+      - { after: 50m, by: kavita.iyer, do: start }
+      - { after: 55m, by: kavita.iyer, do: resolve, text: "The library is open on Saturday from 9 am to 2 pm. There is no doubt counter, and everything is closed on Sunday. Have a good trip!" }
+      - { after: 1h 30m, do: close }
+
+  - customer: nikhil.jain
+    when: 47d ago at 10:30
+    category: Academics
+    title: Marks missing for Sunday's physics test
+    text: My result shows "absent" for physics in the Sunday test. I was there, seat 43, hall B-1. Chemistry and maths from the same paper are fine.
+    then:
+      - { after: 1h, by: sandeep.kulkarni, do: start, text: "That should not happen. I will ask the exam cell to look for your answer sheet." }
+      - { after: 8h, by: sandeep.kulkarni, do: resolve, text: "Found. The scanner skipped your physics sheet. You have 71 out of 100, and your rank is updated." }
+      - { after: 11h, do: close, text: "Thanks sir, I was really scared." }
+
+  - customer: harpreet.kaur
+    when: 46d ago at 08:05
+    category: Facilities
+    title: No hot water in Nilgiri hostel, first floor
+    text: The geyser in the first floor bathroom has not worked for two days. It is cold in the morning and two of us are already ill. We told the warden but nothing happened.
+    then:
+      - { after: 1h 5m, by: sandeep.kulkarni, do: priority, to: high }
+      - { after: 1h 6m, by: sandeep.kulkarni, do: start, text: "I am sorry, Harpreet. Two days is too long. The electrician comes before noon. Until then, please use the bathroom on the ground floor." }
+      - { after: 5h, by: sandeep.kulkarni, do: resolve, text: "The heating element is replaced and the water is hot again. I have also spoken to the warden: such repairs must be reported the same day." }
+      - { after: 1d 1h, do: close, text: "Hot water in the morning! Thank you." }
+
+  - customer: priyanka.joshi
+    when: 45d ago at 17:50
+    category: Billing / Fees
+    title: Refund after withdrawal from the weekend Foundation course
+    text: |-
+      Dear Sir or Madam,
+
+      I have withdrawn my younger brother from the weekend Foundation course because our family is moving to another city. The course started on a Saturday two weeks ago and he attended only two classes.
+
+      According to the fee policy, 60 % of the tuition fee is returned when the withdrawal is between day 8 and day 30. I have submitted the withdrawal form and the ID card at the front desk.
+
+      Kindly tell me when we can expect the amount, and whether you need our bank details.
+
+      Regards,
+      Priyanka Joshi
+    then:
+      - { after: 16h, by: kavita.iyer, do: start, text: "Dear Priyanka, thank you for the clear summary. I have the form. The refund normally goes back to the account that paid the fee." }
+      - { after: 18h, by: kavita.iyer, do: wait, text: "I see that the fee was paid by demand draft, so I need a cancelled cheque or the first page of the passbook. You can hand it in or upload it in the portal." }
+      - { after: 4d 2h, do: reply, text: "Sorry for the delay, we were packing. I have uploaded the cancelled cheque." }
+      - { after: 4d 18h, by: kavita.iyer, do: note, text: "₹37,200 (60 % of ₹62,000). Sent to accounts, transfer expected this week." }
+      - { after: 7d 17h, by: kavita.iyer, do: resolve, text: "₹37,200 has been transferred today. The registration fee of ₹2,500 is not refundable. We wish your brother all the best!" }
+      - { after: 8d 3h, do: close, text: "Received. Thank you for handling this so smoothly." }
+
+  - customer: diya.nair
+    when: 43d ago at 13:25
+    category: Account
+    title: Wrong mobile number in my profile
+    text: The portal has my old mobile number, so I don't get the OTP. I can show my ID card at the desk.
+    then:
+      - { after: 2h, by: imran.qureshi, do: start }
+      - { after: 2h 5m, by: imran.qureshi, do: wait, text: "I can change it as soon as I have seen your ID card. Please come to the IT desk in Block B, any day until 6 pm." }
+      - { after: 1d 3h, do: reply, text: "I was at the desk just now." }
+      - { after: 1d 3h 20m, by: imran.qureshi, do: resolve, text: "Changed. Please sign out and in again to get a test OTP." }
+
+  - customer: arjun.reddy
+    when: 42d ago at 15:40
+    title: lost my water bottle
+    text: steel bottle with a blue cap, i think in A-110 or the canteen
+    then:
+      - { after: 1h, by: sandeep.kulkarni, do: priority, to: low }
+      - { after: 1h 1m, by: sandeep.kulkarni, do: start, text: "Please look in the box for lost things at the front desk. There are three steel bottles in it." }
+      - { after: 18h, by: sandeep.kulkarni, do: resolve, text: "The front desk tells me that you found it." }
+
+  - customer: karan.malhotra
+    when: 41d ago at 18:30
+    category: Academics
+    title: Study material for module 4 not given
+    text: Everyone in batch M3 got the module 4 booklets except six of us. The store says they are finished.
+    then:
+      - { after: 15h 30m, by: sandeep.kulkarni, do: start, text: "Six copies are missing from the print run. I have ordered them. The PDF is in the portal until then." }
+      - { after: 2d 17h, by: sandeep.kulkarni, do: resolve, text: "The booklets are here. Please collect them from the store in Block A." }
+
+  - customer: lakshmi.menon
+    when: 39d ago at 11:10
+    category: Billing / Fees
+    title: Annual fee certificate for my employer
+    text: My employer needs a certificate with the total fee paid this session, on the institute's letterhead. Could you please send it by email?
+    then:
+      - { after: 3h, by: kavita.iyer, do: priority, to: low }
+      - { after: 3h 2m, by: kavita.iyer, do: start, text: "Certainly. The certificate needs a signature from accounts, which takes about two working days." }
+      - { after: 2d 5h, by: kavita.iyer, do: resolve, text: "The signed certificate is in your inbox." }
+      - { after: 2d 7h, do: close }
+
+  - customer: ritika.saxena
+    when: 38d ago at 09:35
+    category: Account
+    title: New student, no portal login yet
+    text: I joined three days ago. The admission desk said I would get my login within 24 hours, but nothing has come. My batchmates already have the homework.
+    then:
+      - { after: 25m, by: imran.qureshi, do: start, text: "Welcome to Northbridge, Ritika! Your account was waiting for a photo. I am creating it now." }
+      - { after: 45m, by: imran.qureshi, do: resolve, text: "Your login is in your email. The homework of this week is under Batch, Assignments." }
+      - { after: 1h 15m, do: close, text: "It works, thank you!" }
+
+  - customer: aarav.mehta
+    when: 36d ago at 20:15
+    category: Technical
+    title: Recorded lecture stops after 12 minutes
+    text: The recording of Wednesday's organic chemistry class always stops at 12:04. I tried my phone and my laptop. I missed the class because of fever and the recording is only there for 14 days.
+    then:
+      - { after: 13h 10m, by: imran.qureshi, do: start, text: "I get the same error. The upload was cut off. I am looking for the original file." }
+      - { after: 16h, by: imran.qureshi, do: resolve, text: "Uploaded again and checked until the end. I have also extended it: you can watch it for 14 days from today." }
+      - { after: 21h, do: close, text: "Perfect, thanks!" }
+
+  - customer: vikram.chauhan
+    when: 34d ago at 10:50
+    category: Academics
+    title: Too many different teachers for mathematics
+    text: My son has had three mathematics teachers in six weeks. Each one starts somewhere else. I am paying ₹1,38,000 a year and I want to know what you are doing about it. Please call me.
+    then:
+      - { after: 1h 40m, by: sandeep.kulkarni, do: start, text: "Mr. Chauhan, I understand. I have passed this to the academic head, who will call you today." }
+      - { after: 7h, do: escalate, text: "Nobody has called. I want to speak to the head of the institute, not to the desk." }
+      - { after: 7h 20m, by: meenakshi.raghavan, do: note, text: "I am taking the call myself. Background: one teacher is on medical leave, the replacement left after two weeks." }
+      - { after: 8h, by: meenakshi.raghavan, do: reply, text: "Thank you for your time on the phone, Mr. Chauhan. As agreed: one permanent teacher from Monday, and two extra classes to catch up." }
+      - { after: 1d 23h, by: sandeep.kulkarni, do: resolve, text: "The new timetable is in the portal. The extra classes are on two Saturdays at 3 pm." }
+      - { after: 3d 2h, do: close, text: "Let us see how it goes. Thank you for calling back." }
+
+  - customer: sneha.patil
+    when: 33d ago at 12:30
+    category: Facilities
+    title: Library too noisy in the evening
+    text: After 6 pm people use the reading hall for group discussions. There is a discussion room next door! Please do something, the exams are coming.
+    then:
+      - { after: 4h, by: sandeep.kulkarni, do: priority, to: low }
+      - { after: 4h 5m, by: sandeep.kulkarni, do: start, text: "Fair point. I will talk to the librarian." }
+      - { after: 1d 4h, by: sandeep.kulkarni, do: resolve, text: "From today somebody from the library is in the reading hall until 8 pm, and groups are sent to the discussion room." }
+
+  - customer: rohan.deshmukh
+    when: 32d ago at 17:05
+    category: Billing / Fees
+    title: charged twice for mess
+    text: my hostel bill has mess charges extra. mess is included in hostel fee na?
+    then:
+      - { after: 45m, by: kavita.iyer, do: start, text: "Yes, the mess is included. The ₹1,200 is for the guest meals of your parents' visit. Shall I send you the list?" }
+      - { after: 1h, do: reply, text: "oh ok. yes send" }
+      - { after: 1h 20m, by: kavita.iyer, do: resolve, text: "Sent by email: 8 guest meals of ₹150 each." }
+      - { after: 1h 30m, do: close }
+
+  - customer: fatima.sheikh
+    when: 31d ago at 10:00
+    category: Academics
+    title: Retest because of medical leave
+    text: I was in hospital with dengue during the last Sunday test. I have the discharge summary and the medical certificate. Can I write a retest?
+    then:
+      - { after: 1h 15m, by: sandeep.kulkarni, do: start, text: "Get well soon, Fatima! Yes, with a medical certificate you can write a retest." }
+      - { after: 1h 30m, by: sandeep.kulkarni, do: wait, text: "Please upload the certificate and tell me which day suits you: Wednesday or Friday, 4 pm." }
+      - { after: 8h, do: reply, text: "Uploaded. Friday please, I am still a bit weak." }
+      - { after: 1d, by: sandeep.kulkarni, do: resolve, text: "Friday, 4 pm, room B-3. The marks count like those of the normal test." }
+      - { after: 1d 2h, do: close, text: "Thank you sir." }
+
+  # ------------------------------------------------------------------ one to four weeks ago
+  - customer: yash.thakur
+    when: 29d ago at 16:20
+    title: hello
+    text: hello is this working??
+    then:
+      - { after: 10m, do: close, text: "sorry just testing" }
+
+  - customer: ananya.bose
+    when: 28d ago at 11:30
+    category: Facilities
+    title: Hostel room change because of snoring
+    text: |-
+      I know this sounds funny, but I have slept badly for three weeks. My roommate snores very loudly and earplugs don't help. We are good friends and we both agree that I should move.
+
+      Is there a free bed in Nilgiri, if possible on the second floor?
+    then:
+      - { after: 2h 30m, by: sandeep.kulkarni, do: start, text: "It is not funny if you can't sleep! There is one bed free in room N-212 (triple room, same fee)." }
+      - { after: 2h 45m, by: sandeep.kulkarni, do: wait, text: "Room changes cost ₹500. Is that fine, and can you move on Saturday?" }
+      - { after: 6h, do: reply, text: "Yes to both!" }
+      - { after: 2d 23h, by: sandeep.kulkarni, do: resolve, text: "You have the key for N-212. The ₹500 is on your next hostel bill. Sleep well!" }
+      - { after: 4d, do: close, text: "Slept 9 hours. Thank you!!" }
+
+  - customer: nikhil.jain
+    when: 27d ago at 13:10
+    category: Technical
+    title: Test app crashes when I open the answer key
+    text: Android 12, app version 4.2. It opens the list of tests, then I tap "Answer key" and the app closes. I reinstalled it twice.
+    then:
+      - { after: 1h, by: imran.qureshi, do: start, text: "Thanks for the details, that helps a lot. I can repeat it on an older phone and have told the app vendor." }
+      - { after: 1h 10m, by: imran.qureshi, do: note, text: "Vendor ticket is open. Their guess is the PDF viewer on Android 12 and older." }
+      - { after: 3d 2h, by: imran.qureshi, do: reply, text: "The vendor is still working on it. Until then you can open the answer key in the browser: portal, Tests, Answer keys." }
+      - { after: 5d 4h, by: imran.qureshi, do: resolve, text: "Version 4.3 is in the Play Store and fixes the crash. Sorry that it took so long." }
+      - { after: 6d, do: close, text: "Fixed for me." }
+
+  - customer: harpreet.kaur
+    when: 25d ago at 15:00
+    category: Billing / Fees
+    title: Sibling discount missing on my instalment
+    text: My sister joined the Foundation course this session. We were promised a 10 % sibling discount, but my instalment is the full amount.
+    then:
+      - { after: 2h, by: kavita.iyer, do: start, text: "Thank you for telling us. The discount is for the younger sibling's course, so let me check what was entered for your sister." }
+      - { after: 22h, by: kavita.iyer, do: resolve, text: "It was missing on your sister's invoice too. Her tuition fee is now 10 % lower and the new invoice is in the portal. Yours stays the same." }
+      - { after: 1d, do: close }
+
+  - customer: karan.malhotra
+    when: 24d ago at 20:45
+    category: Academics
+    title: Doubt class cancelled without telling us
+    text: 14 of us waited for 40 minutes for the physics doubt class today. No teacher, no message. Please at least send an SMS next time!!
+    then:
+      - { after: 13h, by: sandeep.kulkarni, do: start, text: "I apologise to all 14 of you. The teacher's train was cancelled and the message went to the wrong batch." }
+      - { after: 14h, by: sandeep.kulkarni, do: resolve, text: "The doubt class is moved to tomorrow, 5 pm. Cancellations now go out as an SMS and as a notice in the portal." }
+
+  - customer: diya.nair
+    when: 22d ago at 09:50
+    category: Facilities
+    title: ID card lost
+    text: I lost my ID card, probably in the bus. The guard let me in today but said tomorrow he won't. What do I have to do?
+    then:
+      - { after: 30m, by: sandeep.kulkarni, do: start, text: "I have told the guard, you can enter with a photo ID until you have a new one. A new card costs ₹250 and takes 3 working days." }
+      - { after: 2d 22h, by: sandeep.kulkarni, do: resolve, text: "Your new card is at the front desk. The old one no longer opens the gate." }
+      - { after: 3d 1h, do: close }
+
+  - customer: vikram.chauhan
+    when: 21d ago at 12:20
+    category: Account
+    title: Parent view shows another student
+    text: When I open the parent view, I see the marks and the attendance of a boy I don't know. If I can see his data, who can see my son's? This is a serious matter.
+    then:
+      - { after: 10m, by: imran.qureshi, do: priority, to: urgent }
+      - { after: 12m, by: imran.qureshi, do: start, text: "Mr. Chauhan, thank you for reporting this at once. I have switched off the link while I look into it." }
+      - { after: 50m, by: imran.qureshi, do: note, text: "Two students with the same surname, linked by hand to the wrong parent during admission. I compared all 412 links with the admission forms: this is the only wrong one." }
+      - { after: 2h 30m, by: imran.qureshi, do: resolve, text: "Your account was linked to the wrong student when it was created. It is corrected. Nobody else had access to your son's data; I have checked every link. The other family has been informed." }
+      - { after: 5h, do: close, text: "Thank you for the quick and honest answer." }
+
+  - customer: ritika.saxena
+    when: 19d ago at 14:40
+    category: Academics
+    title: Can I sit in the morning batch for one week?
+    text: My grandmother is in hospital and visiting hours are in the evening. Could I attend the morning batch next week instead of the evening batch? Only one week.
+    then:
+      - { after: 1h 30m, by: sandeep.kulkarni, do: start }
+      - { after: 3h, by: sandeep.kulkarni, do: resolve, text: "Of course. You are on the list of morning batch M2 for the whole week. This does not count as a batch change. I hope she gets well soon." }
+      - { after: 4h, do: close, text: "Thank you, that is a big relief." }
+
+  - customer: arjun.reddy
+    when: 18d ago at 19:30
+    category: Technical
+    title: projector in B-2 very blurry
+    text: cant read anything from the 4th row
+    then:
+      - { after: 13h 45m, by: imran.qureshi, do: priority, to: low }
+      - { after: 13h 46m, by: imran.qureshi, do: start, text: "I will clean the lens and set the focus during the lunch break." }
+      - { after: 18h, by: imran.qureshi, do: resolve, text: "It is sharp now. The lamp is old as well, a new one is ordered." }
+
+  - customer: priyanka.joshi
+    when: 17d ago at 10:15
+    by: kavita.iyer
+    category: General
+    priority: LOW
+    title: Visitor parking for the parents' meeting
+    text: Asked by phone. Is there parking for a visitor with a wheelchair at the parents' meeting, and is there a lift to the hall?
+    then:
+      - { after: 5m, by: kavita.iyer, do: start }
+      - { after: 4h, by: kavita.iyer, do: resolve, text: "Yes. One parking space next to the entrance of Block A is reserved in your name, and the lift goes up to the hall on the second floor." }
+      - { after: 1d 1h, do: close, text: "Very kind of you. Thank you." }
+
+  - customer: lakshmi.menon
+    when: 16d ago at 22:10
+    category: Billing / Fees
+    title: Payment failed but the amount was deducted
+    text: |-
+      Dear team,
+
+      I tried to pay the second instalment of ₹48,300 tonight. The page showed "transaction failed", but my bank has deducted the amount.
+
+      I have not tried again, because I don't want to pay twice. Please confirm whether you have received it.
+
+      Regards,
+      Lakshmi Menon
+    then:
+      - { after: 11h 30m, by: kavita.iyer, do: start, text: "Good morning Mrs. Menon, it was right not to pay again. The payment is not in our account yet. I have asked the payment provider." }
+      - { after: 1d 13h, by: kavita.iyer, do: reply, text: "The provider confirms that the bank will return the amount within 5 working days. I have moved your last date, so there will be no late fee." }
+      - { after: 5d 12h, do: reply, text: "The money is back in my account and I have now paid by bank transfer." }
+      - { after: 5d 14h, by: kavita.iyer, do: resolve, text: "Received, thank you. The receipt is in your inbox." }
+      - { after: 5d 15h, do: close }
+
+  - customer: aarav.mehta
+    when: 14d ago at 11:00
+    category: Academics
+    title: Answer 37 in the chemistry key is wrong
+    text: The key says B, but the reaction is SN1, so it must be D. Our teacher agrees. That is 4 marks plus the negative mark.
+    then:
+      - { after: 2h, by: sandeep.kulkarni, do: start, text: "Good catch. I have asked the chemistry department to check it." }
+      - { after: 1d 5h, by: sandeep.kulkarni, do: resolve, text: "Confirmed: D is correct. The marks of all students are corrected, and you move up 11 ranks." }
+      - { after: 1d 6h, do: close, text: "Yesss. Thanks!" }
+
+  - customer: rohan.deshmukh
+    when: 13d ago at 18:00
+    category: Facilities
+    title: cockroaches in the mess kitchen
+    text: saw 2 near the plates today. not eating there till its cleaned
+    then:
+      - { after: 15m, by: sandeep.kulkarni, do: priority, to: high }
+      - { after: 16m, by: sandeep.kulkarni, do: start, text: "Thank you for telling us. The kitchen is being cleaned tonight and pest control comes tomorrow at 7 am." }
+      - { after: 17h, by: sandeep.kulkarni, do: resolve, text: "Pest control is done and the caterer has replaced the old plate racks. There will be a check every week from now on." }
+      - { after: 1d 3h, do: close, text: "ok good" }
+
+  - customer: sneha.patil
+    when: 12d ago at 09:30
+    title: Certificate for my school
+    text: My school wants proof that I study here, to excuse me from the afternoon sports period. Whom should I ask?
+    then:
+      - { after: 1h, by: kavita.iyer, do: start, text: "You have asked the right person! I will prepare a bonafide certificate." }
+      - { after: 1d 2h, by: kavita.iyer, do: resolve, text: "It is ready at the front desk, signed and stamped." }
+      - { after: 1d 5h, do: close }
+
+  - customer: fatima.sheikh
+    when: 11d ago at 16:30
+    category: Billing / Fees
+    title: Scholarship result not announced
+    text: The committee wanted to answer within 15 working days after the last date. That was last week. Can you please check the status of my application?
+    then:
+      - { after: 1h, by: kavita.iyer, do: start, text: "Hi Fatima, let me ask the committee." }
+      - { after: 18h, by: kavita.iyer, do: note, text: "One member was on leave. The decision is signed, the letter goes out tomorrow: 30 %." }
+      - { after: 1d 19h, by: kavita.iyer, do: resolve, text: "Good news: you get a need-based scholarship of 30 %. It is taken off your remaining instalments. The letter is in your portal." }
+      - { after: 1d 20h, do: close, text: "Alhamdulillah! Thank you so much, my parents are very happy." }
+
+  - customer: nikhil.jain
+    when: 10d ago at 12:50
+    category: Account
+    title: Change email address
+    text: I can't open my old email any more. Please change it to my new one, I will write it down at the desk.
+    then:
+      - { after: 2h, by: imran.qureshi, do: start }
+      - { after: 4h, by: imran.qureshi, do: resolve, text: "Changed at the desk today. Please confirm it with the link in your new inbox." }
+
+  - customer: harpreet.kaur
+    when: 9d ago at 10:40
+    category: Technical
+    title: Attendance machine does not know my fingerprint
+    text: The machine at the gate of Block A refuses my finger every second day. I am marked absent although I was in class, and my parents get an SMS each time.
+    then:
+      - { after: 50m, by: imran.qureshi, do: start, text: "Let us scan your finger again. Please come to the IT desk in the break." }
+      - { after: 5h, by: imran.qureshi, do: resolve, text: "Two fingers are saved now, and the wrong absences are removed. Your parents get a message about it." }
+      - { after: 2d 1h, do: reopen, text: "Absent again today, and I used both fingers. My father called me in the middle of the class." }
+      - { after: 2d 4h, by: imran.qureshi, do: reply, text: "Sorry! The sensor itself seems to be the problem. I have given you a card for now. Please hold it to the reader." }
+      - { after: 3d 5h, by: imran.qureshi, do: resolve, text: "The sensor is replaced. You can use your finger or the card." }
+      - { after: 4d 3h, do: close, text: "Works every time now." }
+
+  - customer: ananya.bose
+    when: 8d ago at 15:15
+    category: Academics
+    title: Syllabus for the next term exam
+    text: Is the chapter on electromagnetic induction part of the term exam or not? Two teachers told us two different things.
+    then:
+      - { after: 1h 20m, by: sandeep.kulkarni, do: start }
+      - { after: 3h, by: sandeep.kulkarni, do: resolve, text: "It is part of the exam, but only up to mutual inductance. The full list is in the portal under Exams." }
+      - { after: 4h, do: close, text: "Thanks, I will tell the others." }
+
+  - customer: arjun.reddy
+    when: 8d ago at 20:00
+    title: refund
+    text: want my money back for the trip that was cancelled
+    then:
+      - { after: 13h 30m, by: kavita.iyer, do: category, to: Billing / Fees }
+      - { after: 13h 32m, by: kavita.iyer, do: start, text: "Hi Arjun, the ₹850 for the science centre goes back to the account that paid, for everybody who was on the list." }
+      - { after: 2d 16h, by: kavita.iyer, do: resolve, text: "All refunds for the trip were sent today." }
+      - { after: 2d 23h, do: close, text: "got it" }
+
+  # ------------------------------------------------------------------ the last week
+  - customer: vikram.chauhan
+    when: 7d 3h ago
+    category: Academics
+    title: Extra class was cancelled without a new date
+    text: In our call I was promised two extra mathematics classes. The first one took place, the second one was cancelled and there is no new date. Please keep your promises.
+    then:
+      - { after: 2h, by: sandeep.kulkarni, do: start, text: "Mr. Chauhan, the hall was needed for an exam. I will get you a date by tomorrow." }
+      - { after: 1d 1h, by: sandeep.kulkarni, do: resolve, text: "The class is the day after tomorrow at 3 pm in A-201, with the same teacher." }
+      - { after: 3d 22h, do: reopen, text: "The class was held, but for one hour and not for two. One hour is still missing." }
+      - { after: 4d 1h, by: sandeep.kulkarni, do: note, text: "Asked the teacher. Free slots are Thursday 5 pm or Saturday 3 pm. Waiting for the hall plan." }
+
+  - customer: yash.thakur
+    when: 6d 20h ago
+    category: Technical
+    title: tablet screen cracked
+    text: my institute tablet fell down. touch is not working on the right side. how much will it cost
+    then:
+      - { after: 1h, by: imran.qureshi, do: start, text: "Oh no! Please bring it to the IT desk, the service centre will look at it." }
+      - { after: 1d 2h, by: imran.qureshi, do: wait, text: "A new screen costs ₹2,900 including GST. Shall we have it repaired? Please ask your parents and tell me." }
+
+  - customer: karan.malhotra
+    when: 6d 1h ago
+    category: Billing / Fees
+    title: Can we pay the rest of the fee in smaller parts?
+    text: My father's business is slow at the moment. Could we pay the rest of the fee in monthly parts? We will pay everything, we only need a little more time.
+    then:
+      - { after: 3h, by: kavita.iyer, do: start, text: "Thank you for asking early, Karan. Monthly parts are possible if accounts agree. I have sent them your request." }
+      - { after: 1d, by: kavita.iyer, do: resolve, text: "Accounts agree: four monthly parts, no extra charge. The plan is in your portal, please accept it there." }
+      - { after: 1d 5h, do: close, text: "Thank you very much, also from my father." }
+
+  - customer: diya.nair
+    when: 5d 4h ago
+    category: Academics
+    title: Re-check of my biology paper
+    text: I would like a re-check of Section B in my last biology paper. I have paid the ₹200 in the portal.
+    then:
+      - { after: 5h, by: sandeep.kulkarni, do: start, text: "Your request is with the examiner." }
+      - { after: 2d 2h, by: sandeep.kulkarni, do: resolve, text: "Question 14 was not counted. You get 3 more marks, and the ₹200 is returned because the mistake was ours." }
+      - { after: 2d 4h, do: close, text: "I knew it! Thank you." }
+
+  - customer: priyanka.joshi
+    when: 4d 22h ago
+    category: Facilities
+    title: Street light outside the girls' hostel is broken
+    text: |-
+      The street light between the bus stop and the gate of Nilgiri hostel has not worked for about a week. Many of us come back from the evening batch at 8:45 pm and it is completely dark there.
+
+      I know that the road belongs to the city and not to the institute, but maybe a letter from you has more weight than one from students. Until then, could the guard stand at the corner when the evening batch ends?
+    then:
+      - { after: 1h, by: sandeep.kulkarni, do: priority, to: high }
+      - { after: 1h 2m, by: sandeep.kulkarni, do: start, text: "Thank you, Priyanka. From tonight a guard with a torch stands at the corner from 8:30 to 9:15 pm. I am writing to the city office." }
+      - { after: 1d 1h, by: sandeep.kulkarni, do: note, text: "The city office has a complaint number and says 7 to 10 days. I will call them every two days." }
+      - { after: 3d 2h, by: sandeep.kulkarni, do: reply, text: "Still no repair from the city. We will put up our own solar lamp on the hostel wall this week. The guard stays until then." }
+
+  - customer: ritika.saxena
+    when: 4d 6h ago
+    category: Billing / Fees
+    title: Which fee do I pay when I join in the middle of the session?
+    text: I joined late. My invoice shows the full tuition fee for the year. The admission desk told me that I only pay for the remaining months.
+    then:
+      - { after: 2h, by: kavita.iyer, do: start, text: "The desk is right, late joiners pay for the remaining months. I will correct the invoice." }
+      - { after: 1d 3h, by: kavita.iyer, do: resolve, text: "The new invoice is in the portal and shows only the months since you joined." }
+      - { after: 1d 6h, do: close }
+
+  - customer: aarav.mehta
+    when: 3d 20h ago
+    category: Technical
+    title: Portal very slow in the evening
+    text: Between 8 and 10 pm every page takes about 20 seconds. I think everybody uploads the homework at the same time.
+    then:
+      - { after: 3h, by: imran.qureshi, do: start, text: "Your guess is right, I see the same peak in our monitoring." }
+      - { after: 3h 10m, by: imran.qureshi, do: note, text: "The file server is at its limit from 8 pm. The bigger plan is ₹4,500 a month, approval needed from Meenakshi." }
+      - { after: 1d 1h, by: meenakshi.raghavan, do: note, text: "Approved." }
+      - { after: 1d 20h, by: imran.qureshi, do: resolve, text: "We moved the uploads to a faster server last night. Please tell me if it is still slow this evening." }
+      - { after: 2d 20h, do: close, text: "Much better!" }
+
+  # ------------------------------------------------------------------ the last three days
+  - customer: rohan.deshmukh
+    when: 2d 23h ago
+    category: Facilities
+    title: fan not working room S-118
+    text: ceiling fan makes noise and then stops. cant sleep
+    then:
+      - { after: 4h, by: sandeep.kulkarni, do: start, text: "The electrician has your room on the list." }
+      - { after: 1d 2h, by: sandeep.kulkarni, do: resolve, text: "The capacitor is replaced. The fan runs quietly on all speeds." }
+
+  - customer: lakshmi.menon
+    when: 2d 21h ago
+    category: Academics
+    title: Appointment with the biology teacher
+    text: Good morning. I will be in the city this week and would be glad to meet my daughter's biology teacher for ten minutes. Any time after 3 pm would suit me.
+    then:
+      - { after: 1h, by: sandeep.kulkarni, do: start }
+      - { after: 3h, by: sandeep.kulkarni, do: resolve, text: "The teacher is happy to meet you tomorrow at 3:30 pm in the staff room, Block A, first floor." }
+      - { after: 4h, do: close, text: "Wonderful, I will be there." }
+
+  - customer: harpreet.kaur
+    when: 2d 19h ago
+    title: No answer to my email
+    text: I wrote to the office email last week about the sports day and nobody replied. Are the emails being read at all?
+    then:
+      - { after: 10h, by: kavita.iyer, do: reply, text: "I am sorry, Harpreet. That mailbox is no longer used, and you should have got an automatic answer. What would you like to know?" }
+      - { after: 11h, by: kavita.iyer, do: start }
+      - { after: 1d, do: reply, text: "Can students from outside the hostel take part in the relay race?" }
+      - { after: 1d 3h, by: kavita.iyer, do: wait, text: "Yes! Every team needs four people. Please send me the names." }
+
+  - customer: nikhil.jain
+    when: 2d 17h ago
+    category: Academics
+    title: Exam hall ticket not available
+    text: The exam starts in three days and I still can't download my hall ticket. It says "dues pending", but my father paid yesterday. Please check, I am really nervous about this.
+    then:
+      - { after: 20m, by: sandeep.kulkarni, do: priority, to: urgent }
+      - { after: 22m, by: sandeep.kulkarni, do: start, text: "No need to be nervous, Nikhil. Accounts can see the payment. I will have the block removed." }
+      - { after: 1h 30m, by: sandeep.kulkarni, do: resolve, text: "You can download it now. Good luck!" }
+      - { after: 1h 45m, do: close, text: "Downloaded, thank you thank you!" }
+
+  - customer: arjun.reddy
+    when: 2d 15h ago
+    category: Account
+    title: cant reset password
+    text: reset link says expired. every time
+    then:
+      - { after: 3h, by: imran.qureshi, do: start, text: "The link works for 30 minutes. Which email app do you use? Some of them get new emails only once an hour." }
+      - { after: 3h 5m, by: imran.qureshi, do: wait, text: "Please request a new link and open it at once. Does it work then?" }
+
+  - customer: vikram.chauhan
+    when: 2d 14h ago
+    category: Billing / Fees
+    title: GST number on the invoice
+    text: The invoice for the study material has no GST number. My accountant can't use it like this.
+    then:
+      - { after: 5h, by: kavita.iyer, do: start, text: "I have asked accounts for a corrected invoice." }
+      - { after: 1d 4h, by: kavita.iyer, do: resolve, text: "The new invoice with the GST number is in your inbox." }
+      - { after: 1d 6h, do: reply, text: "The GST number is there, but now the date is wrong. It must be the date of the payment." }
+
+  - customer: ananya.bose
+    when: 2d 12h ago
+    by: sandeep.kulkarni
+    category: Facilities
+    priority: URGENT
+    title: Lift in Block A stuck with a student inside
+    text: Reported by phone by Ananya, who is outside the lift. One student is inside, calm and well, between the first and the second floor.
+    then:
+      - { after: 2m, by: sandeep.kulkarni, do: start, text: "The lift company is called and a guard is at the door talking to the student." }
+      - { after: 35m, by: sandeep.kulkarni, do: note, text: "Student is out and fine, parents informed. The lift stays locked until the company has checked it." }
+      - { after: 3h 20m, by: sandeep.kulkarni, do: resolve, text: "A door sensor was dirty. The company has cleaned all sensors and tested the lift. Thank you for staying there, Ananya!" }
+      - { after: 5h, do: close }
+
+  - customer: fatima.sheikh
+    when: 2d 10h ago
+    category: Academics
+    title: Book return date
+    text: May I keep the two reference books from the library until the end of the exam? They are due tomorrow.
+    then:
+      - { after: 2h, by: sandeep.kulkarni, do: priority, to: low }
+      - { after: 2h 5m, by: sandeep.kulkarni, do: start }
+      - { after: 4h, by: sandeep.kulkarni, do: resolve, text: "Extended until the Monday after the exam. Nobody else is waiting for them." }
+
+  - customer: karan.malhotra
+    when: 2d 8h ago
+    category: Technical
+    title: No sound in the online class
+    text: The last online class had no sound for the first 25 minutes. Will there be a recording with sound?
+    then:
+      - { after: 1h 30m, by: imran.qureshi, do: start, text: "The microphone of the room was muted. The camera has its own microphone, I will try to use that recording." }
+      - { after: 1d 5h, by: imran.qureshi, do: resolve, text: "The recording is up. The first 25 minutes are a little quiet, but you can understand everything." }
+
+  - customer: yash.thakur
+    when: 2d 5h ago
+    category: Facilities
+    title: canteen took 100 rs extra
+    text: paid 180 by upi for a 80 rs thali. they say come tomorrow come tomorrow
+    then:
+      - { after: 4h, by: kavita.iyer, do: start, text: "That is not how it should be. I will talk to the canteen." }
+      - { after: 4h 10m, by: kavita.iyer, do: wait, text: "They can find the payment if you send me a screenshot of it." }
+
+  - customer: sneha.patil
+    when: 2d 2h ago
+    category: Billing / Fees
+    title: Scholarship not deducted from my instalment
+    text: |-
+      I scored 84 % in the scholarship test, so I should get a 30 % waiver. My second instalment still shows the full amount of ₹48,300.
+
+      The last date is the day after tomorrow. Should I pay the full amount or wait? I don't want to pay a late fee because of this.
+    then:
+      - { after: 1h, by: kavita.iyer, do: start, text: "Please wait, Sneha. I will check this with the scholarship committee." }
+      - { after: 20h, do: escalate, text: "The last date is tomorrow and the portal still shows the full amount." }
+      - { after: 21h, by: kavita.iyer, do: reply, text: "I have moved your last date by one week, so there is no late fee. The committee confirms the 30 %." }
+      - { after: 23h, by: kavita.iyer, do: resolve, text: "The waiver is entered. Your instalment is now ₹33,810." }
+
+  - customer: diya.nair
+    when: 1d 23h ago
+    category: General
+    title: Wrong spelling of my name on the certificate
+    text: My participation certificate from the science quiz says "Divya". My name is Diya.
+    then:
+      - { after: 5h, by: kavita.iyer, do: priority, to: low }
+      - { after: 5h 1m, by: kavita.iyer, do: start, text: "Sorry, Diya! I have asked for a new print. It takes two or three days." }
+
+  - customer: priyanka.joshi
+    when: 1d 21h ago
+    category: Technical
+    title: Printer in the library prints only half of each page
+    text: The right half of every page is empty. The same file prints correctly at the shop outside, so it is not the file.
+    then:
+      - { after: 3h, by: imran.qureshi, do: start, text: "Thanks for trying it out elsewhere. It sounds like the drum, I am ordering one." }
+      - { after: 3h 5m, by: imran.qureshi, do: note, text: "Drum ordered, ₹3,150, delivery in 2 days. A sign on the printer sends people to Block B." }
+
+  - customer: aarav.mehta
+    when: 1d 19h ago
+    category: Facilities
+    title: Locker 87 does not open
+    text: The lock of my locker turns, but the door stays shut. My calculator is inside and I need it for the test.
+    then:
+      - { after: 7h, by: sandeep.kulkarni, do: start, text: "The caretaker has a master key and is on the way." }
+      - { after: 9h, by: sandeep.kulkarni, do: resolve, text: "It is open and the lock is replaced. Your new key is at the front desk." }
+      - { after: 10h, do: close, text: "Calculator saved" }
+
+  - customer: harpreet.kaur
+    when: 1d 16h ago
+    category: Academics
+    title: Attendance below 80 % because of the broken machine
+    text: The wrong absences from last week are still in my attendance. It shows 76 %, and below 80 % I lose my scholarship. Imran sir said they were removed.
+    then:
+      - { after: 1h, do: escalate, text: "The scholarship committee looks at the attendance this week." }
+      - { after: 1h 45m, by: imran.qureshi, do: start, text: "I removed them from the machine, but not from the report. That was my mistake. I am doing it now." }
+      - { after: 5h, by: imran.qureshi, do: resolve, text: "Your attendance is 91 %. I have also told the scholarship committee, so there is nothing you need to do." }
+      - { after: 6h, do: close, text: "Thank you for telling them!" }
+
+  - customer: arjun.reddy
+    when: 1d 13h ago
+    category: Billing / Fees
+    title: fees left
+    text: how much is left to pay for me
+    then:
+      - { after: 4h, by: kavita.iyer, do: start }
+      - { after: 4h 5m, by: kavita.iyer, do: resolve, text: "₹34,500, the third instalment. You can always see the balance in the portal under Fees." }
+
+  - customer: ritika.saxena
+    when: 1d 10h ago
+    category: Facilities
+    title: Please switch on the lights in the cycle stand
+    text: It is dark when the evening batch ends and I could not find my cycle for ten minutes yesterday.
+    then:
+      - { after: 2h, by: meenakshi.raghavan, do: assign, to: sandeep.kulkarni }
+      - { after: 3h, by: sandeep.kulkarni, do: start, text: "The timer was set to the wrong hour. The lights now go on at 5:45 pm. Please tell me tomorrow whether it is bright enough." }
+
+  - customer: rohan.deshmukh
+    when: 1d 7h ago
+    category: Academics
+    title: rank list wrong
+    text: i have more marks than the guy above me. check sunday test
+    then:
+      - { after: 3h, by: sandeep.kulkarni, do: start, text: "With the same total, the higher physics marks decide. But let me check your two papers." }
+
+  - customer: lakshmi.menon
+    when: 1d 4h ago
+    category: Account
+    title: A second parent login for my husband
+    text: Is it possible to have a separate login for my husband? At the moment we share mine, and the OTP always comes to my phone.
+    then:
+      - { after: 5h, by: imran.qureshi, do: start, text: "Yes, every student can have two parent accounts." }
+      - { after: 5h 5m, by: imran.qureshi, do: wait, text: "Please send me his full name, email address and mobile number through the form in the portal (Profile, Add a parent)." }
+
+  - customer: vikram.chauhan
+    when: 1d 2h ago
+    category: Technical
+    title: I do not get the SMS about absences
+    text: My son was absent on one day last week because of fever. Other parents get an SMS within an hour. I got nothing. What if he had not been at home?
+    then:
+      - { after: 3h, do: escalate, text: "This is about the safety of my son. I expect an answer today." }
+      - { after: 4h, by: imran.qureshi, do: start, text: "You are right, this must work. I can see that the SMS was sent but not delivered. I am asking the SMS provider for the reason." }
+      - { after: 10h, by: imran.qureshi, do: note, text: "His number is on the do-not-disturb list, and our messages are registered as advertising instead of service messages. The provider changes it within a day, then I test it with him." }
+
+  - customer: nikhil.jain
+    when: 23h ago
+    category: Facilities
+    title: Chairs in hall B-1 are too low
+    text: For a three hour paper the chairs in the last two rows are really too low. My back hurt after one hour. Maybe swap them with those from the seminar room?
+    then:
+      - { after: 2h, by: sandeep.kulkarni, do: priority, to: low }
+      - { after: 2h 5m, by: sandeep.kulkarni, do: start, text: "Good idea. I will measure both and talk to the exam cell." }
+
+  - customer: fatima.sheikh
+    when: 20h ago
+    category: Technical
+    title: My submitted homework has disappeared
+    text: I submitted the maths assignment on time and saw the green tick. Today the portal says "not submitted" and the last date is over. I still have the file with its date.
+    then:
+      - { after: 1h, by: imran.qureshi, do: start, text: "Some uploads were not copied to the new server. I am bringing them back, you will not lose any marks." }
+      - { after: 6h, by: imran.qureshi, do: resolve, text: "Your homework is there again, with the original date. Eleven other students had the same problem and it is solved for them too." }
+      - { after: 8h, do: close, text: "Yes I can see it. Thank you!" }
+
+  - customer: karan.malhotra
+    when: 17h ago
+    title: Test on Sunday?
+    text: Is there a test this Sunday or not? The portal and the notice board say different things.
+
+  - customer: ananya.bose
+    when: 14h ago
+    category: Academics
+    title: Request for the board notes of a missed lecture
+    text: |-
+      Hello,
+
+      I missed the last lecture on genetics because of my cousin's wedding. The recording is there, but the board is hard to read in the second half.
+
+      Could the teacher share the board notes, or a photo of them?
+
+      Thank you!
+    then:
+      - { after: 5h, by: sandeep.kulkarni, do: start, text: "Hi Ananya, I have asked the teacher for the notes." }
+
+  - customer: yash.thakur
+    when: 12h ago
+    category: Account
+    title: someone else is using my account
+    text: my watch history has lectures i never opened. class 12 bio. i am in foundation
+    then:
+      - { after: 9h, by: imran.qureshi, do: start, text: "Please change your password now, and don't use the same one anywhere else. I will check from where your account was used." }
+
+  # ------------------------------------------------------------------ the last few hours
+  - customer: priyanka.joshi
+    when: 7h ago
+    category: Billing / Fees
+    title: Late fee waiver because of the bank strike
+    text: The banks were on strike for two days, so my transfer arrived late. Could you kindly remove the late fee of ₹200? I have uploaded the message of my bank in the portal.
+    then:
+      - { after: 2h, by: meenakshi.raghavan, do: assign, to: kavita.iyer }
+
+  - customer: aarav.mehta
+    when: 6h ago
+    category: Academics
+    title: Change from evening to morning batch
+    text: From next month I have school in the afternoon. Is there a seat in a morning batch, and what does the change cost? I have not changed my batch this session.
+
+  - customer: ritika.saxena
+    when: 5h ago
+    category: Technical
+    title: App does not send notifications any more
+    text: Since the last update I get no notifications for new assignments. They are allowed in the settings of my phone (iPhone 13).
+    then:
+      - { after: 1h, by: meenakshi.raghavan, do: assign, to: imran.qureshi }
+
+  - customer: sneha.patil
+    when: 4h ago
+    category: Facilities
+    title: Water cooler on the second floor is empty
+    text: The water cooler in Block A, second floor, has been empty for hours. We have to go down in every break.
+    then:
+      - { after: 1h, by: sandeep.kulkarni, do: start, text: "The tank is being filled now. The float valve was stuck." }
+      - { after: 2h 30m, by: sandeep.kulkarni, do: resolve, text: "There is water again, and the filter was changed at the same time." }
+
+  - customer: harpreet.kaur
+    when: 3h ago
+    category: General
+    title: Lost a small gold earring
+    text: I lost a small gold earring today, probably in the library or on the stairs of Block B. It belonged to my grandmother. Please ask the cleaning staff.
+    then:
+      - { after: 30m, by: kavita.iyer, do: priority, to: high }
+      - { after: 32m, by: kavita.iyer, do: start, text: "I have called the cleaning team and the library. They keep everything they sweep up on these stairs today." }
+
+  - customer: rohan.deshmukh
+    when: 2h 30m ago
+    category: Facilities
+    title: no power in sahyadri 2nd floor
+    text: since 1 hour. phone 4%
+    then:
+      - { after: 10m, by: kavita.iyer, do: priority, to: urgent }
+
+  - customer: lakshmi.menon
+    when: 2h ago
+    category: Billing / Fees
+    title: Due date of the third instalment
+    text: Could you please tell me the exact due date and the amount of the third instalment? I would like to set up the transfer before I travel.
+
+  - customer: diya.nair
+    when: 1h 20m ago
+    title: Two questions about the summer break
+    text: Does the hostel stay open during the summer break, and can I leave my things in the room?
+
+  - customer: arjun.reddy
+    when: 50m ago
+    category: Technical
+    title: wifi password
+    text: whats the new wifi password for the library
+    then:
+      - { after: 5m, do: close, text: "found it on the wall" }
+
+  - customer: nikhil.jain
+    when: 35m ago
+    category: Academics
+    title: Hall ticket has the wrong exam hall
+    text: My hall ticket says hall C-1, but there is no Block C. My friends all have B-1. The paper is tomorrow at 10. Please check!
+    then:
+      - { after: 10m, do: escalate, text: "The exam is tomorrow morning and I don't know where I have to go." }
+
+  - customer: fatima.sheikh
+    when: 12m ago
+    category: General
+    title: Thank you, and one small suggestion
+    text: First of all, thank you for the help with my homework. A small suggestion - could the portal send an email when a homework is really saved? Then nobody has to worry.

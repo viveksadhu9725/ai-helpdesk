@@ -53,6 +53,9 @@ services:
         # connection, and a half-started PostgreSQL would fail it.
         condition: service_healthy
       mailpit:
+        # The backend runs fine without a mail server, and mail is not part of its health.
+        # Waiting here only makes the local start order predictable, and Mailpit is ready in
+        # seconds. A deployment has no such dependency.
         condition: service_healthy
     environment:
       # prod by default (the image's own default); BACKEND_PROFILES=prod,demo fills an empty

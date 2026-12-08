@@ -16,7 +16,6 @@ target/
 # variables; no .env file is ever copied into an image.
 .env
 .env.*
-!.env.example
 *.pem
 *.key
 *.p12

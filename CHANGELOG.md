@@ -58,8 +58,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Notifications: customers and the team are told what happened to their tickets, never about their own actions. `GET /api/v1/notifications` (paged, `unread=true`), `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read` and `POST /api/v1/notifications/read-all`.
 - Emails for the notifications that need attention, as plain text and HTML with a link to the ticket. Switched by `MAIL_ENABLED`; a mail server that is down never affects the action itself.
 - Reports for agents and admins. `GET /api/v1/reports/summary` shows what came in and what was finished, tickets by status, priority and category, average and median response and resolution times, how often deadlines were missed, escalations and the work of every agent. `GET /api/v1/reports/trend` shows created and resolved tickets and the backlog for each day or week.
+- Demo data: the `demo` profile fills an empty database with a fictional coaching institute (19 people, 84 tickets with comments and history, spread over the last 60 days). Restarting adds nothing, and a database that already has tickets is left alone. The passwords come from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`; only the `dev` profile has defaults.
+- Eight sample policy documents of the same institute in `samples/kb/`, for the knowledge base.
+- Swagger UI: groups in a useful order, examples for requests, answers and errors, and login examples that work with the demo data.
+- `docs/ARCHITECTURE.md` with diagrams of the system, a request and the data model, and a walkthrough in `docs/API.md`.
+- The database refuses a ticket that was answered, resolved or closed before it was created.
 
 ### Changed
+- In the OpenAPI document, comments have the tag `Comments` and the history of a ticket belongs to `Tickets`. Errors are described with their `code` and `errors`, and optional filters are no longer filled in when you try a request.
 - JSON numbers and booleans must be real ones: text such as `"3"`, `"true"` or `""` in their place is a `400` instead of being converted or read as `null`.
 - A badly encoded query string (for example `?q=100%`) now returns `400 VALIDATION_FAILED` instead of `500`.
 - A number sent for a named value in a JSON body (for example `"role": 1`) is now refused with `400` instead of being read as a position in the list.

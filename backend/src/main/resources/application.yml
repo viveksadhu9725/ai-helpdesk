@@ -47,6 +47,16 @@ spring:
       pool:
         size: 3
 
+  # The mail server. The defaults are Mailpit from docker-compose.yml.
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    properties:
+      # Milliseconds. By default a thread waits forever for a server that doesn't answer.
+      "[mail.smtp.connectiontimeout]": 5000
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
+
   flyway:
     enabled: true
     locations: classpath:db/migration
@@ -81,6 +91,15 @@ helpdesk:
     # How many ticket ids a job loads at once.
     page-size: 100
 
+  # Emails about tickets (see NotificationMailProperties). Off unless a profile or MAIL_ENABLED turns
+  # them on.
+  mail:
+    enabled: ${MAIL_ENABLED:false}
+    from: ${MAIL_FROM:helpdesk@localhost}
+    # Where people open the web app. Emails link to it.
+    base-url: ${APP_BASE_URL:http://localhost:5173}
+    retry-delay: 2s
+
   # First admin account, created on startup when no active admin exists (see InitialAdminSeeder).
   # Empty by default: then the app starts without creating one and logs a warning.
   admin:
@@ -96,6 +115,11 @@ management:
   endpoint:
     health:
       show-details: never
+  health:
+    mail:
+      # The app works without its mail server. Otherwise health would say "down", and a hosting platform
+      # would restart the app for nothing.
+      enabled: false
   info:
     # Shows the build version and time from build-info.properties on /actuator/info.
     build:

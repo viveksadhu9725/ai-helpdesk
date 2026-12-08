@@ -10,6 +10,12 @@ helpdesk:
   admin:
     email: ""
     password: ""
+  # Tests never send emails, whatever MAIL_ENABLED says in the shell. The few that look at emails
+  # replace the mail sender (see CapturingMailSender).
+  mail:
+    enabled: false
+    from: helpdesk@example.com
+    base-url: https://help.example.com
   # A fixed, public key for tests only, so tests never depend on JWT_SECRET from the shell.
   # It is base64 of "helpdesk-test-only-signing-key-0123456789-never-use-outside-tests".
   jwt:

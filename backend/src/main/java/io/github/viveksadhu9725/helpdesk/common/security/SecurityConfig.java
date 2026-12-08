@@ -78,6 +78,7 @@ public class SecurityConfig {
 				.requestMatchers(HttpMethod.GET, CONFIGURATION_READS).authenticated()
 				.requestMatchers(CONFIGURATION_READS).hasRole("ADMIN")
 				.requestMatchers("/api/v1/settings", "/api/v1/settings/**").hasRole("ADMIN")
+				.requestMatchers("/api/v1/reports/**").hasAnyRole("AGENT", "ADMIN")
 				.anyRequest().authenticated())
 			.oauth2ResourceServer(resourceServer -> resourceServer
 				.bearerTokenResolver(bearerTokenResolver())

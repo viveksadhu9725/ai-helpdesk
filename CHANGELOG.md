@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Nobody overwrites someone else's change: ticket updates carry the `version` they are based on, and the second of two simultaneous changes gets a `409 CONFLICT`.
 - Notifications: customers and the team are told what happened to their tickets, never about their own actions. `GET /api/v1/notifications` (paged, `unread=true`), `GET /api/v1/notifications/unread-count`, `POST /api/v1/notifications/{id}/read` and `POST /api/v1/notifications/read-all`.
 - Emails for the notifications that need attention, as plain text and HTML with a link to the ticket. Switched by `MAIL_ENABLED`; a mail server that is down never affects the action itself.
+- Reports for agents and admins. `GET /api/v1/reports/summary` shows what came in and what was finished, tickets by status, priority and category, average and median response and resolution times, how often deadlines were missed, escalations and the work of every agent. `GET /api/v1/reports/trend` shows created and resolved tickets and the backlog for each day or week.
 
 ### Changed
 - JSON numbers and booleans must be real ones: text such as `"3"`, `"true"` or `""` in their place is a `400` instead of being converted or read as `null`.

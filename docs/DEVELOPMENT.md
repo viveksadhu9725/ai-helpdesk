@@ -497,7 +497,7 @@ The log only ever goes to the screen, never to a file inside the container: a co
 ```powershell
 docker compose exec backend id            # uid=10001(helpdesk) ... : not root
 docker compose exec backend ls -l /app    # application.jar and lib/, owned by root, read-only
-docker image ls helpdesk-backend          # about 420 MB
+docker image ls --tree helpdesk-backend   # 136 MB to download, about 420 MB on disk
 docker image history helpdesk-backend:local   # which layer is how big
 ```
 

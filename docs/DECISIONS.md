@@ -768,11 +768,11 @@ Template:
 - Trade-offs / alternatives:
   - Digests have to be refreshed by hand (or by Dependabot, which does understand Docker). A floating `21-jre-alpine` would update itself, and would also change the runtime under me without a commit.
   - Alpine uses musl instead of glibc. Temurin builds and tests its Alpine images for it, and this application has no native libraries, so the difference is invisible here. For a native dependency I would move to the `-noble` variant.
-  - `jlink` could cut the image to about 250 MB, but it means listing the Java modules a reflective framework needs. One missing module fails at runtime, not at build time. 420 MB is not worth that risk.
+  - `jlink` could cut the image by a third, but it means listing the Java modules a reflective framework needs. One missing module fails at runtime, not at build time. 136 MB to download is not worth that risk.
 
 ## D66: The jar ships in four layers, and tests do not run in the image build (2026-12-09, task H-019)
 
-- Context: a Spring Boot jar is one 66 MB file. Copied as one file, every code change rewrites all 66 MB, so every deploy pushes and pulls 66 MB for a change of a few lines.
+- Context: a Spring Boot jar is one 66 MB file. Copied as one file, every code change rewrites all of it, so every deploy pushes and pulls the whole 66 MB for a change of a few lines.
 - Decision:
   - The build stage runs `java -Djarmode=tools -jar application.jar extract --layers`, and the runtime stage copies the four results (dependencies, loader, snapshot dependencies, application) with four separate `COPY` lines, least-changing first.
   - Before that, the build copies `pom.xml` and the Maven wrapper **alone** and downloads the dependencies, so a code change does not download them again.

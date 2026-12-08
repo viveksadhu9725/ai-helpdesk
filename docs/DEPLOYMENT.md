@@ -15,7 +15,7 @@ docker build -t helpdesk-backend ./backend
 | | |
 |---|---|
 | Base image | `eclipse-temurin:21.0.13.1_2-jre-alpine-3.24`, pinned to its digest |
-| Size | about 420 MB unpacked (165 MB Java runtime, 66 MB dependencies, 0.5 MB application code) |
+| Size | 136 MB to download, about 420 MB unpacked on disk. Most of it is the Java runtime; this project's dependencies are 66 MB of it, and its own code 0.45 MB |
 | Runs as | user `helpdesk`, uid 10001, no login shell. Never root |
 | Listens on | port 8080 inside the container (`SERVER_PORT`) |
 | Needs | a PostgreSQL 17 database with the `pgvector` extension available |

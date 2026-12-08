@@ -375,7 +375,8 @@ class TicketCommentApiTest {
 
 	@Test
 	void customersExplainWhyTheyReopenOrClose() {
-		long id = ticket(Map.of("status", "RESOLVED", "resolved_at", Timestamp.from(Instant.now())));
+		Timestamp now = Timestamp.from(Instant.now());
+		long id = ticket(Map.of("created_at", now, "status", "RESOLVED", "resolved_at", now));
 
 		assertFieldErrors(status(owner, id, Map.of("status", "CLOSED", "note", "Secret", "internal", true)),
 				"internal");

@@ -2,7 +2,12 @@ package io.github.viveksadhu9725.helpdesk.demo;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -19,15 +24,19 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.ApplicationContext;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.domain.Limit;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github.viveksadhu9725.helpdesk.TestcontainersConfiguration;
 import io.github.viveksadhu9725.helpdesk.demo.DemoDataSeeder.Outcome;
 import io.github.viveksadhu9725.helpdesk.report.dto.ReportSummaryResponse;
+import io.github.viveksadhu9725.helpdesk.sla.SlaPolicyService;
+import io.github.viveksadhu9725.helpdesk.ticket.TicketRepository;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -50,6 +59,12 @@ class DemoDataSeederTest {
 	private JdbcClient jdbc;
 
 	@Autowired
+	private TicketRepository tickets;
+
+	@Autowired
+	private PlatformTransactionManager transactionManager;
+
+	@Autowired
 	private MockMvcTester mvc;
 
 	@Autowired
@@ -68,7 +83,8 @@ class DemoDataSeederTest {
 		assertThat(count("ticket_comments where internal")).isPositive();
 		assertThat(count("ticket_comments where source = 'SYSTEM'")).isPositive();
 		assertThat(count("ticket_events where type = 'ESCALATED'")).isPositive();
-		assertThat(count("tickets where category_id is null")).isPositive();
+		assertThat(count("tickets where category_id is null")).isBetween(1L, 15L);
+		assertThat(jdbc.sql("select count(distinct category_id) from tickets").query(Long.class).single()).isEqualTo(6);
 	}
 
 	/** The demo admin must not count as the first admin. */
@@ -97,6 +113,16 @@ class DemoDataSeederTest {
 	@Test
 	void nobodyIsNotified() {
 		assertThat(count("notifications")).isZero();
+	}
+
+	/** Otherwise they would raise priorities and send emails about old tickets right after the start. */
+	@Test
+	void theJobsHaveNothingLeftToDo() {
+		Instant now = Instant.now();
+
+		assertThat(tickets.findOverdueIds(now, 0, Limit.unlimited())).isEmpty();
+		assertThat(tickets.findForgottenIds(now.minus(Duration.ofDays(DemoContent.AUTO_CLOSE_DAYS)), 0, Limit.unlimited()))
+			.isEmpty();
 	}
 
 	@Test
@@ -143,17 +169,37 @@ class DemoDataSeederTest {
 	@Transactional
 	void withoutPasswordsTheStartFails() {
 		clear();
-		try (var context = new AnnotationConfigApplicationContext()) {
-			context.setParent(application);
-			context.registerBean(DemoProperties.class, () -> new DemoProperties("", "", ""),
-					bean -> bean.setPrimary(true));
-			context.register(DemoDataSeeder.class);
-			context.refresh();
 
-			assertThatIllegalStateException().isThrownBy(() -> context.getBean(DemoDataSeeder.class).run(null))
-				.withMessageContaining("DEMO_ADMIN_PASSWORD");
-		}
+		assertThatIllegalStateException().isThrownBy(() -> runWith(new DemoProperties("", "", "")))
+			.withMessageContaining("DEMO_ADMIN_PASSWORD");
+
 		assertThat(count("users")).isZero();
+	}
+
+	@Test
+	@Transactional
+	void thePasswordOfTheRealAdminIsRefused() {
+		clear();
+
+		assertThatIllegalStateException()
+			.isThrownBy(() -> runWith(new DemoProperties("Test-admin-1", "Real-owner-1", "Test-customer-1")))
+			.withMessageContaining("must all be different");
+
+		assertThat(count("users")).isZero();
+	}
+
+	/** People without tickets would look like finished demo data to the next start. */
+	@Test
+	@Transactional
+	void everythingIsRolledBackWhenATicketFails() {
+		clear();
+		SlaPolicyService broken = mock();
+		when(broken.dueTimes(any(), any())).thenThrow(new IllegalStateException("broken on purpose"));
+
+		assertThatIllegalStateException().isThrownBy(() -> runWith(broken)).withMessage("broken on purpose");
+
+		// The seeder takes part in the transaction of this test, so it can only mark it.
+		assertThat(transactionManager.getTransaction(null).isRollbackOnly()).isTrue();
 	}
 
 	@ParameterizedTest
@@ -192,6 +238,20 @@ class DemoDataSeederTest {
 			.exchange();
 		assertThat(result).hasStatusOk();
 		return "Bearer " + json.readTree(result.getResponse().getContentAsByteArray()).get("accessToken").asString();
+	}
+
+	/** Runs a seeder that gets this bean in place of the application's own. */
+	@SuppressWarnings("unchecked")
+	private void runWith(Object replacement) {
+		Class<Object> type = (Class<Object>) (replacement instanceof SlaPolicyService ? SlaPolicyService.class
+				: replacement.getClass());
+		try (var context = new AnnotationConfigApplicationContext()) {
+			context.setParent(application);
+			context.registerBean(type, () -> replacement, bean -> bean.setPrimary(true));
+			context.register(DemoDataSeeder.class);
+			context.refresh();
+			context.getBean(DemoDataSeeder.class).run(null);
+		}
 	}
 
 	private void clear() {

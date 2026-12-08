@@ -99,6 +99,14 @@ class DemoTicketsTest {
 	/** Otherwise a typing mistake would quietly leave a ticket without its category. */
 	@Test
 	void everyCategoryExists() {
+		Stream<String> later = CONTENT.tickets()
+			.stream()
+			.filter(ticket -> ticket.then() != null)
+			.flatMap(ticket -> ticket.then().stream())
+			.filter(step -> step.action().equals("category"))
+			.map(DemoTicket.Step::to);
+
+		assertThat(later).isNotEmpty().allMatch(CATEGORIES::contains);
 		assertThat(CONTENT.tickets()).extracting(DemoTicket::category)
 			.filteredOn(Objects::nonNull)
 			.allMatch(CATEGORIES::contains);

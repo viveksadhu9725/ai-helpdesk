@@ -4,11 +4,23 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
+import java.io.IOException;
+import java.io.InputStream;
+
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.bind.PropertySourcesPlaceholdersResolver;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.boot.env.YamlPropertySourceLoader;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.io.ClassPathResource;
 
 import io.github.viveksadhu9725.helpdesk.user.PasswordPolicy;
+import io.github.viveksadhu9725.helpdesk.user.Role;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 class DemoPropertiesTest {
 
@@ -52,6 +64,39 @@ class DemoPropertiesTest {
 			.isThrownBy(() -> new DemoProperties(admin, agent, customer).check(policy, REAL_ADMIN))
 			.withMessageContaining("different")
 			.satisfies(ex -> assertThat(ex.getMessage()).doesNotContain("Demo-", "Real-"));
+	}
+
+	/** Otherwise a public demo would start with an admin password that everybody can read in the repository. */
+	@Test
+	void productionHasNoDefaults() throws IOException {
+		assertThat(bind("application-prod.yml", "application.yml")).isEqualTo(new DemoProperties("", "", ""));
+	}
+
+	@Test
+	void theLocalDefaultsAreAcceptedAndFitTheExamplesInSwaggerUi() throws IOException {
+		DemoProperties local = bind("application-dev.yml", "application.yml");
+		JsonNode logins;
+		try (InputStream file = new ClassPathResource("openapi/examples.json").getInputStream()) {
+			logins = JsonMapper.shared().readTree(file).get("POST /api/v1/auth/login").get("request");
+		}
+
+		assertThatCode(() -> local.check(policy, REAL_ADMIN)).doesNotThrowAnyException();
+		assertThat(logins).hasSize(2).allSatisfy(login -> {
+			var person = DemoContent.load().people().get(login.get("email").asString().split("@")[0]);
+			assertThat(login.get("password").asString())
+				.isEqualTo(person.role() == Role.AGENT ? local.agentPassword() : local.customerPassword());
+		});
+	}
+
+	/** Binds the settings from the given files only (first file wins), without the shell's variables. */
+	private static DemoProperties bind(String... files) throws IOException {
+		MutablePropertySources sources = new MutablePropertySources();
+		for (String file : files) {
+			new YamlPropertySourceLoader().load(file, new ClassPathResource(file)).forEach(sources::addLast);
+		}
+		return new Binder(ConfigurationPropertySources.from(sources), new PropertySourcesPlaceholdersResolver(sources))
+			.bind("helpdesk.demo", DemoProperties.class)
+			.get();
 	}
 
 	@Test

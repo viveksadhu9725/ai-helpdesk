@@ -47,11 +47,17 @@ spring:
       pool:
         size: 3
 
-  # The mail server. The defaults are Mailpit from docker-compose.yml.
+  # The mail server. The defaults are Mailpit from docker-compose.yml, which takes any email
+  # without a login. A real provider needs MAIL_USERNAME / MAIL_PASSWORD and, almost always,
+  # MAIL_AUTH=true and MAIL_STARTTLS=true on port 587.
   mail:
     host: ${MAIL_HOST:localhost}
     port: ${MAIL_PORT:1025}
+    username: ${MAIL_USERNAME:}
+    password: ${MAIL_PASSWORD:}
     properties:
+      "[mail.smtp.auth]": ${MAIL_AUTH:false}
+      "[mail.smtp.starttls.enable]": ${MAIL_STARTTLS:false}
       # Milliseconds. By default a thread waits forever for a server that doesn't answer. Some servers
       # check an email for a while before they say that they took it, so "timeout" is longer.
       "[mail.smtp.connectiontimeout]": 5000

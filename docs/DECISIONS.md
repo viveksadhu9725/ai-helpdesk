@@ -755,3 +755,93 @@ Template:
   - A visitor can change the password of a shared account, or write nonsense into tickets. Resetting the demo database fixes both.
   - The defaults for agents and customers may be used on a public demo. They are published anyway, and the login examples in Swagger UI work with them.
   - Whoever starts `dev,demo` on a public server still has an admin account with a known password. The `dev` profile is not for servers.
+
+## D65: Base images are pinned to an exact version and its digest (2026-12-09, task H-019)
+
+- Context: the Dockerfile has to produce the same runtime today, in CI, and on a hosting platform in six months.
+- Decision: both stages name an exact Temurin build, `eclipse-temurin:21.0.13.1_2-jdk-alpine-3.24` and `...-jre-alpine-3.24`, each followed by its `@sha256:` digest. A JDK (with a compiler) builds, a JRE (without one) runs. I update the two lines together when a new Java 21 patch comes out.
+- Why:
+  - A tag can be moved to different content. A digest cannot, so "it worked yesterday" keeps meaning something, and an attacker who takes over a tag does not get into my image.
+  - Writing the version next to the digest keeps the line readable: the digest alone says nothing about which Java it is.
+  - Temurin is the same build CI uses for the tests, and the Alpine variant is the smallest one Temurin publishes.
+  - The build stage needs a compiler and Maven, the finished image does not. Shipping a JDK would add about 100 MB and a compiler that nothing uses.
+- Trade-offs / alternatives:
+  - Digests have to be refreshed by hand (or by Dependabot, which does understand Docker). A floating `21-jre-alpine` would update itself, and would also change the runtime under me without a commit.
+  - Alpine uses musl instead of glibc. Temurin builds and tests its Alpine images for it, and this application has no native libraries, so the difference is invisible here. For a native dependency I would move to the `-noble` variant.
+  - `jlink` could cut the image to about 250 MB, but it means listing the Java modules a reflective framework needs. One missing module fails at runtime, not at build time. 420 MB is not worth that risk.
+
+## D66: The jar ships in four layers, and tests do not run in the image build (2026-12-09, task H-019)
+
+- Context: a Spring Boot jar is one 66 MB file. Copied as one file, every code change rewrites all 66 MB, so every deploy pushes and pulls 66 MB for a change of a few lines.
+- Decision:
+  - The build stage runs `java -Djarmode=tools -jar application.jar extract --layers`, and the runtime stage copies the four results (dependencies, loader, snapshot dependencies, application) with four separate `COPY` lines, least-changing first.
+  - Before that, the build copies `pom.xml` and the Maven wrapper **alone** and downloads the dependencies, so a code change does not download them again.
+  - The image build does not run the tests.
+- Why:
+  - Measured on this project: a cold build takes 168 s, a rebuild after a one-line code change 45 s, and only the application layer (0.45 MB of 66.6 MB) is written again. Everything else comes from the cache.
+  - CI already runs the full `./mvnw -B verify` on every pull request and on `main`, so tests in the image build would only make every deploy twice as slow. The integration tests also start PostgreSQL with Testcontainers, which needs a Docker daemon that a Docker build does not have.
+  - `-Djarmode=layertools` is what Spring Boot 2 and 3 used; Spring Boot 4 replaced it with `jarmode=tools ... extract`. I checked the current Spring Boot reference and ran it on this project's jar.
+- Trade-offs / alternatives:
+  - An image built from untested code is possible in principle. In practice the only route to `main` is a pull request with a green `ci-ok`, and a separate CI job builds the image on every backend change.
+  - `dependency:go-offline` does not fetch quite everything, so the package step still downloads a few plugin artifacts. It is cached all the same.
+  - Spring Boot's own `spring-boot:build-image` (buildpacks) would do the layering for me, but produces a bigger image and hides what is inside. A Dockerfile I can read line by line is worth more here.
+
+## D67: The container runs as a user that is not root and cannot write its own code (2026-12-09, task H-019)
+
+- Decision: the image creates `helpdesk` (uid 10001) with `-s /sbin/nologin` and no home directory, and switches to it with `USER` before the entrypoint. The application files stay owned by root and world-readable, so the running process can read them and not change them. CI fails if the image ever declares root or starts a process as uid 0.
+- Why:
+  - Inside a container, root is still root: with a container escape or a mounted volume it is the host's root. A normal user limits what a break-in through the application can reach.
+  - The application needs no write access anywhere except `/tmp`, so giving it none closes the simplest way to plant code that the next restart would run.
+  - No login shell means the account is useless to anyone who finds a way to run `su helpdesk`.
+  - A check in CI is worth more than a comment: a `USER` line is easy to drop in a later edit, and nothing else would notice.
+- Trade-offs / alternatives:
+  - A port below 1024 would need root. The application listens on 8080, so this never comes up.
+  - A fixed uid (10001) matters when a volume is mounted: the numbers have to match on both sides. Nothing is mounted today.
+  - A read-only root filesystem would go one step further. It needs a writable `/tmp` mount and more compose configuration than it buys at this size, so I left it for later.
+
+## D68: Containers log to standard output, never to a file (2026-12-09, task H-019)
+
+- Decision: the `prod` profile configures no log file. Logs go to standard output as plain text, with colour codes switched off. Whoever runs the container (Docker, the hosting platform) collects them.
+- Why:
+  - A container can be replaced at any moment, and a file inside it disappears with it. The log of the start that failed would be exactly the log I lost.
+  - A file inside a container also needs a writable directory, which contradicts the read-only application directory above, and nobody rotates it, so it fills the disk.
+  - `docker compose logs backend`, a platform's log viewer and a log service all read standard output. One mechanism, no configuration.
+  - Colour codes are escape characters. A terminal shows colours; a log viewer shows `[32m`.
+- Trade-offs / alternatives:
+  - Plain text, not JSON. A person reads this log, and the platform shows plain text well. Spring Boot can write structured logs with one property (`logging.structured.format.console`), which is the change to make when a log service that parses JSON is added.
+  - Without a log service, stopping a container loses its log. For a demo deployment that is acceptable; it is the reason the platform's own log viewer is the place to look.
+
+## D69: The container checks its own health, and `/actuator/health` stays public (2026-12-09, task H-019)
+
+- Context: Docker and every hosting platform want to ask "is this instance working?". H-021 locks down the actuator endpoints.
+- Decision:
+  - The image has a `HEALTHCHECK` that asks `http://127.0.0.1:${SERVER_PORT}/actuator/health` every 15 seconds and requires `"status":"UP"` in the answer, not just an HTTP status. It starts counting failures only after 90 seconds, which covers the JVM start and the migrations.
+  - `GET /actuator/health` stays reachable without a token. H-021's lockdown covers the other endpoints.
+- Why:
+  - The endpoint only answers `{"status":"UP"}`: `show-details: never` is already set, so it never says which component is down, which version runs, or anything about the database. There is nothing there to protect.
+  - Something outside the application has to be able to ask, and it has no account. A token in the health check would be a secret in the image, which is worse than a public status.
+  - Checking the body and not only the status code matters: Spring answers `503` with `"status":"DOWN"` when the database is gone, but a reverse proxy or a half-started server can return `200` with something else entirely.
+  - The check uses `SERVER_PORT`, the environment-variable name of Spring's own `server.port`, so one variable moves the application and its health check together.
+  - It talks to `127.0.0.1` inside the container, so it works even when nothing outside can reach that port.
+- Trade-offs / alternatives:
+  - If a later task decides health must be authenticated, the answer is `management.server.port`: the actuator then listens on a second port that is not published outside the container, and the health check uses that one. I did not do it now because it splits the Spring Security setup over two contexts for no gain today.
+  - A health check in Java (`java -cp ... HealthCheck`) would avoid relying on `wget`, but starting a JVM every 15 seconds on a 512 MB instance costs more than the whole check is worth. Alpine's `wget` is part of the base image.
+  - `/actuator/health/readiness` would be the more precise probe for a platform. Docker has one health state, so the overall status is the right thing here.
+
+## D70: A missing setting stops the start, with one message naming all of them (2026-12-09, task H-019)
+
+- Context: in a container nobody watches the log. An application that starts half-configured fails later, somewhere else: an unresolved `${DB_URL}` turns into a connection attempt to the literal text `${DB_URL}`, and a missing signing key only breaks the first login.
+- Decision:
+  - `RequiredSettings` runs on `ApplicationPreparedEvent`, after every file and environment variable has been read and before the first bean exists. It collects everything missing (the signing key always; the database url, user and password in the `prod` profile) and throws `MissingSettingsException` naming all of them at once.
+  - `MissingSettingsFailureAnalyzer`, registered in `META-INF/spring.factories`, turns that into Spring Boot's "APPLICATION FAILED TO START" block with a description and an action, and leaves the stack trace to debug logging.
+  - It is registered in `HelpdeskApplication.main`, so every real start has it and tests do not.
+  - No value of a setting is ever in the message.
+- Why:
+  - Naming all of them at once means one restart instead of four. On a hosting platform each restart is minutes.
+  - An unresolvable placeholder counts as "no value", which replaces Spring's `Could not resolve placeholder 'DB_URL'` with a sentence that says what `DB_URL` is for.
+  - The stack trace of a setting that was never set says nothing. The 17 lines of Spring frames pushed the useful sentence off the screen.
+  - A listener added in `main` and not a bean: the event happens before beans exist, and tests bring their own settings and must not depend on the developer's environment variables.
+- Trade-offs / alternatives:
+  - The list of required settings is in one more place besides `application-prod.yml`. A test checks the list, and a guard test checks that `main` still registers the check.
+  - Settings whose *contents* can be wrong (a signing key that is not base64, a weak admin password, mail switched on without a host) are still checked where they are bound, by the classes that know the rules. Those messages were already clear; this check only covers "no value at all".
+  - Spring Boot's `@Validated` on properties could do some of it, but not for `spring.datasource.*`, which is Spring's own, and not before the datasource bean is built.

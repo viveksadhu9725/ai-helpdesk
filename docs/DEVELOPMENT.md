@@ -1,6 +1,6 @@
 # Development guide
 
-This guide shows how to run the project on Windows: the local infrastructure (the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends) and the Spring Boot backend. The AI service and frontend are added in later steps. Their instructions will be added here when they exist.
+This guide shows how to run the project on Windows: the local infrastructure (the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends) and the Spring Boot backend, either with the Maven wrapper or as a container. The AI service and frontend are added in later steps. Their instructions will be added here when they exist.
 
 All commands are for **PowerShell**, run from the repository root (the folder that contains `docker-compose.yml`) unless a step says otherwise.
 
@@ -11,7 +11,7 @@ All commands are for **PowerShell**, run from the repository root (the folder th
 | `postgres` | PostgreSQL 17 with the pgvector extension | 5432 | `localhost:5432`, database `helpdesk` |
 | `mailpit` (SMTP) | Receives emails sent by the backend | 1025 | `localhost:1025` |
 | `mailpit` (web UI) | Shows the caught emails in a browser | 8025 | http://localhost:8025 |
-| Backend (Spring Boot) | The REST API, run with the Maven wrapper (not in Docker yet) | 8080 | http://localhost:8080 |
+| Backend (Spring Boot) | The REST API. Run it with the Maven wrapper while you work on it, or [as a container](#the-whole-stack-in-docker) | 8080 | http://localhost:8080 |
 
 Later services and their ports:
 
@@ -61,12 +61,15 @@ Later services and their ports:
 
 | I want to… | Command |
 |---|---|
-| Start everything (in the background) | `docker compose up -d` |
+| Start the database and the mail server (in the background) | `docker compose up -d` |
+| Start those **and the backend container** | `docker compose --profile full up --build -d` |
 | See what is running and whether it is healthy | `docker compose ps` |
 | Follow the logs of all services (Ctrl+C to stop following) | `docker compose logs -f` |
 | See the logs of one service | `docker compose logs -f postgres` |
 | Stop everything (**data is kept**) | `docker compose down` |
 | Restart one service | `docker compose restart postgres` |
+
+`docker compose up -d` starts the database and the mail server only. The backend container is in the `full` profile, so it is left out unless you ask for it; that is what the second line above does, and it is explained under [The whole stack in Docker](#the-whole-stack-in-docker).
 
 After `docker compose up -d`, wait a few seconds and run `docker compose ps`. Both services should show `(healthy)` in the `STATUS` column:
 
@@ -413,6 +416,103 @@ cd backend
 
 In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.
 
+## The whole stack in Docker
+
+Everything above runs the backend with the Maven wrapper, which is what you want while writing code. The `full` compose profile instead builds the backend into a container image and runs that, next to the database and the mail server:
+
+```powershell
+docker compose --profile full up --build -d
+```
+
+The first build takes about three minutes (it downloads a Java image and all Maven dependencies); later builds after a code change take under a minute, because the dependencies stay in Docker's cache. `--build` rebuilds the image when the code changed; without it, Docker reuses the image it already has.
+
+Nothing else changes: the API is on http://localhost:8080 as before, Swagger UI on http://localhost:8080/swagger-ui.html, and the emails still land in Mailpit on http://localhost:8025.
+
+### When to use which
+
+| | Maven wrapper (`.\mvnw.cmd spring-boot:run`) | Container (`--profile full`) |
+|---|---|---|
+| Writing code | **yes**: restart in seconds, debugger attaches, `dev` profile | no: every change needs an image build |
+| Profile | `dev`: reads `.env`, detailed logging, http-friendly cookies | `prod`: no development fallbacks, exactly what a server runs |
+| What it proves | the code works | the **deployment** works: the image, the `prod` profile, the health check |
+| Use it for | normal development | trying a change to `backend/Dockerfile`, to `application-prod.yml`, or before a deploy |
+
+Because the container runs the `prod` profile, it ignores `.env` as a file: `docker-compose.yml` reads `.env` itself and passes the values in as environment variables. Two of them are different on purpose, because inside the compose network the services have their own names: the container gets `DB_URL=jdbc:postgresql://postgres:5432/helpdesk` and `MAIL_HOST=mailpit`.
+
+### What you need in `.env`
+
+| Variable | Why |
+|---|---|
+| `JWT_SECRET` | required, as always (see [JWT secret](#jwt-secret)) |
+| `ADMIN_EMAIL`, `ADMIN_PASSWORD` | to get an admin account on the first start |
+| `BACKEND_PROFILES` | optional: `prod` (default) or `prod,demo` |
+| `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD`, `DEMO_CUSTOMER_PASSWORD` | required with `prod,demo`. The admin one must not be the default from `.env.example` |
+
+A missing one is not a mystery: the container stops within a second and the log names it.
+
+```
+***************************
+APPLICATION FAILED TO START
+***************************
+
+Description:
+
+A required setting is missing.
+    JWT_SECRET: base64 of at least 32 random bytes; it signs the access tokens
+```
+
+### With demo data
+
+The [demo data](#demo-data) works the same way in the container. Fill an **empty** database:
+
+```powershell
+docker compose down -v                               # deletes all local data
+# in .env: BACKEND_PROFILES=prod,demo and the three DEMO_* passwords
+docker compose --profile full up --build -d
+docker compose logs -f backend
+```
+
+The log ends with `Created the demo data: 19 people, 84 tickets, ...`. Without `demo`, or against a database that already has the demo accounts, nothing is created and the log says so. Restarting never duplicates anything.
+
+### Everyday commands for the container
+
+| I want to… | Command |
+|---|---|
+| See whether it is healthy | `docker compose ps` |
+| Follow its log | `docker compose logs -f backend` |
+| See the last 50 lines | `docker compose logs --tail 50 backend` |
+| Rebuild after a code change | `docker compose --profile full up --build -d backend` |
+| Restart it without rebuilding | `docker compose restart backend` |
+| Stop it, keep the database running | `docker compose stop backend` |
+| Open a shell inside it | `docker compose exec backend sh` |
+| Stop everything (data is kept) | `docker compose down` |
+| Start again from an empty database | `docker compose down -v` then the `--profile full` command |
+
+The log only ever goes to the screen, never to a file inside the container: a container can be replaced at any moment, and a file inside it would go with it. `docker compose down` removes the container and its log; the database survives in its volume unless you pass `-v`.
+
+`docker compose stop backend` is a clean stop. The container gets a stop signal, the app refuses new requests, finishes the ones it is holding and sends the last emails, and only then exits. The log shows `Commencing graceful shutdown` and `Graceful shutdown complete`. Docker waits 40 seconds for that before it would kill the process, and the app gives itself 25.
+
+### What is inside the image
+
+```powershell
+docker compose exec backend id            # uid=10001(helpdesk) ... : not root
+docker compose exec backend ls -l /app    # application.jar and lib/, owned by root, read-only
+docker image ls helpdesk-backend          # about 420 MB
+docker image history helpdesk-backend:local   # which layer is how big
+```
+
+The application runs as the user `helpdesk`, which has no login shell, and it cannot write to its own files. No `.env` file and no secret is inside the image; every setting arrives as an environment variable when the container starts. Details and the full list of variables are in [DEPLOYMENT.md](DEPLOYMENT.md).
+
+### Building the image by hand
+
+```powershell
+docker build -t helpdesk-backend ./backend
+```
+
+The build context is `backend/` only, and `backend/.dockerignore` keeps it at about 2.5 MB instead of 161 MB by leaving out `target/`. The build has two stages: a JDK image compiles the jar, and a smaller Java-runtime image receives only the finished application, split into four layers (dependencies, loader, snapshot dependencies, application code). A code change rewrites only the last of those, which is under half a megabyte.
+
+Tests do **not** run during the image build. CI runs `./mvnw -B verify` on every pull request, and the integration tests need their own Docker, which is not available inside a Docker build. Run them yourself before building: see [Run the tests](#run-the-tests).
+
 ## CI (GitHub Actions)
 
 Every pull request and every push to `main` runs the workflow in `.github/workflows/ci.yml`. Results show up on the PR page (the *Checks* section at the bottom) and under the repository's **Actions** tab. The README badge shows the latest result on `main`.
@@ -511,6 +611,15 @@ Harmless. Flyway's Maven files list two extra repositories (`flyway-community-db
 **Backend does not start: `JWT_SECRET is not set` / `is not valid base64` / `must decode to at least 32 bytes`**
 
 The access-token signing key is missing or unusable. Generate one as shown in [JWT secret](#jwt-secret) and put it in `.env`. An old `.env` copied before this setting existed may still hold the placeholder `change-me-...`, which is not base64.
+
+**The `backend` container keeps restarting**
+It refuses to start and Docker starts it again (`restart: unless-stopped`). Read the reason once: `docker compose logs backend | Select-String -Pattern "APPLICATION FAILED TO START" -Context 0,12`. Nearly always a missing or wrong setting in `.env`, and the message names it. Fix `.env` and run `docker compose up -d backend` again.
+
+**`docker compose --profile full up` says the backend is unhealthy**
+The health check asks `/actuator/health` inside the container and wants `{"status":"UP"}`, which also means the database is reachable. During the first 90 seconds a failing check is expected (the JVM starts and Flyway migrates), so wait. After that, `docker compose logs backend` shows what it cannot reach.
+
+**A code change does not show up in the container**
+`docker compose up -d` alone reuses the image that is already built. Add `--build`: `docker compose --profile full up --build -d backend`.
 
 **Backend tests fail with `Could not find a valid Docker environment`**
 Testcontainers needs Docker. Start Docker Desktop and run the tests again.

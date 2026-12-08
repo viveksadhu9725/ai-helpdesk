@@ -1,0 +1,59 @@
+# What Docker must NOT send to the build (the "build context"), because the image
+# builds everything it needs from .mvn/, mvnw, pom.xml and src/.
+#
+# Two reasons to keep this list tight:
+#  1. speed: without it the context is ~91 MB (target/ alone is ~89 MB), with it ~2 MB;
+#  2. safety: a file that never reaches the build can never end up inside the image.
+#
+# The build context is the backend/ folder (see docker-compose.yml), so the
+# repository's .git/ and a future frontend/node_modules/ are outside it already.
+# They are listed anyway, in case someone builds with the repository root as context.
+
+# Everything Maven produces locally, including the jar and the test reports.
+target/
+
+# Secrets and local settings. The container gets its settings as environment
+# variables; no .env file is ever copied into an image.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+
+# Version control and CI metadata.
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Other parts of the repository, if the context is ever the repository root.
+node_modules/
+dist/
+.venv/
+__pycache__/
+docs/
+samples/
+frontend/
+ai-service/
+
+# IDE and editor files.
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.factorypath
+
+# Local notes, logs and OS clutter.
+*.log
+logs/
+hs_err_pid*
+replay_pid*
+.DS_Store
+Thumbs.db
+
+# Docker's own files: changing a comment here should not invalidate the build cache.
+Dockerfile
+.dockerignore

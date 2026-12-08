@@ -1,12 +1,45 @@
-# Production. No default credentials: these replace the dev defaults from application.yml.
-# If a variable is missing, the placeholder stays as literal text, the database connection
-# fails and the app stops at startup, instead of silently using dev values.
+# Production: the profile the container image uses by default (SPRING_PROFILES_ACTIVE=prod).
+#
+# Three rules hold here:
+#  1. Every setting that differs per environment comes from an environment variable, and none of
+#     them has a default that would be wrong in production. A missing one stops the start
+#     (RequiredSettings, JwtProperties, NotificationMailProperties), instead of quietly falling
+#     back to the development values from application.yml.
+#  2. No demo data. `demo` is a profile of its own and nothing here turns it on.
+#  3. Logs go to standard output and nowhere else. No file is configured on purpose: a container
+#     can be replaced at any moment, and a log file inside it disappears with it
+#     (see docs/DECISIONS.md).
+#
 # API docs stay on (see application.yml): the deployment is a public demo.
 spring:
   datasource:
     url: ${DB_URL}
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
+    hikari:
+      # How many database connections the app may hold at once. Small on purpose: hosted
+      # PostgreSQL plans allow few connections, and this app's work is short queries, not
+      # long reports. Raise it only together with the limit of the database.
+      maximum-pool-size: ${DB_POOL_SIZE:10}
+      # Keep two connections ready and hand the rest back when the app is quiet: an idle
+      # connection still costs memory on the database server.
+      minimum-idle: 2
+      # Milliseconds (Hikari counts in milliseconds here, so no "60s").
+      idle-timeout: 60000
+      # Waiting this long for a free connection fails the one request, instead of letting a
+      # queue of requests pile up behind an overloaded database.
+      connection-timeout: 10000
+
+  jpa:
+    # No SQL in the log. It would bury the useful lines, and ticket texts travel in the
+    # parameters of those statements.
+    show-sql: false
+
+  output:
+    ansi:
+      # Without this the JVM may add colour codes, which a platform's log viewer shows as
+      # characters like [32m instead of colours.
+      enabled: never
 
 helpdesk:
   mail:
@@ -14,3 +47,10 @@ helpdesk:
     host: ${MAIL_HOST:}
     from: ${MAIL_FROM:}
     base-url: ${APP_BASE_URL:}
+
+logging:
+  level:
+    root: INFO
+    io.github.viveksadhu9725.helpdesk: INFO
+    # One line per migration at startup, so the log shows which schema the app is running on.
+    org.flywaydb: INFO

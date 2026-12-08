@@ -1,0 +1,5 @@
+# Failure analyzers turn a known startup exception into a short note instead of a stack trace.
+# They have to work before the application context exists, so Spring Boot reads them from this
+# file rather than finding them as beans.
+org.springframework.boot.diagnostics.FailureAnalyzer=\
+io.github.viveksadhu9725.helpdesk.common.config.MissingSettingsFailureAnalyzer

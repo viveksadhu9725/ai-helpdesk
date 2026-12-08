@@ -1,0 +1,111 @@
+# =============================================================================
+# The backend as a container image.
+#
+# Build from the repository root:
+#   docker build -t helpdesk-backend ./backend
+# or, together with the database and the mail server:
+#   docker compose --profile full up --build
+#
+# Base images are pinned to an exact version AND its digest, so the same
+# Dockerfile always produces the same runtime, today and in six months.
+# Update both lines together when a new Java 21 patch comes out.
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Stage 1: build the jar with the Maven wrapper.
+# Needs the full JDK (a compiler); the finished image does not.
+# -----------------------------------------------------------------------------
+FROM eclipse-temurin:21.0.13.1_2-jdk-alpine-3.24@sha256:c07bb82e004a166b5d3d63b84ad70e2e822f228505e2e0c0b8dfdc2890d22f13 AS build
+
+WORKDIR /build
+
+# The dependency list first, without any source code. Docker caches the result of
+# every step, so as long as pom.xml does not change, the ~100 dependencies are
+# taken from the cache instead of being downloaded again. Changing one Java class
+# therefore never re-downloads them.
+COPY .mvn/ .mvn/
+COPY mvnw pom.xml ./
+RUN ./mvnw -B -ntp dependency:go-offline
+
+# Now the source. A change below this line invalidates only the steps below it.
+COPY src/ src/
+
+# Tests are NOT run inside the image build, on purpose:
+#  - CI already runs the full `./mvnw -B verify` on every push and pull request,
+#    so running them again here would only make every deploy twice as slow;
+#  - the integration tests start PostgreSQL with Testcontainers, which would need
+#    a Docker daemon inside the Docker build.
+RUN ./mvnw -B -ntp -DskipTests package
+
+# Split the one fat jar into the four layers Spring Boot prepares for containers
+# (dependencies, loader, snapshot dependencies, application). Renaming the jar to
+# application.jar first keeps the extracted jar's name independent of the version.
+# `-Djarmode=tools` replaced the old `-Djarmode=layertools` in Spring Boot 4.
+RUN cp target/helpdesk-backend-*.jar application.jar \
+	&& java -Djarmode=tools -jar application.jar extract --layers --destination extracted
+
+# -----------------------------------------------------------------------------
+# Stage 2: the image that actually ships.
+# Only a Java runtime (JRE, no compiler) and the extracted layers. Nothing else
+# from the build stage: no Maven, no ~/.m2 cache, no source code.
+# -----------------------------------------------------------------------------
+FROM eclipse-temurin:21.0.13.1_2-jre-alpine-3.24@sha256:5d7689f47d670aca766b9503a70bccc2d73b4eb9221ae8f714ae958313c4ce70
+
+LABEL org.opencontainers.image.title="AI Helpdesk backend" \
+	org.opencontainers.image.description="REST API of the AI Helpdesk" \
+	org.opencontainers.image.source="https://github.com/viveksadhu9725/ai-helpdesk" \
+	org.opencontainers.image.licenses="MIT"
+
+# A normal user, so a break-in inside the container does not start as root.
+#   -S  system account (no password, no ageing)   -H  no home directory
+#   -s /sbin/nologin  nobody can open a shell as this user, not even with `su`
+RUN addgroup -g 10001 -S helpdesk \
+	&& adduser -u 10001 -S -G helpdesk -H -s /sbin/nologin helpdesk
+
+WORKDIR /app
+
+# One COPY per layer, in the order "changes least" to "changes most": a new build
+# of unchanged dependencies reuses the first three layers and writes only the last.
+# The files stay owned by root and are only readable by the app user, so the
+# running application cannot overwrite its own code.
+COPY --from=build /build/extracted/dependencies/ ./
+COPY --from=build /build/extracted/spring-boot-loader/ ./
+COPY --from=build /build/extracted/snapshot-dependencies/ ./
+COPY --from=build /build/extracted/application/ ./
+
+USER helpdesk:helpdesk
+
+# The image is production-ready by default: the prod profile has no development
+# fallbacks, so a container started without a database address stops and says so,
+# instead of quietly trying localhost. Add demo data with "prod,demo".
+ENV SPRING_PROFILES_ACTIVE=prod
+
+# The port inside the container. Spring binds `server.port`, and SERVER_PORT is the
+# environment-variable spelling of that same setting, so changing this one variable
+# moves both the application and the health check below.
+ENV SERVER_PORT=8080
+EXPOSE 8080
+
+# Is the application answering, and is its database reachable? /actuator/health
+# returns {"status":"UP"} only when both are true, so grep for that instead of
+# trusting the HTTP status alone. The request never leaves the container (127.0.0.1),
+# and the endpoint returns a status and nothing else (`show-details: never`).
+# start-period covers the JVM start and the Flyway migrations; during it a failing
+# check does not count as a retry.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
+	CMD wget -q -O- "http://127.0.0.1:${SERVER_PORT}/actuator/health" | grep -q '"status":"UP"'
+
+# -XX:MaxRAMPercentage: the JVM reads the container's memory limit by itself
+#   (UseContainerSupport, on by default), but its default heap is only 25% of it.
+#   60% leaves room for the parts that live outside the heap (metaspace, thread
+#   stacks, code cache) and fits a 512 MB container.
+# -XX:+ExitOnOutOfMemoryError: stop instead of limping along, so the platform
+#   restarts the container.
+# -Duser.timezone=UTC: timestamps in the logs match the ones in the database.
+# Extra flags without rebuilding the image: set JAVA_TOOL_OPTIONS, which the JVM
+# reads on its own.
+ENTRYPOINT ["java", \
+	"-XX:MaxRAMPercentage=60.0", \
+	"-XX:+ExitOnOutOfMemoryError", \
+	"-Duser.timezone=UTC", \
+	"-jar", "application.jar"]

@@ -356,32 +356,30 @@ $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
 $web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select-Object Name, Secure, HttpOnly, Path, Expires
 
-# 10a. Is the login rate limit actually limiting?  -> five 401s, then 429
-# This and 10b are the only steps that test the proxy settings: the limit counts per client
-# address, so if the application cannot see a steady one, the sixth attempt is a 401 like the rest.
-# Both addresses below belong to no account, so only the password can fail and no real account is
-# ever locked; the one-minute window clears by itself.
-$probe = @{ email = "rate-check@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
-foreach ($i in 1..6) {
-    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe).StatusCode }
-    catch { $code = $_.Exception.Response.StatusCode.value__ }
-    "attempt $i -> $code"
-}
-
-# 10b. Can a visitor pick their own allowance by sending the header?  -> five 401s, then 429 again
-# Six attempts, each claiming a different address. 10a passing only proves the platform puts
-# SOMETHING in X-Forwarded-For; it does not prove the entry a client sends is ignored. The server
-# reads the header from the right, so these forged entries are only harmless if the platform
-# appends its own to the right of whatever arrived. If it does, all six land in one bucket and the
-# sixth is refused. Six 401s instead means each forgery got an allowance of its own - the limit can
-# then be stepped around one address at a time, and the strategy has to go back to `none`.
+# 10. Has the login rate limit started working?  -> expect six 401s, three times over
+# This is a check in REVERSE, and the only step whose "pass" is the disappointing answer. The limit
+# counts failed attempts per client address, and on this platform the proxy reaches the service from
+# a pool of addresses, so every attempt opens a counting window of its own and the sixth is refused
+# no more than the first. Turning on the server's forwarded-header support was tried on the live
+# service and measured: it changed nothing, because the component that reads X-Forwarded-For only
+# acts when the immediate peer is one it trusts, and this platform's is not. See DECISIONS D76.
+#
+# So six 401s is the expected result of all three bursts. A 429 anywhere means the platform has
+# changed underneath that decision, which is good news and a reason to go and revisit it.
+#
+# The third burst is the one worth keeping: if the header were being believed, those six identical
+# forged addresses would share one window and the sixth would be refused. None of the three
+# addresses belongs to an account, so only the password can fail and nothing real is ever locked.
+$probe1 = @{ email = "rate-check@northbridge.example";   password = "not-the-password-9" } | ConvertTo-Json
 $probe2 = @{ email = "rate-check-2@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
-foreach ($i in 1..6) {
-    $forged = @{ "X-Forwarded-For" = "203.0.113.$i" }
-    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe2 -Headers $forged).StatusCode }
-    catch { $code = $_.Exception.Response.StatusCode.value__ }
-    "forged $i -> $code"
+$probe3 = @{ email = "rate-check-3@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
+function Try-Login($body, $headers) {
+    try   { (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -Headers $headers).StatusCode }
+    catch { $_.Exception.Response.StatusCode.value__ }
 }
+"no header      : " + ((1..6 | ForEach-Object { Try-Login $probe1 @{} }) -join " ")
+"forgery varies : " + ((1..6 | ForEach-Object { Try-Login $probe2 @{ "X-Forwarded-For" = "203.0.113.$_" } }) -join " ")
+"forgery fixed  : " + ((1..6 | ForEach-Object { Try-Login $probe3 @{ "X-Forwarded-For" = "203.0.113.99" } }) -join " ")
 
 # 11. Sign-up, and the two ways it should refuse.  -> 400, 400, 201, 409
 # Last on purpose: this is the only step that leaves something behind. The address is on
@@ -401,7 +399,7 @@ $signup = @{ email = $new; password = $pw; fullName = "Signup Check" } | Convert
 "again      -> " + (Try-Register $signup)
 ```
 
-A deployment counts as good when all twelve pass. Then sign in as the demo **agent**
+A deployment counts as good when all eleven pass. Then sign in as the demo **agent**
 `kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) and check three things an agent can
 see and a customer cannot:
 
@@ -509,18 +507,35 @@ Two ways, and only the first is a setting:
 
 ## Known limits, and what to do about them
 
-Two of these were open questions until the service was live. The live site settled both.
+Two of these were open questions until the service was live. The live site settled both, and one of
+them came back as a no.
 
-- **The client address behind the platform's proxy — fixed, and it was worse than expected.** The
-  login rate limit counts attempts per address and email. Behind the proxy the application saw the
-  proxy rather than the visitor, which would have meant one allowance shared by everyone. What the
-  live site actually showed was worse: the proxy reaches the container from more than one address,
-  so **twenty failed logins for one email produced no `429` at all** and the limit was doing
-  nothing. The `prod` profile now sets `server.request.header.forwarded.strategy: web-server`, so
-  the server reads `X-Forwarded-For` from the right and skips the ranges it knows are internal: the
-  last address a proxy appended decides, and an entry a client wrote into the header itself is
-  ignored. The burst check in [Part D](#part-d--smoke-test-after-a-deploy) proves it on a running
-  service, and [DECISIONS D76](DECISIONS.md) has the evidence and the reasoning.
+- **The login rate limit does not work on this platform, and could not be made to.** The limit
+  counts failed attempts per client address and email. The platform's proxy reaches the container
+  from a pool of addresses, so every attempt opens a counting window of its own: **twenty failed
+  logins for one email produced no `429` at all.** That is worse than the shared-allowance problem
+  this was expected to be - nothing is slowing password guessing down on the hosted demo.
+
+  The obvious fix was deployed and measured, and it changed nothing.
+  `server.request.header.forwarded.strategy: web-server` hands the job to a Tomcat component that
+  only rewrites the address when the **immediate peer** is inside the private ranges it trusts, and
+  this platform's proxy is not. Three bursts of six failed logins - with no header, with a different
+  forged `X-Forwarded-For` each time, and with the same one six times - all came back as six `401`s.
+  The third proves the point: had the header been read, those six would have shared a window. The
+  setting is back to `none`, written out explicitly with the reasoning beside it.
+
+  Making it work means either telling Tomcat to believe `X-Forwarded-For` from any peer, which is
+  only safe if nothing but the platform's edge can reach the container and that is not established,
+  or limiting per account instead of per address, which lets somebody lock another person out. Both
+  need evidence first: what the platform actually sends can only be seen by logging a request's
+  headers from inside the deployment. The burst in [Part D](#part-d--smoke-test-after-a-deploy) is
+  kept as a check in reverse - six `401`s is expected, and a `429` would mean the platform changed.
+  [DECISIONS D76](DECISIONS.md) has the measurements and what is still unknown.
+
+  What still applies meanwhile: BCrypt's cost is deliberately paid even for an email nobody has
+  registered, so attempts cannot be told apart by timing, and passwords must be 8 to 72 characters
+  with a letter and a digit. On a demo whose two visitor accounts are published on purpose, the
+  limit was never what was protecting anything.
 
 - **The `servers` entry in `/v3/api-docs` — never actually broken.** Earlier versions of this guide
   warned it might say `http://` behind the proxy. It does not and never did: springdoc builds that

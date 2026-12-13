@@ -32,6 +32,17 @@ import org.springframework.test.context.ActiveProfiles;
  * because that is the only thing the API exposes it through: two requests that share an allowance
  * were seen as the same client, and two that do not were seen as different ones.
  *
+ * <p><strong>The deployment does not use this.</strong> Here the peer is loopback, which Tomcat
+ * trusts by default, so the valve runs and these tests pass. On the live platform the proxy reaches
+ * the container from outside every range Tomcat trusts, so the valve never runs and the setting
+ * changes nothing - measured, see D76. The production profile therefore asks for {@code none}, and
+ * the last test pins that.
+ *
+ * <p>Keeping the three behavioural tests is the point rather than an oversight: they are the control
+ * that makes the live result a statement about the platform instead of a guess. The mechanism does
+ * what it claims when the peer is trusted, so what failed on the deployment is the trust check, not
+ * the reading of the header.
+ *
  * <p>The addresses used here are the documentation ranges of RFC 5737, which are never routed, plus
  * {@code 10.0.0.9} for a private hop.
  */
@@ -84,10 +95,13 @@ class ForwardedHeadersTest {
 		assertThat(failedLogin(email, "203.0.113.5")).isEqualTo(RATE_LIMITED);
 	}
 
-	/** The setting the deployment runs with, so the behaviour above is what the live site does. */
+	/**
+	 * What the deployment runs with. Deliberately NOT the strategy the tests above use: on the live
+	 * platform the valve's peer check never passes, so it would buy nothing. See D76.
+	 */
 	@Test
-	void theProductionProfileAsksForTheWebServerStrategy() throws IOException {
-		assertThat(productionSetting("server.request.header.forwarded.strategy")).isEqualTo("web-server");
+	void theProductionProfileAsksForNoForwardedHeaderSupport() throws IOException {
+		assertThat(productionSetting("server.request.header.forwarded.strategy")).isEqualTo("none");
 	}
 
 	private void useUpTheAllowance(String email, String forwardedFor) throws Exception {

@@ -184,29 +184,39 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
 
 ## Part C — The first deploy
 
-**Expect the better part of a quarter of an hour, and do not touch anything.** Two parts:
+**Expect a few minutes, and do not touch anything.** Two parts:
 
-- **The build.** Render builds the image on its own machine, so I cannot give you its time; on
-  mine a build from nothing takes about three minutes and one after a code-only change under a
-  minute. Reckon with several minutes the first time.
-- **The start.** I measured this on a container held to exactly this plan's limits
-  (`--cpus 0.1 --memory 512m`), running the image exactly as it ships: **about four minutes**
-  before `/actuator/health` answers `UP` the first time (247 s measured), and **about three and a
-  quarter minutes** on a restart once the database is already set up (198 s). It used 280 MB of
-  its 512 MB.
+- **The build.** Render builds the image on its own machines. The first deploy of this service -
+  build and start together, until the service was live and answering - took **3 minutes 3 seconds**
+  by Render's own clock. On my machine a build from nothing takes about three minutes and one after
+  a code-only change under a minute.
+- **The start.** On the live service, waking from sleep takes about **a minute and a half**: two
+  wakes, each after 18 minutes of idle, answered in **87.5 s** and **88.6 s**. That covers both
+  halves of the wait, the platform restoring the stopped instance and the application starting on
+  top of it.
 
-  It is not the database work that costs it. Of that first four minutes, the fifteen migrations
-  took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21, and
-  hashing the first admin's password took 12. A restart skips the last two entirely, and that buys
-  less than it sounds: the three restarts I timed came out at 198, 221 and 237 seconds against
-  the 247 of a first start, so 10 to 50 seconds - about the 33 seconds of work they skip, and
-  well inside how much two identical runs differ anyway. On a tenth of a CPU the cost is the application's own
-  start: a full minute before it so much as opens a database connection, then nearly two minutes
-  of Hibernate, security and API docs before Tomcat begins listening.
+  The same image, in a container held to this plan's limits on my machine
+  (`--cpus 0.1 --memory 512m`), takes much longer: 247 s on a first start against an empty database
+  and 198 s on a restart, using 280 MB of its 512 MB. Those numbers are a **floor on how slow a
+  start can be**, not a prediction of this one: Docker's `--cpus 0.1` is a hard ceiling and this
+  platform's tenth of a CPU is burstier. By **at least two and a half times** - and the true figure
+  is larger, because the 87.5 s also pays for restoring the instance, which the application's own
+  start does not. I did not measure where the line between the two falls, so that is as far as
+  these numbers go. They are still the ones the JVM tuning was chosen on, because there one thing
+  changes at a time.
 
-So later deploys are quicker in the build, and only a little quicker in the start. Four minutes
-is itself the result of tuning: before I stopped the JVM's optimising compiler from competing with
-the startup for the same tenth of a CPU, the same first deploy took 442 s - over seven minutes.
+  Either way it is not the database work that costs it. Of that local first start, the fifteen
+  migrations took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21,
+  and hashing the first admin's password took 12. A restart skips the last two entirely, and that
+  buys less than it sounds: the three restarts I timed came out at 198, 221 and 237 seconds against
+  the 247 of a first start, so 10 to 50 seconds - about the 33 seconds of work they skip, and well
+  inside how much two identical runs differ anyway. The cost is the application's own start: a full
+  minute before it so much as opens a database connection, then nearly two minutes of Hibernate,
+  security and API docs before Tomcat begins listening.
+
+So later deploys are quicker in the build, and much the same in the start. The start is itself the
+result of tuning: before I stopped the JVM's optimising compiler from competing with the startup for
+the same tenth of a CPU, that local first start took 442 s instead of 247.
 
 Watch the **Logs** page of the service. These are the lines of a healthy first start, in the order
 they really come out:
@@ -279,17 +289,23 @@ service page; everything below calls it `$base`.
 
 ### In a browser
 
-1. `<address>/actuator/health` → `{"status":"UP"}`. If this is the first request in a while, be
-   patient and read the note below: the instance was asleep and it does not come back in a
-   second. Leave the tab loading rather than reloading it.
-2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock.
+1. `<address>/actuator/health` → `{"groups":["liveness","readiness"],"status":"UP"}`. If this is
+   the first request in a while, be patient: the instance was asleep, and coming back took
+   **87.5 s** and **88.6 s** on the two wakes I timed. Leave the tab loading rather than reloading
+   it — a reload does not make it quicker and only makes it look broken.
+2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock. The very
+   first `/v3/api-docs` after a start takes about **13 s** while springdoc builds the document;
+   every call after that is under half a second. So a visitor who opens Swagger UI as the first
+   thing after a quiet spell pays the wake *and* that, one after the other.
 3. In Swagger UI, open **POST /api/v1/auth/login** → **Try it out** and sign in as the demo
    customer `aarav.mehta@northbridge.example` with `DEMO_CUSTOMER_PASSWORD`. You should get an
    `accessToken` back, not a 401. (Every demo address ends in `.example`, a domain nobody can
    own, so no email can ever reach a real person.)
 4. Check the address that Swagger UI itself calls: `<address>/v3/api-docs` and look at its
-   `servers` entry. It must say `https://`. If it says `http://`, Swagger UI's "Try it out" is
-   calling the wrong scheme — see [Known limits](#known-limits-and-what-to-do-about-them).
+   `servers` entry. It says `https://` — and it said so even before the forwarded-header setting
+   existed, because springdoc reads those headers itself rather than through the server. So this
+   step tells you the docs are usable; it is **not** a test of the proxy settings. The rate-limit
+   check below is.
 
 ### In PowerShell
 
@@ -324,7 +340,9 @@ $auth = @{ Authorization = "Bearer $($login.accessToken)" }
 # 6. Who am I?  -> the demo customer's own account
 Invoke-RestMethod "$base/api/v1/auth/me" -Headers $auth
 
-# 7. Is the demo data there?  -> a page of tickets, and a total above 80
+# 7. What can this customer see?  -> only their own tickets, a handful of them.
+# Roles are enforced here, so this is NOT the way to count the demo data: the whole institute
+# is visible to an agent, which the agent step at the end of this part checks.
 (Invoke-RestMethod "$base/api/v1/tickets" -Headers $auth).totalElements
 
 # 8. Raise a ticket, and read it back
@@ -336,13 +354,70 @@ Invoke-RestMethod "$base/api/v1/tickets/$($ticket.id)" -Headers $auth | Select-O
 # 9. Did the refresh cookie come back as Secure and HttpOnly?  -> both true
 $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
-$web.Cookies.GetAllCookies() | Where-Object Name -eq "refreshToken" | Select-Object Name, Secure, HttpOnly, Path
+$web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select-Object Name, Secure, HttpOnly, Path, Expires
+
+# 10a. Is the login rate limit actually limiting?  -> five 401s, then 429
+# This and 10b are the only steps that test the proxy settings: the limit counts per client
+# address, so if the application cannot see a steady one, the sixth attempt is a 401 like the rest.
+# Both addresses below belong to no account, so only the password can fail and no real account is
+# ever locked; the one-minute window clears by itself.
+$probe = @{ email = "rate-check@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
+foreach ($i in 1..6) {
+    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe).StatusCode }
+    catch { $code = $_.Exception.Response.StatusCode.value__ }
+    "attempt $i -> $code"
+}
+
+# 10b. Can a visitor pick their own allowance by sending the header?  -> five 401s, then 429 again
+# Six attempts, each claiming a different address. 10a passing only proves the platform puts
+# SOMETHING in X-Forwarded-For; it does not prove the entry a client sends is ignored. The server
+# reads the header from the right, so these forged entries are only harmless if the platform
+# appends its own to the right of whatever arrived. If it does, all six land in one bucket and the
+# sixth is refused. Six 401s instead means each forgery got an allowance of its own - the limit can
+# then be stepped around one address at a time, and the strategy has to go back to `none`.
+$probe2 = @{ email = "rate-check-2@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
+foreach ($i in 1..6) {
+    $forged = @{ "X-Forwarded-For" = "203.0.113.$i" }
+    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe2 -Headers $forged).StatusCode }
+    catch { $code = $_.Exception.Response.StatusCode.value__ }
+    "forged $i -> $code"
+}
+
+# 11. Sign-up, and the two ways it should refuse.  -> 400, 400, 201, 409
+# Last on purpose: this is the only step that leaves something behind. The address is on
+# `.example`, which can receive no mail by definition, and the password is made here and kept
+# nowhere - the account itself goes at the next demo reset, and until then nobody holds its
+# password, which is the point.
+$pw  = "Aa1" + (-join ([char[]]"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789" | Get-Random -Count 14))
+$new = "signup-check@northbridge.example"
+function Try-Register($body) {
+    try   { (Invoke-WebRequest -Method Post "$base/api/v1/auth/register" -ContentType "application/json" -Body $body).StatusCode }
+    catch { $_.Exception.Response.StatusCode.value__ }
+}
+"no digit   -> " + (Try-Register (@{ email = "weak@northbridge.example"; password = "onlyletters"; fullName = "Weak" } | ConvertTo-Json))
+"bad email  -> " + (Try-Register (@{ email = "not-an-email";             password = $pw;          fullName = "Bad"  } | ConvertTo-Json))
+$signup = @{ email = $new; password = $pw; fullName = "Signup Check" } | ConvertTo-Json
+"sign-up    -> " + (Try-Register $signup)
+"again      -> " + (Try-Register $signup)
 ```
 
-A deployment counts as good when all nine pass. Then sign in as the demo **agent**
-`kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) in a browser and answer the ticket
-from step 8, and check that the customer's `GET /api/v1/notifications` has a new unread entry.
-That is the part that has to keep working with email switched off.
+A deployment counts as good when all twelve pass. Then sign in as the demo **agent**
+`kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) and check three things an agent can
+see and a customer cannot:
+
+- `GET /api/v1/tickets` → **84** seeded tickets, plus whatever visitors have added since. Just
+  after a seed the split is 9 open, 11 in progress, 5 waiting on the customer, 7 resolved and 52
+  closed, with 9 of them unassigned. Expect the resolved ones to drain into closed over the days
+  that follow, with nobody touching anything: `ticket.auto_close_days` is 3, and the hourly job
+  closes a resolved ticket once it has been resolved that long. So the total and the shape are what
+  to check, not the exact split - a total above 84 means visitors have been busy, and a total under
+  it means something is wrong.
+- `GET /api/v1/reports/summary` → the numbers of the last 30 days. A customer gets `403` here.
+- Answer the ticket from step 8: assign it, comment on it, set it to `RESOLVED`. Then the
+  customer's `GET /api/v1/notifications` has four new unread entries - assigned, in progress,
+  replied, resolved - and `GET /api/v1/tickets/<id>/events` shows the history as the agent (a
+  customer gets `403`: the history is agent-only). That is the part that has to keep working with
+  email switched off.
 
 **Nothing may be sent by email, and nothing may fail because of it.** The log must hold
 `Emails about tickets are switched off` and not a single mail error.
@@ -408,8 +483,8 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Render's own documentation says bringing the instance back takes about a minute - but the application then has to start on top of that, and a container held to this plan's tenth of a CPU took **three and a quarter to four minutes** to answer `UP` in my own measurements. Expect the first visit after a quiet spell to be slow, not instant. There is no way around it on this plan other than paying |
-| **The database sleeps too** | after about 5 minutes with no query. It wakes in well under a second, and the application is built for it: it keeps no connection open while nothing is happening, so the first request afterwards opens a fresh one instead of using a dead one |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service, twice: **87.5 s** and **88.6 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation puts the restore at about a minute on its own; I did not measure where the line falls, so how much of the 87.5 s is the application is not something this number can tell you. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
+| **The database sleeps too** | after about 5 minutes with no query, and waking it does not show. Measured on this service with the application still awake and the database left idle for 8 minutes: the first query answered in **0.33 s**, against 0.13-0.31 s for the ones straight after it. That first one also had to open a brand-new connection, because the pool deliberately keeps none while nothing is happening ([DECISIONS D73](DECISIONS.md)) - so connecting, waking and querying together land inside the spread of a warm request rather than outside it. Nothing to do about it, and nothing to worry about |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |
 | **The disk is not kept** | nothing is stored in the container. Every deploy, restart and sleep starts with an empty filesystem. Everything that matters is in the database |
@@ -434,20 +509,32 @@ Two ways, and only the first is a setting:
 
 ## Known limits, and what to do about them
 
-Two things are known rather than guessed, and both need the live site to settle:
+Two of these were open questions until the service was live. The live site settled both.
 
-- **The client address behind the platform's proxy.** The login rate limit counts attempts per
-  address, and behind a proxy the application sees the proxy, not the visitor — so every visitor
-  shares one allowance. Trusting `X-Forwarded-For` would fix that, and would also let anyone set
-  their own address by hand unless it is read from the right end of the list. Which end is right
-  depends on what the platform puts there, which I can only see on the live site, so it stays as
-  it is until then. Until it is settled, a burst of failed logins from one visitor can use up the
-  shared allowance; it recovers by itself.
-- **The `servers` entry in `/v3/api-docs`.** Same cause (the application sees `http` behind the
-  proxy). If step 4 of the smoke test shows `http://`, the fix is to pin the address instead of
-  letting it be guessed from the request.
+- **The client address behind the platform's proxy — fixed, and it was worse than expected.** The
+  login rate limit counts attempts per address and email. Behind the proxy the application saw the
+  proxy rather than the visitor, which would have meant one allowance shared by everyone. What the
+  live site actually showed was worse: the proxy reaches the container from more than one address,
+  so **twenty failed logins for one email produced no `429` at all** and the limit was doing
+  nothing. The `prod` profile now sets `server.request.header.forwarded.strategy: web-server`, so
+  the server reads `X-Forwarded-For` from the right and skips the ranges it knows are internal: the
+  last address a proxy appended decides, and an entry a client wrote into the header itself is
+  ignored. The burst check in [Part D](#part-d--smoke-test-after-a-deploy) proves it on a running
+  service, and [DECISIONS D76](DECISIONS.md) has the evidence and the reasoning.
 
-Both are written up as [DECISIONS D76](DECISIONS.md), with the request that settles them.
+- **The `servers` entry in `/v3/api-docs` — never actually broken.** Earlier versions of this guide
+  warned it might say `http://` behind the proxy. It does not and never did: springdoc builds that
+  URL from the forwarded headers itself, independently of the server's own forwarded-header
+  support. The platform also replaces `X-Forwarded-Proto` with its own value, so a client cannot
+  talk it into `http://` either.
+
+One limit is real and left alone on purpose:
+
+- **`X-Forwarded-Host` is passed through from the client.** The platform does not strip it, so a
+  request sent with `X-Forwarded-Host: forged.example` gets `https://forged.example` back in the
+  `servers` entry of its own `/v3/api-docs` response. It is cosmetic: it changes only that caller's
+  own response, and nothing in the application builds a link from it — emails use `APP_BASE_URL`.
+  Pinning the address would mean one more setting per environment for no gain today.
 
 ---
 

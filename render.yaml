@@ -6,9 +6,11 @@
 # Two things are deliberately not in here:
 #
 #  * Any value I would not want in a public repository: a secret, something personal such as my
-#    own email address, a value that does not exist until the database does, and the two demo
-#    passwords - which are meant to be published on the demo page, and for exactly that reason
-#    may not sit in the repository where they would also be the ones in every old commit.
+#    own email address, a value that does not exist until the database does, and the demo admin's
+#    password. The agent and customer passwords are a different case - they are meant to be
+#    published, and the README does publish them - but all four are kept out of this file the same
+#    way, so that there is one rule for passwords here instead of two and nobody writes the admin's
+#    in by analogy with the other two.
 #    Those are marked `sync: false`: Render then asks me for each of them on the screen where the
 #    service is created, stores them with the service, and never writes them back here. A
 #    `sync: false` variable is only asked for at creation, so one added later has to be set on the
@@ -92,9 +94,10 @@ services:
       - key: ADMIN_PASSWORD
         sync: false
 
-      # --- the demo accounts. The agent and customer ones are meant to be published, which is
-      # --- exactly why they may not be written down here, and why none of them opens the account
-      # --- above: the application refuses to start if any two of the four are the same.
+      # --- the demo accounts. The agent and customer ones are meant to be published, and the
+      # --- README publishes them; they are still asked for here rather than written down, so all
+      # --- four follow one rule. None of them opens the account above: the application refuses to
+      # --- start if any two of the four are the same.
       - key: DEMO_ADMIN_PASSWORD
         sync: false
       - key: DEMO_AGENT_PASSWORD

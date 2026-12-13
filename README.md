@@ -7,11 +7,26 @@
 
 A support-ticket system for one organization, such as a coaching institute, a college department or a shop. Customers raise tickets, agents answer them before a deadline, and admins see how well that works. Small teams often do this with a shared inbox or a chat group, where requests get lost and nobody knows what is late. I'm building the whole product step by step: the backend is finished and tested, and next come AI features that answer from the organization's own documents, and a web app.
 
-**Live demo:** _coming with the next release._ <!-- the address goes here once the demo is up -->
+## Live demo
 
-**Try it in two minutes:** [run it locally](#run-locally-in-3-commands) with demo data, then click through it in Swagger UI.
+**[ai-helpdesk-api-uuh4.onrender.com/swagger-ui.html](https://ai-helpdesk-api-uuh4.onrender.com/swagger-ui.html)** — the whole API, with examples you can run from the page. Start there.
+
+Open **POST /api/v1/auth/login**, press *Try it out*, and sign in as either of these. Copy the `accessToken` from the answer, press the green **Authorize** button at the top, and paste it in; then every other endpoint works.
+
+| Sign in as | Email | Password |
+|---|---|---|
+| **Agent** — sees every ticket, the reports and the history | `kavita.iyer@northbridge.example` | `agent-2026` |
+| **Customer** — sees only their own tickets | `aarav.mehta@northbridge.example` | `customer-2026` |
+
+Behind it is a fictional coaching institute with two months of history: 84 seeded tickets across 19 people, some answered in minutes, some late, some escalated. The agent sees them all; Aarav sees only his own, and other people's tickets come back as `404`, as if they did not exist. Raise a ticket, answer one, move it through the workflow — the demo data goes back to how it started every so often. These are shared accounts, so if the sign-in above ever stops working, somebody has changed a password and it comes back with the next reset.
+
+> **The first request after a quiet spell takes about a minute and a half.** The free instance sleeps after 15 minutes without traffic, and waking it took **87.5 s** and **88.6 s** on the two times I measured it. Opening Swagger UI adds about 13 seconds more the first time, while the API document is built. After that, requests come back in well under half a second. Leave the tab loading rather than reloading it — reloading does not make it quicker, it only looks broken.
+
+Every address ends in `.example`, a domain nobody can register, so nothing the demo does can reach a real inbox. Emails are switched off on the free plan anyway; notifications inside the app work exactly the same.
 
 ![Swagger UI showing the tickets of a demo customer](docs/images/swagger-tickets.jpg)
+
+**Prefer to run it yourself?** [Three commands](#run-locally-in-3-commands), with the same demo data.
 
 ## Features
 

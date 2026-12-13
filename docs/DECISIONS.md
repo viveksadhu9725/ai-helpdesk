@@ -100,7 +100,7 @@ Template:
 
 ## D14: A small in-memory login rate limiter (2026-12-01, task H-006)
 - Context: without a limit, an attacker can guess passwords as fast as BCrypt allows.
-- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()`.
+- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()` - which behind the deployment's proxy is filled in from `X-Forwarded-For` by the server, read from the right so a client cannot choose its own (D76).
 - Why: about 60 lines that I can test completely with a movable clock, against a dependency (Bucket4j) for one counter. Keying on address and email together means people behind one shared address (a college network) don't lock each other out, and one attacker can't lock a real user out from elsewhere. Memory stays bounded: only pairs seen in the last minute are kept, and creating a new pair costs one BCrypt check, which caps how fast pairs can grow.
 - Trade-offs / alternatives: the state is per instance and lost on restart, fine for one instance; several instances would need a shared store such as Redis. An attacker with many addresses can still try one account slowly from each; a per-account limit would cover that, at the cost of letting attackers lock accounts. Behind a reverse proxy `getRemoteAddr()` is the proxy's address, so every client would share one counter: the deployment task must configure forwarded headers (`server.forward-headers-strategy`) and trust only the proxy.
 
@@ -748,7 +748,7 @@ Template:
 - Decision:
   - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them, and it refuses the admin's default, because that one is in the public repository.
   - All three and `ADMIN_PASSWORD` must be different.
-  - Only the customer and agent passwords are meant to be published.
+  - Only the customer and agent passwords are meant to be published. Since H-020b the README publishes them next to the live address, which is what "meant to be published" was always for. Two consequences are accepted on purpose: they are now in the repository's history, so rotating one leaves the old value readable in an old commit - harmless, because it was public the whole time - and rotating one means changing it on the service *and* in the README, or the demo stops letting visitors in. `render.yaml` still asks for all four rather than writing any of them down, so there is one rule there instead of two. Publishing them also makes the trade-off two bullets down everybody's: anyone who can read the README can change a shared account's password, and the README now says the sign-in may stop working until the demo is reset rather than inviting it.
   - The addresses end with `.example`, which nobody can register, so no email can reach a stranger.
 - Why: visitors should click around without signing up, but an admin can disable accounts and change settings for everybody. If one password were used twice, publishing it for agents would give away the admin as well.
 - Trade-offs / alternatives:
@@ -898,6 +898,7 @@ Template:
   - The cost is one fresh connection on the first request after a quiet spell, which is the same request that is waiting for the database to wake up anyway. The waits are sized for that: 20 s for the driver to get a connection open, 30 s for the request to get one from the pool, and a 5 s aliveness check so a dead connection is replaced well inside that budget.
   - What that test does and does not prove, because it matters: it kills the connections of the pool the test context runs with, which is the test profile's own pool with Hikari's defaults, and shows that a dead connection is replaced inside one request. The mechanism is the same whatever the numbers are, but no test context loads `application-prod.yml`, so the numbers above are checked as settings and not as behaviour. The deployment's own pool size lives in `render.yaml`, and the test checks the relationship rather than the value: the blueprint may never ask for more than the fallback.
   - Writing `DatabasePoolTest` turned up something worth knowing: Hikari hands out a connection **without checking it** if it came back to the pool less than half a second ago. Cut the connections and ask again immediately and the query fails with `terminating connection due to administrator command`. After that window it replaces them and the query succeeds. A suspended database has been idle for minutes, so the real case is always the second one — but the test now says which case it is testing and why it waits.
+- **Confirmed on the live service (2026-12-14, task H-020b).** With the application awake and the database left idle for 8 minutes - past the suspend, inside the service's own 15-minute sleep, so the database was the only thing that could have gone away - the first query answered in **0.33 s**, against 0.13-0.31 s for the requests straight after it. That first one opened a fresh connection, because the pool holds none, and it still landed inside the spread of a warm request: two tenths of a second above the quickest one measured, two hundredths above the slowest. So the design works as intended and the suspend is invisible. What the measurement cannot separate is whether the database had suspended and woke that fast, or had not suspended at all; from outside there is no way to tell, and for this decision it does not matter, because the cost is the same either way.
 - Trade-offs / alternatives:
   - Five connections is a low ceiling. On one 0.1-CPU instance it is not the bottleneck; a second instance or a heavier plan would need it raised together with the database's own limit.
   - The pooler would allow thousands of clients. The day this runs several instances behind a load balancer, it becomes the right answer — and the migrations should move out of application startup first.
@@ -935,8 +936,11 @@ Template:
   - Lazy initialization: slower here, 590 s, and wrong in principle anyway. It puts off building beans until something asks for them, which moves failures out of startup and into whichever request trips over them first. For a public demo I would much rather a bad setting stop the deploy than greet a visitor with a 500.
   - Trimming the startup work itself: the database work looks like the obvious candidate and is not. On the measured first start the fifteen migrations took 12 s end to end, and the SQL inside them 1.8 s of that; writing the demo data took 21 s; hashing the first admin's password took 12 s. Together that is under a minute of the 247, and only the very first start pays the last two at all. That shows up as a small saving on a restart and no more: the three restarts came out at 198, 221 and 237 s against the 247 of the first start, so 10 to 49 s, which brackets the 33 s of admin and demo work they skip and sits inside the run-to-run spread anyway. The cost is the minute before it opens a database connection at all and the two minutes of Hibernate, security and API docs after it.
 - What would actually fix this, and why it is not in this task: a class-data-sharing archive, which lets the JVM load classes it has already seen instead of working them out again. Two thirds of the groundwork is already here, because the image uses the extracted layered layout that CDS needs, and the documented recipe does the training run at image build time and bakes the archive into the image - so a filesystem that is thrown away between starts is no obstacle. The obstacle is that the training run refreshes the real application context, which connects to the database and runs Flyway, and the platform builds the image on its own builders where no database is reachable. Making it work means either a throwaway database during the build or a training profile whose context does not need one, and then proving the archive still covers the beans that matter. That is a task of its own, not a flag.
+- **What the live platform actually does (2026-12-14, task H-020b).** The question the table above left open is answered, and the local numbers were pessimistic by a factor of at least 2.5. On the deployed service, after 18 minutes of idle - past the 15-minute spin-down, so the instance really had been stopped - the first request to `/actuator/health` answered `UP` in **87.5 s**, and **88.6 s** on a second wake measured the same way. That is the whole wait: the platform restoring the instance *and* the application starting on top of it, against 198-247 s for the application alone under Docker's hard ceiling. The two are not the same quantity, which is why the factor above is a lower bound: 87.5 s buys a restore as well as a start. Render documents the restore at about a minute on its own, which would leave the application well under half of the 87.5 s and make the real speed-up several times larger - but I measured the total, not the split, so that stays an inference and not a number. The TLS handshake finished in 0.08-0.09 s both times, so the edge was answering immediately and effectively all of it was waiting for the origin. Warm requests after that were 0.14-0.36 s. Two wakes, 18 minutes of deliberate idling each, one second apart in the result - and that tightness is itself the finding: five local starts of one single configuration spanned 375-545 s, so the platform is not only quicker but far more repeatable, which is what makes a figure like this safe to print in a guide.
+  - So the platform's "0.1 CPU" is burstier than `--cpus 0.1`, which is what I suspected might be true and would not assume. The local numbers remain the right thing to have measured - they are a floor on how slow a start can be, and they are what made the JVM flag worth finding - but they are not what a visitor waits.
+  - One thing the live run turned up that no local measurement would have: the **first** `/v3/api-docs` after a fresh start took **13.6 s**, and 13.0 s after the second wake, against 0.26-0.4 s warm. That is springdoc building the OpenAPI document for the first time, not the database, and it is paid once per start by whoever asks first. Worth knowing because Swagger UI is the first thing the demo invites a visitor to open.
 - Trade-offs / alternatives:
-  - These numbers come from Docker's hard `--cpus 0.1` ceiling. Whether the platform's "0.1 CPU" is the same hard ceiling or something burstier, only the deployed service can tell me, so until it is deployed these are a pessimistic bound and not a prediction.
+  - The numbers in the table come from Docker's hard `--cpus 0.1` ceiling, which is stricter than this platform (see the live measurement above). They stand as the controlled comparison the flag was chosen on - same image, same limits, one variable - and not as a prediction of the live wait.
   - The platform's own documentation says a sleeping free service takes about a minute to come back. That is the platform bringing the instance back; the application then has to start on top of it, and that is the number above. I have written both down separately wherever the guide mentions waking up, rather than quoting the friendlier one.
   - Paying for an instance that never sleeps removes this problem instead of shrinking it, and is the right answer the day this stops being a demo.
 
@@ -959,17 +963,90 @@ Template:
   - An admin-only endpoint (`POST /api/v1/admin/demo/reset`, only in the `demo` profile, asking for a confirmation phrase) is the obvious next step if this ever gets tedious. It is written down for the hardening task rather than built now: it is a destructive endpoint, and a destructive endpoint deserves its own task with its own review.
   - Dropping and recreating the whole database would also work and is worse: it loses the schema as well, so the next start has to migrate from nothing, and a mistyped database name is unrecoverable.
 
-## D76: The client address behind the platform's proxy is left alone until the live site says what it sends (2026-12-13, task H-020)
+## D76: The client address comes from the proxy's header, read from the right (2026-12-14, task H-020b)
 
-- Context: the login rate limit counts failed attempts per client address, and takes that address from `getRemoteAddr()`. Behind a reverse proxy that is the proxy, so every visitor shares one allowance. The usual fix is to trust `X-Forwarded-For`.
-- Decision: change nothing in this task. Write down what the problem is, what would settle it, and what the two candidate configurations are, and settle it with the live site in front of me.
-- Why:
-  - Trusting the header *wrongly* is worse than not trusting it. Spring Framework's filter (`strategy: framework`) reads the **first** entry of `X-Forwarded-For`, which is whatever the client sent, so anybody could pick their own address and have their own rate-limit bucket — or somebody else's.
-  - The web server's own support (`strategy: web-server`, Tomcat's `RemoteIpValve`) reads from the **right** instead, skipping addresses it knows are internal. That is unspoofable as long as the entry the platform appends is itself a public address. If the platform appends a private one, the valve skips it too and lands on the client's forged entry — which is the spoofable case again.
-  - So the right configuration depends on exactly what this platform's proxy puts in the header, and the only honest way to find that out is to ask the running service. The documentation I could find on it is community reports from several years ago that disagree.
-  - Meanwhile the behaviour is merely annoying, not unsafe: one shared allowance, which recovers by itself. Guessing would trade that for a hole.
-  - Spring Boot 4.2 renamed the property: `server.forward-headers-strategy` is deprecated in favour of `server.request.header.forwarded.strategy`, with values `web-server`, `framework` and `none`. I checked the configuration metadata in the 4.2.0 jar rather than trusting the older name.
+- Context: the login rate limit counts failed attempts per client address and email, and takes that
+  address from `getRemoteAddr()`. When I first wrote this decision the service was not deployed yet,
+  so it said to change nothing and settle it with the live site in front of me. It is deployed now,
+  and the live site changed the answer rather than just confirming it.
+- What the live site does, measured against the deployed service:
+  - **The rate limit was not working at all.** Twenty failed logins for one email, from one client,
+    one straight after another, returned twenty `401`s and not one `429`. The limiter is the first
+    thing `AuthService.login` does, before the email is even looked up; it is keyed on
+    `(address, email)`; and `AuthApiTest.sixthFailedLoginWithinAMinuteIsRateLimited` proves the sixth
+    attempt is refused when the address holds still. So the address was not holding still: the
+    platform's proxy reaches the container from more than one address, and every attempt opened a
+    counting window of its own.
+  - That is worse than the problem this decision was written about. I had expected one allowance
+    shared by every visitor, which is merely annoying. What was actually running was no limit at
+    all, which means nothing was slowing password guessing down.
+  - The platform **replaces** `X-Forwarded-Proto`: a request sent with `X-Forwarded-Proto: http`
+    still produced `https://` in the `servers` entry of `/v3/api-docs`.
+  - It **passes `X-Forwarded-Host` and `X-Forwarded-Port` through** from the client untouched: a
+    request with `X-Forwarded-Host: forged.example` came back as `https://forged.example`. An RFC
+    7239 `Forwarded` header had no effect at all, so either the platform drops it or the library
+    ignores it; either way nothing downstream acts on it.
+  - **The one header I could not read is `X-Forwarded-For` itself.** Everything above was measured
+    by sending a header and watching what came back out of `/v3/api-docs`; nothing the application
+    serves reports the value it received, so the contents of this one stay a gap. Reading from the
+    right is only unspoofable if the platform appends its own entry to the right of whatever
+    arrived - and since this platform passes a client's `X-Forwarded-Host` straight through, "a
+    proxy appends" is not a thing to assume here. Two bursts settle it against the running service,
+    and they are now steps 10a and 10b of the smoke test: six logins with no header at all, where a
+    `429` on the sixth proves the application sees a steady address; then six with a different
+    forged address each, where a `429` proves the forged entries are skipped. Six `401`s on the
+    second burst would mean every forgery gets an allowance of its own, and then the strategy has
+    to go back to `none`.
+  - `/v3/api-docs` already said `https://` before any of this was configured, because springdoc
+    reads the forwarded headers itself instead of relying on the server. So that check never tested
+    this setting, and `docs/DEPLOYMENT.md` claimed it did. Both are corrected.
+- Decision: `server.request.header.forwarded.strategy: web-server` in `application-prod.yml`, and
+  nothing else.
+- Why `web-server` and not `framework`:
+  - Tomcat's `RemoteIpValve` reads `X-Forwarded-For` from the **right** and skips the ranges it
+    knows are internal. Spring Boot 4.2's default list is `10.0.0.0/8`, `192.168.0.0/16`,
+    `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`, `127.0.0.0/8` and
+    `fe80::/10` - read out of the `spring-boot-tomcat-4.2.0` jar's own configuration metadata, not
+    from memory. So the last address a proxy appended is the one that counts.
+  - A proxy appends to the right of whatever arrived, so anything a client writes into the header
+    itself stays to the left of the proxy's entry and is skipped. `framework` reads the **first**
+    entry instead, which is exactly what the client sent: it would let anyone choose their own
+    rate-limit bucket, or somebody else's. Trusting the header wrongly is worse than not trusting
+    it, which is why the first version of this decision refused to guess.
+  - The third option the earlier version floated - trust `X-Forwarded-Proto` for the scheme and
+    ignore `X-Forwarded-For` - is now ruled out. It was written for the case where the limit merely
+    had a shared allowance. With no working limit at all it fixes nothing worth having.
+  - `server.forward-headers-strategy` is deprecated in favour of
+    `server.request.header.forwarded.strategy`; both names and the replacement are in the
+    `spring-boot-web-server-4.2.0` jar's metadata, which is where I checked rather than trusting the
+    older spelling.
+- How it is tested: `ForwardedHeadersTest` starts a real Tomcat, because the valve is part of the
+  server and MockMvc does not run it. It reads the resolved address back **through the rate limiter
+  itself**, which is the only thing the API exposes it through: requests that share an allowance
+  were seen as one client, and requests that do not were seen as different ones. It pins four
+  things - an entry the client forged in front of the proxy's is ignored, a private hop appended
+  behind the client's address is skipped, two visitors behind the proxy get separate allowances, and
+  this profile is the one that asks for the strategy.
 - Trade-offs / alternatives:
-  - Until it is settled, a burst of failed logins from one visitor eats the allowance everyone shares.
-  - The same missing configuration makes the application think requests arrive over `http`, which is why the `servers` entry of `/v3/api-docs` may say `http://` and Swagger UI's "Try it out" may call the wrong scheme. The smoke test in `docs/DEPLOYMENT.md` checks for exactly that, so the live site reports both problems at once.
-  - A third option avoids the question: trust `X-Forwarded-Proto` for the scheme and ignore `X-Forwarded-For` entirely (`server.tomcat.remoteip.remote-ip-header` empty). That fixes the links and leaves the rate limit as it is. It is worth doing if the header turns out to be untrustworthy.
+  - `web-server` hands the client's `X-Forwarded-Host` and `X-Forwarded-Port` to the request object
+    as well, not only to springdoc: Spring Boot's Tomcat customizer sets the valve's host and port
+    headers too. Nothing in the application builds a URL out of the request today - there is no
+    `getServerName`, `getServerPort`, `getRequestURL` or `UriComponentsBuilder` anywhere under
+    `backend/src/main/java` - so this costs nothing now, and has to be looked at again the first
+    time something does.
+  - `X-Forwarded-Host` stays spoofable, so `/v3/api-docs` will keep echoing a forged host back to
+    whoever forged it. It is cosmetic: it only changes that caller's own response, and nothing
+    derives a link from it, because emails use `APP_BASE_URL`. Pinning the host would mean another
+    setting per environment for no gain today; `docs/DEPLOYMENT.md` lists it under known limits.
+  - `server.tomcat.servlet.redirect-context-root` is deliberately left alone. Spring Boot's own note
+    only calls for it when relative redirects are switched off, and this application serves from
+    context path `/`, so there is no context-root redirect for a wrong scheme to appear on.
+  - The valve only acts when the **immediate peer** matches the internal ranges above. If this
+    platform ever reaches the container from a public address the valve goes inert and the limit
+    goes back to being useless, silently. That is why the check after the deploy is behavioural -
+    repeat the burst and see whether the sixth attempt is refused - and not a reading of the
+    configuration.
+  - The limit is still per instance and in memory (D14), so a second instance would double it. That
+    is written down in `docs/ARCHITECTURE.md` and is a problem for the day there is a second one.
+  - The warning logged once per blocked window carries the address, which is now the visitor's
+    rather than the proxy's. It is one line per window and no email, which is the balance D14 struck.

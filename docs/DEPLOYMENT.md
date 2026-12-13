@@ -337,7 +337,9 @@ $auth = @{ Authorization = "Bearer $($login.accessToken)" }
 # 6. Who am I?  -> the demo customer's own account
 Invoke-RestMethod "$base/api/v1/auth/me" -Headers $auth
 
-# 7. Is the demo data there?  -> a page of tickets, and a total above 80
+# 7. What can this customer see?  -> only their own tickets, a handful of them.
+# Roles are enforced here, so this is NOT the way to count the demo data: the whole institute
+# is visible to an agent, which the agent step at the end of this part checks.
 (Invoke-RestMethod "$base/api/v1/tickets" -Headers $auth).totalElements
 
 # 8. Raise a ticket, and read it back
@@ -349,7 +351,7 @@ Invoke-RestMethod "$base/api/v1/tickets/$($ticket.id)" -Headers $auth | Select-O
 # 9. Did the refresh cookie come back as Secure and HttpOnly?  -> both true
 $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
-$web.Cookies.GetAllCookies() | Where-Object Name -eq "refreshToken" | Select-Object Name, Secure, HttpOnly, Path
+$web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select-Object Name, Secure, HttpOnly, Path, Expires
 
 # 10. Is the login rate limit actually limiting?  -> five 401s, then 429
 # This is the one step that tests the proxy settings: the limit counts per client address, so if
@@ -365,9 +367,19 @@ foreach ($i in 1..6) {
 ```
 
 A deployment counts as good when all ten pass. Then sign in as the demo **agent**
-`kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) in a browser and answer the ticket
-from step 8, and check that the customer's `GET /api/v1/notifications` has a new unread entry.
-That is the part that has to keep working with email switched off.
+`kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) and check three things an agent can
+see and a customer cannot:
+
+- `GET /api/v1/tickets` → **84** seeded tickets, plus whatever visitors have added since. By status
+  that is 9 open, 11 in progress, 5 waiting on the customer, 7 resolved and 52 closed, and 9 of
+  them unassigned. Those are the numbers the seeder produces, so a different total means either
+  visitors have been busy or the demo was reseeded.
+- `GET /api/v1/reports/summary` → the numbers of the last 30 days. A customer gets `403` here.
+- Answer the ticket from step 8: assign it, comment on it, set it to `RESOLVED`. Then the
+  customer's `GET /api/v1/notifications` has four new unread entries - assigned, in progress,
+  replied, resolved - and `GET /api/v1/tickets/<id>/events` shows the history as the agent (a
+  customer gets `403`: the history is agent-only). That is the part that has to keep working with
+  email switched off.
 
 **Nothing may be sent by email, and nothing may fail because of it.** The log must hold
 `Emails about tickets are switched off` and not a single mail error.

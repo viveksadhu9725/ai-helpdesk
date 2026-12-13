@@ -143,9 +143,15 @@ them to you again either.
    the **Blueprint Path** field is only for a file somewhere else.
 3. Give the blueprint a name and make sure the branch is `main`.
 4. Render reads the file and lists what it will create: one web service, `ai-helpdesk-api`, free
-   plan, region as written in the file. **Check the region matches the one you chose on Neon** —
-   it cannot be changed afterwards, only recreated. If it does not, change `region:` in
-   `render.yaml`, push, and start this step again.
+   plan, region as written in the file. Check two things on this screen:
+   - **The region is the one you chose on Neon.** It cannot be changed later, only recreated.
+   - **The plan shown really is `Free`.** Render's documentation lists the five regions, and
+     separately lists the free instance type as 0.1 CPU / 512 MB, but it never says the free type
+     is offered in all five — so I could not confirm Singapore from the documentation. This screen
+     is the first place that tells the truth.
+
+   If either is wrong, change `region:` in `render.yaml` to a region that offers the free type,
+   push, and start this step again. Nothing has been created yet, so there is nothing to undo.
 5. Nine settings in the file are marked "ask me" rather than written down. Render asks for them
    while it creates the service. Fill in all nine from the table below.
 6. Click **Deploy Blueprint**.
@@ -184,14 +190,21 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
   mine a build from nothing takes about three minutes and one after a code-only change under a
   minute. Reckon with several minutes the first time.
 - **The start.** I measured this on a container held to exactly this plan's limits
-  (`--cpus 0.1 --memory 512m`): **7 to 8 minutes** before `/actuator/health` answers `UP`. It is
-  not the database work that costs it - a restart with the migrations and the demo data already
-  done took the same 7 to 8 minutes. On a tenth of a CPU it is the application's own start:
-  roughly two minutes before it even opens a database connection, a quarter of a minute of
-  migrations, three minutes of Hibernate, security and API docs, and half a minute of hashing the
-  admin and demo passwords. It used 311 MB of its 512 MB.
+  (`--cpus 0.1 --memory 512m`), running the image exactly as it ships: **about four minutes**
+  before `/actuator/health` answers `UP` the first time (246 s measured), and **about three and a
+  quarter minutes** on a restart once the database is already set up (198 s). It used 280 MB of
+  its 512 MB.
 
-So later deploys are quicker only in the build, not in the start.
+  It is not the database work that costs it. Of that first four minutes, the fifteen migrations
+  took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21, and
+  hashing the first admin's password took 12. That is why a restart, which skips the last two
+  entirely, saves only about 49 seconds. On a tenth of a CPU the cost is the application's own
+  start: a full minute before it so much as opens a database connection, then nearly two minutes
+  of Hibernate, security and API docs before Tomcat begins listening.
+
+So later deploys are quicker in the build, and only a little quicker in the start. Four minutes
+is itself the result of tuning: before I stopped the JVM's optimising compiler from competing with
+the startup for the same tenth of a CPU, the same first deploy took 7 and a half minutes.
 
 Watch the **Logs** page of the service. These are the lines of a healthy first start, in the order
 they really come out:
@@ -209,9 +222,9 @@ Created the demo data: 19 people, 84 tickets, 208 comments and 676 history entri
 ```
 
 Note the order of the last three: Spring says `Started` and *then* creates the admin and the demo
-data. So the application is up for about a minute before the demo is in the database, and
-`/actuator/health` only answers once the database is free again, because it checks the database
-too.
+data. So the application is up for a little over half a minute before the demo is in the database
+(34 seconds when I measured it), and `/actuator/health` only answers once the database is free
+again, because it checks the database too.
 
 That is also the one rough edge of this plan. Render scores a health check as passed only if it
 answers within **five seconds**, and a tenth of a CPU busy writing the demo data does not always
@@ -264,8 +277,9 @@ service page; everything below calls it `$base`.
 
 ### In a browser
 
-1. `<address>/actuator/health` → `{"status":"UP"}`. If this is the first request in a while,
-   it takes about a minute: the instance was asleep.
+1. `<address>/actuator/health` → `{"status":"UP"}`. If this is the first request in a while, be
+   patient and read the note below: the instance was asleep and it does not come back in a
+   second. Leave the tab loading rather than reloading it.
 2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock.
 3. In Swagger UI, open **POST /api/v1/auth/login** → **Try it out** and sign in as the demo
    customer `aarav.mehta@northbridge.example` with `DEMO_CUSTOMER_PASSWORD`. You should get an
@@ -392,7 +406,7 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request. The next visitor waits about a minute for it to come back, and sees a loading page meanwhile. There is no way around it on this plan other than paying |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Render's own documentation says bringing the instance back takes about a minute - but the application then has to start on top of that, and a container held to this plan's tenth of a CPU took **three and a half to four minutes** to answer `UP` in my own measurements. Expect the first visit after a quiet spell to be slow, not instant. There is no way around it on this plan other than paying |
 | **The database sleeps too** | after about 5 minutes with no query. It wakes in well under a second, and the application is built for it: it keeps no connection open while nothing is happening, so the first request afterwards opens a fresh one instead of using a dead one |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |

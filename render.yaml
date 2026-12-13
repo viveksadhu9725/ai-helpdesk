@@ -22,11 +22,16 @@ services:
     name: ai-helpdesk-api
     # Built from a Dockerfile, not from a language runtime Render detects.
     runtime: docker
-    # 0.1 CPU, 512 MB, sleeps after 15 minutes without a request and takes about a minute to come
-    # back. Fine for a demo; docs/DEPLOYMENT.md says what it costs in plain words.
+    # 0.1 CPU, 512 MB, and it sleeps after 15 minutes without a request. Render says the instance
+    # itself comes back in about a minute; starting the application on a tenth of a CPU took three
+    # and a half to four minutes when I measured it, so a visitor after a quiet spell waits.
+    # Fine for a demo; docs/DEPLOYMENT.md says what it costs in plain words.
     plan: free
     # Nearest region to me, and the Neon project is in the same one, so a query crosses a city
     # and not an ocean. It cannot be changed afterwards: moving means a new service.
+    # Render documents the five regions and the free instance type separately and never says the
+    # free one exists in all five, so the creation screen is the first proof. If it does not offer
+    # Free here, this is the line to change.
     region: singapore
 
     # Everything the build needs is under backend/, which is also the build context, so the image

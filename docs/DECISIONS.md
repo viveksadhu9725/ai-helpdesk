@@ -901,8 +901,43 @@ Template:
 - Trade-offs / alternatives:
   - Five connections is a low ceiling. On one 0.1-CPU instance it is not the bottleneck; a second instance or a heavier plan would need it raised together with the database's own limit.
   - The pooler would allow thousands of clients. The day this runs several instances behind a load balancer, it becomes the right answer — and the migrations should move out of application startup first.
-  - Draining the pool to zero makes the first request after an idle spell slower. On a plan where the whole service sleeps after fifteen minutes and takes a minute to wake, that extra second is invisible.
+  - Draining the pool to zero makes the first request after an idle spell slower. On a plan where the whole service sleeps after fifteen minutes and then takes minutes to start again (D74 has the measurements), that extra second is invisible.
   - `initialization-fail-timeout` is left at its default, so a start without a reachable database fails loudly. Flyway needs the database anyway, so there is nothing to be gained by starting without one.
+
+## D74: One JVM flag for the startup, and nothing else (2026-12-13, task H-020)
+
+- Context: the free plan gives a tenth of a CPU and 512 MB, puts the service to sleep after fifteen minutes without a request, and starts it again on the next one. A visitor arriving after a quiet spell therefore waits for the whole application to start, which makes startup time a feature of the demo rather than a build-time detail. I measured it locally with `docker run --cpus 0.1 --memory 512m` on the same image the platform will build, profiles `prod,demo`, timing the wall clock from `docker run` to the first `UP` out of `/actuator/health`.
+- Measured, one container start per run:
+
+| Configuration | runs | wall clock to `UP` | Spring's own "Started in" | memory |
+|---|---|---|---|---|
+| As it was, restarting on a database already set up | 4 | 375, 417, 470, 545 s | 339-506 s | 310-324 MB |
+| As it was, first start on an empty database | 1 | 442 s | 363 s | 311 MB |
+| With the flag, restarting | 3 | 198, 221, 237 s | 176-212 s | 272-280 MB |
+| With the flag, first start on an empty database | 1 | 247 s | 202 s | 280 MB |
+| With the flag and `-XX:+UseSerialGC`, which changes nothing | 1 | 247 s | 212 s | 272 MB |
+| `spring.main.lazy-initialization=true` | 1 | 590 s | 482 s | 311 MB |
+| No CPU limit at all, for scale: before the flag, then after | 2, 1 | 38, 44 s / 24 s | 33, 38 s / 19 s | 317 MB |
+
+  Pooled, that is five starts without the flag spanning 375-545 s and five with it spanning 198-247 s. The two ranges do not touch.
+
+- Decision: add `-XX:TieredStopAtLevel=1` to the image's `ENTRYPOINT`. Nothing else.
+- Why that flag:
+  - It roughly halves the start, and the two groups do not overlap: the slowest start with it, 247 s, is still quicker than the fastest start without it, 375 s. Everything else I tried disappears into the noise.
+  - The same holds at full speed, where it is not supposed to matter much: with no CPU limit the start went from 38 s to 24 s. So this is not an artefact of the limit.
+  - Why it works: the JVM normally compiles a hot method twice, once with a quick compiler and again with an optimising one, and the optimising compiler runs on threads of its own. With a tenth of a CPU those threads are not free - they take the CPU that starting needs, in order to optimise methods a demo will call a handful of times. Stopping at the quick compiler spends the whole budget on starting up.
+  - It also saves about 35 MB, because the optimising compiler's queues and the better code it would generate are simply not there. In a 512 MB container that is worth having.
+  - The cost is a lower ceiling on sustained throughput. One instance with a tenth of a CPU never comes near that ceiling, and these requests spend their time waiting for the database rather than burning CPU. I did not measure steady-state latency, so that last part is reasoning and not a measurement - which is exactly why it is one line in the `ENTRYPOINT` and the comment above it says to delete the line if the live site feels slow.
+  - The two rows with the flag can be read as three runs of one configuration: `-XX:+UseSerialGC` provably changes nothing here (see below), so the third run is the same thing with a redundant flag. It is listed separately so that pooling is visible rather than assumed.
+- What I measured and did not keep:
+  - `-XX:+UseSerialGC`: no effect, because the JVM already picks it. Under these limits `-XX:+PrintFlagsFinal` prints `UseSerialGC = true {ergonomic}` - with fewer than two CPUs the serial collector is already the default. So the run labelled with that flag was the shipped configuration under a different name, and its 545 s turned out to be the most useful number I have: it shows how far apart two identical configurations can drift, 375 to 545 s, about 31%. Any flag whose effect is smaller than that cannot be separated from noise by one run each, which is why the decision rests on repeated runs of the one flag that mattered and not on a wide single-run sweep.
+  - Lazy initialization: slower here, 590 s, and wrong in principle anyway. It puts off building beans until something asks for them, which moves failures out of startup and into whichever request trips over them first. For a public demo I would much rather a bad setting stop the deploy than greet a visitor with a 500.
+  - Trimming the startup work itself: the database work looks like the obvious candidate and is not. On the measured first start the fifteen migrations took 12 s end to end, and the SQL inside them 1.8 s of that; writing the demo data took 21 s; hashing the first admin's password took 12 s. Together that is under a minute of the 247, and only the very first start pays the last two at all - which is why a restart saves just 49 s. The cost is the minute before it opens a database connection at all and the two minutes of Hibernate, security and API docs after it.
+- What would actually fix this, and why it is not in this task: a class-data-sharing archive, which lets the JVM load classes it has already seen instead of working them out again. Two thirds of the groundwork is already here, because the image uses the extracted layered layout that CDS needs, and the documented recipe does the training run at image build time and bakes the archive into the image - so a filesystem that is thrown away between starts is no obstacle. The obstacle is that the training run refreshes the real application context, which connects to the database and runs Flyway, and the platform builds the image on its own builders where no database is reachable. Making it work means either a throwaway database during the build or a training profile whose context does not need one, and then proving the archive still covers the beans that matter. That is a task of its own, not a flag.
+- Trade-offs / alternatives:
+  - These numbers come from Docker's hard `--cpus 0.1` ceiling. Whether the platform's "0.1 CPU" is the same hard ceiling or something burstier, only the deployed service can tell me, so until it is deployed these are a pessimistic bound and not a prediction.
+  - The platform's own documentation says a sleeping free service takes about a minute to come back. That is the platform bringing the instance back; the application then has to start on top of it, and that is the number above. I have written both down separately wherever the guide mentions waking up, rather than quoting the friendlier one.
+  - Paying for an instance that never sleeps removes this problem instead of shrinking it, and is the right answer the day this stops being a demo.
 
 ## D75: Resetting the demo is a file you run against the database, not a button (2026-12-13, task H-020)
 

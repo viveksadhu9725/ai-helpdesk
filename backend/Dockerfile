@@ -83,10 +83,10 @@ USER helpdesk:helpdesk
 # instead of quietly trying localhost. Add demo data with "prod,demo".
 ENV SPRING_PROFILES_ACTIVE=prod
 
-# The port inside the container. Spring binds `server.port`, and SERVER_PORT is the
-# environment-variable spelling of that same setting, so changing this one variable
-# moves both the application and the health check below.
-ENV SERVER_PORT=8080
+# No port is fixed in the image, so one image serves whatever port a platform asks for.
+# Hosting platforms set PORT and then check that something listens there; the application
+# follows it, and SERVER_PORT still overrides both (see application.yml and ServerPortTest).
+# EXPOSE only documents the local default - by itself it opens nothing.
 EXPOSE 8080
 
 # Is the application answering, and is its database reachable? /actuator/health
@@ -94,9 +94,10 @@ EXPOSE 8080
 # trusting the HTTP status alone. The request never leaves the container (127.0.0.1),
 # and the endpoint returns a status and nothing else (`show-details: never`).
 # start-period covers the JVM start and the Flyway migrations; during it a failing
-# check does not count as a retry.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
-	CMD wget -q -O- "http://127.0.0.1:${SERVER_PORT}/actuator/health" | grep -q '"status":"UP"'
+# check does not count as a retry. The port is worked out exactly as the application
+# works it out, so the check follows a port the platform chose.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=120s --retries=5 \
+	CMD wget -q -O- "http://127.0.0.1:${SERVER_PORT:-${PORT:-8080}}/actuator/health" | grep -q '"status":"UP"'
 
 # -XX:MaxRAMPercentage: the JVM reads the container's memory limit by itself
 #   (UseContainerSupport, on by default), but its default heap is only 25% of it.

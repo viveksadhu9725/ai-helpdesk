@@ -77,7 +77,12 @@ spring:
     timeout-per-shutdown-phase: 25s
 
 server:
-  port: 8080
+  # Hosting platforms choose the port themselves and hand it over in PORT (on Render it is 10000
+  # unless changed), then check that something is listening there. 8080 is only the local default.
+  # SERVER_PORT is the environment-variable spelling of this very setting, so Spring reads it on
+  # its own and, being a real variable, it overrides this line: PORT is the platform's choice,
+  # SERVER_PORT is mine. See ServerPortTest.
+  port: ${PORT:8080}
   # Spring Boot's default, written down because the deployment depends on it: on a stop signal
   # the server refuses new requests and lets the running ones finish, instead of cutting them off.
   shutdown: graceful

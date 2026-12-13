@@ -58,13 +58,13 @@ active admin. Set both **before the first start**; afterwards they do nothing.
 | Variable | Secret | Example shape | What it is |
 |---|---|---|---|
 | `ADMIN_EMAIL` | no | `admin@example.com` | email of the first admin |
-| `ADMIN_PASSWORD` | **yes** | 12 or more characters, at least one letter and one digit | its password. A password that breaks the rules stops the startup |
+| `ADMIN_PASSWORD` | **yes** | 16 random characters, letters and digits | its password. The enforced rule is 8 to 72 characters with at least one letter and one digit, and a password that breaks it stops the startup. Nothing stops you from choosing a short one, so choose a long one |
 
 ### Optional, with safe defaults
 
 | Variable | Default | Example shape | What it is |
 |---|---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod` (set in the image) | `prod` or `prod,demo` | which settings file applies. Add `demo` to fill an **empty** database with the demo institute |
+| `SPRING_PROFILES_ACTIVE` | `prod` (set in the image) | `prod` or `prod,demo` | which settings file applies. Add `demo` to fill an **empty** database with the demo institute. A name that is not `prod` loads no settings file of its own, but the required settings above are still required, so a typo here fails loudly instead of changing behaviour |
 | `SERVER_PORT` | `8080` | `8080` | the port inside the container. The health check follows it |
 | `DB_POOL_SIZE` | `10` | `5` | how many database connections the app may hold at once. Keep it below the limit of the database plan |
 | `JWT_ACCESS_TTL` | `15m` | `15m` | how long an access token is valid |
@@ -92,7 +92,7 @@ of the health check, so a mail outage never gets the app restarted.
 
 | Variable | Secret | Example shape | What it is |
 |---|---|---|---|
-| `DEMO_ADMIN_PASSWORD` | **yes** | 12 or more characters, letters and digits | password of the demo admin. The local default from `.env.example` is refused outside development, because everyone can read it |
+| `DEMO_ADMIN_PASSWORD` | **yes** | 16 random characters, letters and digits | password of the demo admin. Same rule as above. The local default from `.env.example` is refused outside development, because everyone can read it |
 | `DEMO_AGENT_PASSWORD` | no | `Demo-agent-2026` | password of the three demo agents. Meant to be shared with visitors |
 | `DEMO_CUSTOMER_PASSWORD` | no | `Demo-customer-2026` | password of the fifteen demo customers. Meant to be shared with visitors |
 
@@ -122,31 +122,49 @@ configure. The frontend task adds that setting, and it will be listed here.
 
 ## Smoke test after every deployment
 
-Replace `$BASE` with the public address of the service.
+Real PowerShell, so it runs as written. `curl` in PowerShell is an alias for `Invoke-WebRequest`
+and does not understand `-w` or `-o`, which is why these use the cmdlets directly.
 
 ```powershell
-$BASE = "https://helpdesk.example.com"
+$base = "https://helpdesk.example.com"
 
-# 1. Is it alive, and is its database reachable?
-curl "$BASE/actuator/health"              # -> {"status":"UP"}
+# 1. Is it alive, and is its database reachable?  -> status : UP
+Invoke-RestMethod "$base/actuator/health"
 
-# 2. Which build is running?
-curl "$BASE/actuator/info"                # -> the version from the jar
+# 2. Which build is running?  -> the version from the jar
+Invoke-RestMethod "$base/actuator/info"
 
-# 3. Do the API docs load?
-curl -o NUL -w "%{http_code}`n" "$BASE/v3/api-docs"     # -> 200
-# and open $BASE/swagger-ui.html in a browser
+# 3. Do the API docs load?  -> 200
+(Invoke-WebRequest "$base/v3/api-docs").StatusCode
+# and open $base/swagger-ui.html in a browser
 
-# 4. Is the API actually closed?
-curl -o NUL -w "%{http_code}`n" "$BASE/api/v1/tickets"  # -> 401
+# 4. Is the API actually closed?  -> 401
+try { Invoke-WebRequest "$base/api/v1/tickets" } catch { $_.Exception.Response.StatusCode.value__ }
 
-# 5. Does login work? (the admin from step 3 of the first deployment)
-curl -X POST "$BASE/api/v1/auth/login" -H "Content-Type: application/json" `
-  -d '{\"email\":\"admin@example.com\",\"password\":\"<the admin password>\"}'
-# -> 200 with an accessToken
+# 5. Does login work? It asks for the password, so it is not left in the shell history.
+$password = Read-Host "admin password" -AsSecureString
+$body = @{ email = "admin@example.com"
+           password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
+               [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)) } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body
 
-# 6. Does an authenticated request work? (paste the token)
-curl "$BASE/api/v1/auth/me" -H "Authorization: Bearer <accessToken>"
+# 6. Does an authenticated request work?  -> the admin's own account
+Invoke-RestMethod "$base/api/v1/auth/me" -Headers @{ Authorization = "Bearer $($login.accessToken)" }
+```
+
+In bash, the same six steps with `curl`:
+
+```bash
+BASE=https://helpdesk.example.com
+curl -s "$BASE/actuator/health"                                  # {"status":"UP"}
+curl -s "$BASE/actuator/info"
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/v3/api-docs"     # 200
+curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/tickets"  # 401
+read -rsp 'admin password: ' PASSWORD && echo
+TOKEN=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
+  --data-raw "{\"email\":\"admin@example.com\",\"password\":\"$PASSWORD\"}" \
+  | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
+curl -s "$BASE/api/v1/auth/me" -H "Authorization: Bearer $TOKEN"
 ```
 
 A deployment counts as good when all six pass. If mail is on, also create a ticket, answer it from

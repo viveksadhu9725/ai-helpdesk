@@ -832,16 +832,19 @@ Template:
 
 - Context: in a container nobody watches the log. An application that starts half-configured fails later, somewhere else: an unresolved `${DB_URL}` turns into a connection attempt to the literal text `${DB_URL}`, and a missing signing key only breaks the first login.
 - Decision:
-  - `RequiredSettings` runs on `ApplicationPreparedEvent`, after every file and environment variable has been read and before the first bean exists. It collects everything missing (the signing key always; the database url, user and password in the `prod` profile) and throws `MissingSettingsException` naming all of them at once.
+  - `RequiredSettings` runs on `ApplicationPreparedEvent`, after every file and environment variable has been read and before the first bean exists. It collects everything missing (the signing key always; the database url, user and password for every start that is **not** `dev` or `test`) and throws `MissingSettingsException` naming all of them at once.
+  - `application.yml` has no default for the database at all. The values that match `docker-compose.yml` moved into `application-dev.yml` and the test profile.
   - `MissingSettingsFailureAnalyzer`, registered in `META-INF/spring.factories`, turns that into Spring Boot's "APPLICATION FAILED TO START" block with a description and an action, and leaves the stack trace to debug logging.
   - It is registered in `HelpdeskApplication.main`, so every real start has it and tests do not.
   - No value of a setting is ever in the message.
 - Why:
   - Naming all of them at once means one restart instead of four. On a hosting platform each restart is minutes.
   - An unresolvable placeholder counts as "no value", which replaces Spring's `Could not resolve placeholder 'DB_URL'` with a sentence that says what `DB_URL` is for.
+  - The profile condition is "not development", not "is `prod`", and the unsafe defaults are gone from the shared file. Either on its own leaves the same hole: a server started with `SPRING_PROFILES_ACTIVE=production`, or with an empty value, loads neither `application-prod.yml` nor the check, and would have connected to `localhost:5432` as `helpdesk`/`helpdesk` — or, if something answers there, run Flyway against it. A review raised the profile name; the defaults were the half of it that the condition alone would not have fixed.
   - The stack trace of a setting that was never set says nothing. The 17 lines of Spring frames pushed the useful sentence off the screen.
   - A listener added in `main` and not a bean: the event happens before beans exist, and tests bring their own settings and must not depend on the developer's environment variables.
 - Trade-offs / alternatives:
-  - The list of required settings is in one more place besides `application-prod.yml`. A test checks the list, and a guard test checks that `main` still registers the check.
+  - The list of required settings is in one more place besides the configuration files. A test checks the list for `dev`, `test`, `prod`, `production`, `prod-eu`, `staging` and no profile at all, and a guard test checks that `main` still registers the check.
+  - Starting the jar with no profile now fails instead of quietly using the development database. That is the point, but it does mean `java -jar` needs `--spring.profiles.active=dev` locally, which the development guide says.
   - Settings whose *contents* can be wrong (a signing key that is not base64, a weak admin password, mail switched on without a host) are still checked where they are bound, by the classes that know the rules. Those messages were already clear; this check only covers "no value at all".
   - Spring Boot's `@Validated` on properties could do some of it, but not for `spring.datasource.*`, which is Spring's own, and not before the datasource bean is built.

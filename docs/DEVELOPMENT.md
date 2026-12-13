@@ -183,7 +183,7 @@ A profile is a named set of settings. The shared settings are in `application.ym
 |---|---|---|
 | `dev` | `application-dev.yml` | local development: reads the repository `.env`, more detailed logging for the app's own code, refresh cookie without `Secure` (plain http) |
 | `test` | `src/test/resources/application-test.yml` | automated tests (switched on by the tests themselves) |
-| `prod` | `application-prod.yml` | the deployed app: the database settings **must** come from environment variables |
+| `prod` | `application-prod.yml` | the deployed app and the backend container: connection pool, no SQL in the log, logs to standard output |
 | `demo` | none, used together with another one | fills an empty database with [demo data](#demo-data): `dev,demo` locally, `prod,demo` for a public demo |
 
 Choose the profile with `-Dspring-boot.run.profiles=dev` (Maven) or the `SPRING_PROFILES_ACTIVE` environment variable.
@@ -194,9 +194,18 @@ The database connection is read from `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`. 
 
 1. **Real environment variables** (for example set in the PowerShell session or by the hosting platform).
 2. **The repository `.env` file**, with the `dev` profile only. `application-dev.yml` imports `../.env` (relative to `backend/`) if the file exists. Lines like `DB_URL=...` are plain `key=value` pairs, so Spring reads the file as a `.properties` file.
-3. **Built-in defaults** in `application.yml`, which match `docker-compose.yml` (`localhost:5432`, database, user and password `helpdesk`). That is why the backend starts even without a `.env`.
+3. **Defaults in `application-dev.yml`** (and in the test profile), which match `docker-compose.yml` (`localhost:5432`, database, user and password `helpdesk`). That is why the backend starts even without a `.env`.
 
-The `prod` profile has no defaults. If a database variable is missing, the app refuses to start instead of quietly using the development values.
+`application.yml`, which every profile shares, deliberately has **no** default for the database. A default pointing at `localhost` is wrong on every server, so it lives in the development profile instead of being inherited by whatever profile a server happens to be started with. Any start that is not `dev` or `test` therefore has to provide `DB_URL`, `DB_USERNAME` and `DB_PASSWORD`, and refuses to start when one is missing:
+
+```
+Description:
+
+A required setting is missing.
+    DB_PASSWORD: the password of that user
+```
+
+That also covers the case worth catching: a server started with `SPRING_PROFILES_ACTIVE=production` (or an empty value) does not load `application-prod.yml` at all, and would otherwise have quietly connected to `localhost`.
 
 ### JWT secret
 
@@ -436,6 +445,9 @@ Nothing else changes: the API is on http://localhost:8080 as before, Swagger UI 
 | Profile | `dev`: reads `.env`, detailed logging, http-friendly cookies | `prod`: no development fallbacks, exactly what a server runs |
 | What it proves | the code works | the **deployment** works: the image, the `prod` profile, the health check |
 | Use it for | normal development | trying a change to `backend/Dockerfile`, to `application-prod.yml`, or before a deploy |
+
+Only one of the two at a time: both want port 8080, so `--profile full up` fails with `Bind for 0.0.0.0:8080 failed: port is already allocated` while a `spring-boot:run` is still going. Stop that one first.
+
 
 Because the container runs the `prod` profile, it ignores `.env` as a file: `docker-compose.yml` reads `.env` itself and passes the values in as environment variables. Two of them are different on purpose, because inside the compose network the services have their own names: the container gets `DB_URL=jdbc:postgresql://postgres:5432/helpdesk` and `MAIL_HOST=mailpit`.
 

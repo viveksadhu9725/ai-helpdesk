@@ -1,12 +1,487 @@
 # Deployment guide
 
-How to run the backend somewhere other than a laptop. It is one container image and a PostgreSQL
-database; nothing else is needed.
+How to put the helpdesk on the internet and keep it there, in the order I actually do it.
 
-## The image and what it needs
+It is **one container and one PostgreSQL database**, nothing else:
 
-The image is built from [`backend/Dockerfile`](../backend/Dockerfile) with **`backend/` as the
-build context**:
+| | |
+|---|---|
+| The database | a PostgreSQL project on **Neon**, free plan. Created once, by hand. Part A |
+| The web service | the backend container on **Render**, free plan, described by [`render.yaml`](../render.yaml). Part B |
+| The image | built from [`backend/Dockerfile`](../backend/Dockerfile) with `backend/` as the build context. Render builds it; nothing is pushed to a registry |
+| Deploys after that | every commit on `main` deploys itself |
+
+Before you start you need two free accounts, a GitHub account with this repository, and about
+half an hour the first time. **Create the accounts yourself** — these steps never ask you to
+paste a secret anywhere except the two dashboards.
+
+> Nothing in this file is a real password, key or connection string, and nothing in it is shaped
+> like one. Where a value is needed, it says what kind of value and how long.
+
+---
+
+## Part A — The database, on Neon
+
+### A1. Create the project
+
+1. Sign in at **neon.com** and open the **Neon Console**.
+2. Create a new project. In the create-project form:
+   - **Name**: `ai-helpdesk`.
+   - **Postgres version**: 17. The migrations are written for 17 and the local database is 17.
+   - **Region**: the one nearest you, and **write down which one you picked** — Render has to go
+     in the same one in Part B, or every query crosses an ocean. From India that is Singapore
+     (`ap-southeast-1` on AWS).
+3. After it is created, the default database is called **`neondb`** and the default branch is
+   called **`production`**. Leave both names alone; nothing here depends on them, but the steps
+   below use them.
+
+### A2. Switch on the two extensions
+
+The migrations create what they need themselves, but they can only do that if the role Neon gave
+you is allowed to add an extension — and it is. Run this once anyway, so a failing first deploy
+can never be about this:
+
+1. In the sidebar open **Postgres database → SQL Editor**.
+2. Paste both lines and click **Run**:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_trgm;
+```
+
+3. It should say it succeeded. If it says *permission denied*, stop here: see
+   [Part C, failure 3](#failure-3-flyway-cannot-create-the-extension).
+
+`vector` stores the embeddings the AI features will use; `pg_trgm` is what makes "find this word
+anywhere in a ticket" fast. The migrations also create a schema called `ai`, and they do that on
+their own.
+
+### A3. Copy the three connection values
+
+Neon shows you one long connection string. The application wants it in three parts, and it wants
+the **direct** connection, not the pooled one (why: [DECISIONS D73](DECISIONS.md)).
+
+1. Click **Connect** in the Console nav. The **Connect to your branch** modal opens.
+2. Make sure the branch is `production` and the database is `neondb`.
+3. **Turn the `Connection pooling` toggle OFF.** It is on by default. With it on, the host name
+   gets a `-pooler` in it and some things this application relies on stop working.
+4. Switch the snippet to the **`.env`** form. Instead of one string you now see separate lines:
+   `PGHOST`, `PGDATABASE`, `PGUSER`, `PGPASSWORD`, `PGPORT=5432`. Four values to copy, and no
+   string to take apart by hand.
+5. Keep that modal open, or paste the four values into a scratch file you delete afterwards.
+   **The password is shown here and you cannot look it up again later** — if you lose it, reset
+   it from the roles page and set it again on Render.
+
+These become three settings on Render in Part B:
+
+| Render setting | From Neon | Shape |
+|---|---|---|
+| `DB_URL` | built from `PGHOST` and `PGDATABASE`: `jdbc:postgresql://<PGHOST>:5432/<PGDATABASE>?sslmode=require` | starts with `jdbc:postgresql://`, ends with `?sslmode=require` |
+| `DB_USERNAME` | `PGUSER` | the role name, no password in it |
+| `DB_PASSWORD` | `PGPASSWORD` | the password, on its own |
+
+Three things people get wrong here, all of which fail at startup with a clear message:
+
+- The string Neon shows starts with `postgresql://`. **`DB_URL` has to start with
+  `jdbc:postgresql://`** — the Java driver does not understand the other one at all.
+- `DB_URL` carries **no username and no password**. They are their own settings.
+- Keep `?sslmode=require`. Neon refuses a connection that is not encrypted. A `&channel_binding=require`
+  copied along with it does no harm — the Java driver ignores what it does not know — but it is
+  easier to read without it.
+
+---
+
+## Part B — The web service, on Render
+
+### B1. Generate the secrets, on your own machine
+
+Four values have to be invented before the service exists. Generate them in PowerShell, in one
+window, and paste each straight into Render. Do not put them in a file in the repository, and do
+not send them through a chat.
+
+**The token signing key** (`JWT_SECRET`) — 88 characters of base64. Anyone holding it can sign in
+as anybody, and changing it signs everyone out:
+
+```powershell
+$bytes = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes); [Convert]::ToBase64String($bytes)
+```
+
+**Two admin passwords** (`ADMIN_PASSWORD`, the real admin, and `DEMO_ADMIN_PASSWORD`, the demo
+one) — run this twice and keep both answers apart. 20 characters, letters and digits only, no
+characters that look like each other:
+
+```powershell
+$chars = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'.ToCharArray()
+$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+do {
+  $password = ''
+  while ($password.Length -lt 20) {
+    $byte = New-Object byte[] 1
+    $rng.GetBytes($byte)
+    if ($byte[0] -lt 228) { $password += $chars[$byte[0] % $chars.Length] }
+  }
+} until (($password -match '[A-Za-z]') -and ($password -match '[0-9]'))
+$password
+```
+
+**Two demo passwords** (`DEMO_AGENT_PASSWORD`, `DEMO_CUSTOMER_PASSWORD`) — these go in the README
+for visitors to use, so pick them yourself and make them easy to type. Something in the shape of
+a word, a hyphen and a year works. They have to follow the same rule as any password here: 8 to
+72 characters, at least one letter and at least one digit.
+
+**All four passwords must be different from each other.** The application checks that and refuses
+to start otherwise, on purpose: the two demo ones get published, and neither may open an admin
+account.
+
+Keep all five values in your password manager before you leave this step. Render will not show
+them to you again either.
+
+### B2. Create the service from the blueprint
+
+1. In the Render Dashboard click **New → Blueprint**.
+2. Click **Connect** next to this repository. Render finds `render.yaml` at the root by itself;
+   the **Blueprint Path** field is only for a file somewhere else.
+3. Give the blueprint a name and make sure the branch is `main`.
+4. Render reads the file and lists what it will create: one web service, `ai-helpdesk-api`, free
+   plan, region as written in the file. **Check the region matches the one you chose on Neon** —
+   it cannot be changed afterwards, only recreated. If it does not, change `region:` in
+   `render.yaml`, push, and start this step again.
+5. Nine settings in the file are marked "ask me" rather than written down. Render asks for them
+   while it creates the service. Fill in all nine from the table below.
+6. Click **Deploy Blueprint**.
+
+If Render creates the service *without* asking for the nine, the first deploy will stop with
+`APPLICATION FAILED TO START` and name what is missing — that is the application refusing to run
+half-configured, not a broken deploy. Open the service → **Environment**, add them there, and
+deploy again. (Render only takes "ask me" values while it is first creating a service; after
+that they are set on the service by hand.)
+
+### B3. The nine settings to type, in this order
+
+| # | Setting | Secret | Value |
+|---|---|---|---|
+| 1 | `DB_URL` | no | `jdbc:postgresql://<PGHOST>:5432/<PGDATABASE>?sslmode=require` from A3 |
+| 2 | `DB_USERNAME` | no | `PGUSER` from A3 |
+| 3 | `DB_PASSWORD` | **yes** | `PGPASSWORD` from A3 |
+| 4 | `JWT_SECRET` | **yes** | the 88 characters of base64 from B1 |
+| 5 | `ADMIN_EMAIL` | no | your own email address. This is the real admin account |
+| 6 | `ADMIN_PASSWORD` | **yes** | the first 20-character password from B1 |
+| 7 | `DEMO_ADMIN_PASSWORD` | **yes** | the second one. Never published |
+| 8 | `DEMO_AGENT_PASSWORD` | no | the one you chose for visitors to sign in as an agent |
+| 9 | `DEMO_CUSTOMER_PASSWORD` | no | the one you chose for visitors to sign in as a customer |
+
+Three more are already in `render.yaml` with their values and need no typing:
+`SPRING_PROFILES_ACTIVE=prod,demo`, `DB_POOL_SIZE=5`, `MAIL_ENABLED=false`. Every other setting
+has a sensible default; the full list is in the [appendix](#appendix-every-setting).
+
+---
+
+## Part C — The first deploy
+
+It builds the image from scratch, so it takes a while: **8 to 15 minutes** for the build, then
+**2 to 4 minutes** before the service answers, because a free instance has a tenth of a CPU and
+the first start also creates the whole database and the demo data. Later deploys are quicker:
+the build reuses its cache, and the database is already there.
+
+Watch the **Logs** page of the service. A healthy first start says, in this order:
+
+```
+The following 1 profile is active: "prod"          <- or 2 profiles: "prod", "demo"
+Starting HelpdeskApplication ...
+HikariPool-1 - Starting...
+Successfully applied 15 migrations to schema "public"
+Tomcat started on port 10000
+Started HelpdeskApplication in ... seconds
+Created initial admin <your email>
+Created the demo data: 20 people, 85 tickets, ...
+```
+
+Then Render's own line that it is live. While it waits, Render sends no traffic to the new
+instance and keeps the old one answering; if the health check does not pass within 15 minutes it
+cancels the deploy and the previous version stays live. On the very first deploy there is no
+previous version, so a failure means the service simply does not answer yet.
+
+The three failures worth knowing:
+
+### Failure 1: `APPLICATION FAILED TO START`, "N required settings are missing"
+
+The log then names each one, for example `DB_URL: the database, for example jdbc:postgresql://...`.
+Nothing was written to the database and no value of any setting is ever logged, so this output is
+safe to paste into an issue.
+
+**Fix:** service → **Environment**, add exactly the names it listed (watch for a trailing space
+in a pasted value), **Save**, and the service redeploys itself.
+
+### Failure 2: the service never answers, and the log keeps saying it cannot connect
+
+Usually one of three things in `DB_URL`:
+
+| What you see | What it is |
+|---|---|
+| `No suitable driver found for postgresql://...` | the URL still starts with `postgresql://`. It must be `jdbc:postgresql://` |
+| `The server does not support SSL` / `SSL connection required` | `?sslmode=require` is missing |
+| `password authentication failed for user "..."` | `DB_USERNAME` / `DB_PASSWORD` do not match, or the password was copied with a character missing. Reset the role's password on Neon and set it again here |
+
+**Fix:** correct the setting and deploy again. A connection that times out instead of failing
+points at the region: check the service is in the region you chose on Neon.
+
+### Failure 3: Flyway cannot create the extension
+
+`ERROR: permission denied to create extension "vector"`, and the deploy stops with Flyway
+somewhere in the message.
+
+**Fix:** run the two `CREATE EXTENSION` lines from [A2](#a2-switch-on-the-two-extensions)
+yourself in Neon's **SQL Editor**, then **Manual Deploy → Deploy latest commit**. The migration
+that needs them says `IF NOT EXISTS`, so it is happy to find them already there.
+
+---
+
+## Part D — Smoke test after a deploy
+
+Render gives the service an address ending in `.onrender.com`. Take it from the top of the
+service page; everything below calls it `$base`.
+
+### In a browser
+
+1. `<address>/actuator/health` → `{"status":"UP"}`. If this is the first request in a while,
+   it takes about a minute: the instance was asleep.
+2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock.
+3. In Swagger UI, open **POST /api/v1/auth/login** → **Try it out** and sign in as the demo
+   customer `aarav.mehta@northbridge.example` with `DEMO_CUSTOMER_PASSWORD`. You should get an
+   `accessToken` back, not a 401. (Every demo address ends in `.example`, a domain nobody can
+   own, so no email can ever reach a real person.)
+4. Check the address that Swagger UI itself calls: `<address>/v3/api-docs` and look at its
+   `servers` entry. It must say `https://`. If it says `http://`, Swagger UI's "Try it out" is
+   calling the wrong scheme — see [Known limits](#known-limits-and-what-to-do-about-them).
+
+### In PowerShell
+
+Real PowerShell, so it runs as written: `curl` there is an alias for `Invoke-WebRequest` and does
+not understand `-w` or `-o`, which is why these use the cmdlets.
+
+```powershell
+$base = "https://<your-service>.onrender.com"
+
+# 1. Is it alive, and is its database reachable?  -> status : UP   (slow if it was asleep)
+Measure-Command { Invoke-RestMethod "$base/actuator/health" } | Select-Object TotalSeconds
+Invoke-RestMethod "$base/actuator/health"
+
+# 2. Which build is running?  -> the version from the jar
+Invoke-RestMethod "$base/actuator/info"
+
+# 3. Do the API docs load, and do they say https?  -> 200, then https://...
+(Invoke-WebRequest "$base/v3/api-docs").StatusCode
+(Invoke-RestMethod "$base/v3/api-docs").servers.url
+
+# 4. Is the API actually closed?  -> 401
+try { Invoke-WebRequest "$base/api/v1/tickets" } catch { $_.Exception.Response.StatusCode.value__ }
+
+# 5. Sign in as the demo customer. It asks for the password, so it stays out of the history.
+$password = Read-Host "demo customer password" -AsSecureString
+$body = @{ email = "aarav.mehta@northbridge.example"
+           password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
+               [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)) } | ConvertTo-Json
+$login = Invoke-RestMethod -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body
+$auth = @{ Authorization = "Bearer $($login.accessToken)" }
+
+# 6. Who am I?  -> the demo customer's own account
+Invoke-RestMethod "$base/api/v1/auth/me" -Headers $auth
+
+# 7. Is the demo data there?  -> a page of tickets, and a total above 80
+(Invoke-RestMethod "$base/api/v1/tickets" -Headers $auth).totalElements
+
+# 8. Raise a ticket, and read it back
+$ticket = Invoke-RestMethod -Method Post "$base/api/v1/tickets" -Headers $auth -ContentType "application/json" `
+  -Body (@{ title = "Smoke test"; description = "Raised by the deployment smoke test." } | ConvertTo-Json)
+$ticket.number
+Invoke-RestMethod "$base/api/v1/tickets/$($ticket.id)" -Headers $auth | Select-Object number, status, priority
+
+# 9. Did the refresh cookie come back as Secure and HttpOnly?  -> both true
+$web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
+Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
+$web.Cookies.GetAllCookies() | Where-Object Name -eq "refreshToken" | Select-Object Name, Secure, HttpOnly, Path
+```
+
+A deployment counts as good when all nine pass. Then sign in as the demo **agent**
+`kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) in a browser and answer the ticket
+from step 8, and check that the customer's `GET /api/v1/notifications` has a new unread entry.
+That is the part that has to keep working with email switched off.
+
+**Nothing may be sent by email, and nothing may fail because of it.** The log must hold
+`Emails about tickets are switched off` and not a single mail error.
+
+---
+
+## Part E — Living with it
+
+### Deploy a change
+
+Push to `main`. That is all: Render builds the new image and swaps it in once
+`/actuator/health` answers. To deploy without a new commit, or to retry: service →
+**Manual Deploy → Deploy latest commit**. **Clear build cache & deploy** is for when a build
+behaves differently from the same build locally.
+
+### Go back to the previous version
+
+Service → **Deploys** → find the last deploy that worked → **Rollback** → **Rollback to this
+deploy**. Two things to know: a rollback switches auto-deploy **off** (turn it back on under
+**Settings**), and on the free plan only the two most recent previous deploys can be rolled back
+to.
+
+A rollback only moves the application. It does not undo a migration, and migrations are only ever
+added, never changed, so an older image runs happily against a newer schema. If a deploy added a
+migration you want gone, restore the database as well.
+
+### Read the logs
+
+Service → **Logs**. It is a search box, not just a wall of text:
+
+| To see | Type in the box |
+|---|---|
+| only problems | `level:error` |
+| warnings as well | `level:warn level:error` |
+| what one ticket did | the ticket number, for example `HD-1042` |
+| the start-up | `Started HelpdeskApplication` |
+
+Top right is the time range, default **Last hour**; **Live tail** follows new lines. Logs are
+kept for days, not forever, and a restart does not keep the old instance's lines — nothing is
+written to a file inside the container on purpose, because the container can be replaced at any
+moment.
+
+### Reset the demo data
+
+The demo ages: its tickets were "two months of an institute" on the day it was seeded, and
+visitors leave their own tickets behind. To put it back to day one:
+
+1. Neon Console → **Postgres database → SQL Editor**.
+2. Paste the whole of [`scripts/reset-demo-data.sql`](../scripts/reset-demo-data.sql) and click
+   **Run**. It is one transaction: either all of it happens or none of it.
+3. Render → the service → **Manual Deploy → Restart service**.
+
+On that start the application creates the real admin again from `ADMIN_EMAIL` and
+`ADMIN_PASSWORD`, and fills the institute again from the three `DEMO_*` passwords. Those five
+settings must still be on the service, or you get an empty helpdesk with no way in.
+
+**It deletes every account, ticket and comment, mine included, and cannot be undone.** That is
+why it is a file you paste into a database editor and not a button in the application: a visitor
+has no way to reach it, and the only people who can run it are those who can already sign in to
+the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECISIONS.md)).
+
+### What the free plans actually mean
+
+| | |
+|---|---|
+| **The service sleeps** | after 15 minutes with no request. The next visitor waits about a minute for it to come back, and sees a loading page meanwhile. There is no way around it on this plan other than paying |
+| **The database sleeps too** | after about 5 minutes with no query. It wakes in well under a second, and the application is built for it: it keeps no connection open while nothing is happening, so the first request afterwards opens a fresh one instead of using a dead one |
+| **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
+| **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |
+| **The disk is not kept** | nothing is stored in the container. Every deploy, restart and sleep starts with an empty filesystem. Everything that matters is in the database |
+| **No email** | outbound SMTP (ports 25, 465 and 587) is blocked on free instances. Notifications inside the app are unaffected |
+| **About 1 GB of database** | plenty: the demo is a few megabytes |
+| **Logs for days** | not months. Anything worth keeping has to be copied out |
+
+### Switch email on later
+
+Two ways, and only the first is a setting:
+
+1. **A paid instance.** Ports 465 and 587 open up (25 stays blocked everywhere). Then set
+   `MAIL_ENABLED=true` plus `MAIL_HOST`, `MAIL_PORT` (**587**, not the default 1025, which is the
+   local test server's), `MAIL_FROM`, `APP_BASE_URL`, `MAIL_USERNAME`, `MAIL_PASSWORD`,
+   `MAIL_AUTH=true` and `MAIL_STARTTLS=true`. No code changes. The application starts without a
+   mail server and stays healthy without one: mail is deliberately not part of the health check,
+   so a mail outage never gets the service restarted.
+2. **A provider that takes email over HTTPS** instead of SMTP, which no plan blocks. That needs a
+   sender of our own in place of `JavaMailSender`, so it is a task and not a setting.
+
+---
+
+## Known limits, and what to do about them
+
+Two things are known rather than guessed, and both need the live site to settle:
+
+- **The client address behind the platform's proxy.** The login rate limit counts attempts per
+  address, and behind a proxy the application sees the proxy, not the visitor — so every visitor
+  shares one allowance. Trusting `X-Forwarded-For` would fix that, and would also let anyone set
+  their own address by hand unless it is read from the right end of the list. Which end is right
+  depends on what the platform puts there, which I can only see on the live site, so it stays as
+  it is until then. Until it is settled, a burst of failed logins from one visitor can use up the
+  shared allowance; it recovers by itself.
+- **The `servers` entry in `/v3/api-docs`.** Same cause (the application sees `http` behind the
+  proxy). If step 4 of the smoke test shows `http://`, the fix is to pin the address instead of
+  letting it be guessed from the request.
+
+Both are written up as [DECISIONS D76](DECISIONS.md), with the request that settles them.
+
+---
+
+## Appendix: every setting
+
+"Secret" means: type it into the dashboard, never into a file in the repository, and never into a
+chat or an issue. The example column shows the *kind* of value, never a real one.
+
+### Required
+
+| Variable | Secret | Shape | What it is |
+|---|---|---|---|
+| `DB_URL` | no | `jdbc:postgresql://host:5432/db?sslmode=require` | JDBC url of the database. Hosted providers require `sslmode=require` |
+| `DB_USERNAME` | no | a role name | the database user |
+| `DB_PASSWORD` | **yes** | 24 or more random characters | that user's password |
+| `JWT_SECRET` | **yes** | 88 characters of base64 (64 random bytes) | signs the access tokens. Anyone who has it can forge a token for any user; changing it signs everybody out |
+
+### Required the first time, to get an admin account
+
+Nobody can sign up as an admin, so the first one is created at startup when the database has no
+active admin. Set both **before the first start**; afterwards they do nothing.
+
+| Variable | Secret | Shape | What it is |
+|---|---|---|---|
+| `ADMIN_EMAIL` | no | an email address | email of the first admin |
+| `ADMIN_PASSWORD` | **yes** | 20 random letters and digits | its password. The enforced rule is 8 to 72 characters with at least one letter and one digit, so nothing stops you choosing a short one. Choose a long one |
+
+### Optional, with safe defaults
+
+| Variable | Default | What it is |
+|---|---|---|
+| `SPRING_PROFILES_ACTIVE` | `prod` (set in the image) | which settings file applies. `prod,demo` also fills an **empty** database with the demo institute. A name that is not `prod` loads no settings file of its own, but the required settings above are still required, so a typo fails loudly instead of changing behaviour |
+| `PORT` | `8080` | the port the server listens on. Hosting platforms set this themselves and then check that something is there. `SERVER_PORT` does the same and overrides it |
+| `DB_POOL_SIZE` | `10` | how many database connections the app may hold at once. Keep it well below the database's own limit. `render.yaml` sets 5 |
+| `JWT_ACCESS_TTL` | `15m` | how long an access token is valid |
+| `JWT_REFRESH_TTL` | `7d` | how long someone can stay away and still be signed in |
+| `MAIL_ENABLED` | `false` | whether emails are sent at all. Notifications inside the app work either way |
+| `JAVA_TOOL_OPTIONS` | empty | extra JVM flags, without rebuilding the image |
+
+### Required when `MAIL_ENABLED=true`
+
+| Variable | Secret | Shape | What it is |
+|---|---|---|---|
+| `MAIL_HOST` | no | a host name | the mail server |
+| `MAIL_PORT` | no | `587` | its port. **The default is 1025**, the local test server's, so a real provider always needs this |
+| `MAIL_FROM` | no | `Helpdesk <help@example.com>` | the sender of every email |
+| `APP_BASE_URL` | no | `https://helpdesk.example.com` | where people open the web app. Emails link to it |
+| `MAIL_USERNAME` | no | a login name | the login of the mail provider, if it wants one |
+| `MAIL_PASSWORD` | **yes** | the provider's API key or password | that login's password |
+| `MAIL_AUTH` | no | `true` | log in to the mail server. Almost every provider needs this |
+| `MAIL_STARTTLS` | no | `true` | encrypt the connection to the mail server. Almost every provider needs this |
+
+### Required when the `demo` profile is on
+
+| Variable | Secret | What it is |
+|---|---|---|
+| `DEMO_ADMIN_PASSWORD` | **yes** | password of the demo admin. The local default from `.env.example` is refused outside development, because everyone can read it |
+| `DEMO_AGENT_PASSWORD` | no | password of the three demo agents. Meant to be shared with visitors |
+| `DEMO_CUSTOMER_PASSWORD` | no | password of the fifteen demo customers. Meant to be shared with visitors |
+
+All four passwords (`ADMIN_PASSWORD` included) must be different. The demo data is only created
+when the database has no demo accounts yet, so a restart never duplicates it.
+
+### Not needed yet
+
+The browser client does not exist, so the API has no list of allowed origins (CORS) to configure.
+The frontend task adds that setting, and it will be listed here.
+
+---
+
+## Appendix: the image, and what it needs
 
 ```powershell
 docker build -t helpdesk-backend ./backend
@@ -17,163 +492,17 @@ docker build -t helpdesk-backend ./backend
 | Base image | `eclipse-temurin:21.0.13.1_2-jre-alpine-3.24`, pinned to its digest |
 | Size | 136 MB to download, about 420 MB unpacked on disk. Most of it is the Java runtime; this project's dependencies are 66 MB of it, and its own code 0.45 MB |
 | Runs as | user `helpdesk`, uid 10001, no login shell. Never root |
-| Listens on | port 8080 inside the container (`SERVER_PORT`) |
-| Needs | a PostgreSQL 17 database with the `pgvector` extension available |
+| Listens on | `PORT` if it is set, otherwise 8080. No port is fixed in the image |
+| Needs | a PostgreSQL 17 database that allows the `vector` and `pg_trgm` extensions |
 | Writes | nothing to disk except temporary files in `/tmp`; logs go to standard output |
 | Health | `GET /actuator/health` returns `{"status":"UP"}` when the app and its database are both fine. The image checks this itself every 15 seconds |
-| Stopping | on `SIGTERM` it stops taking requests and finishes the ones it has, for up to 25 seconds. Give the platform a stop grace period of **40 seconds** |
+| Stopping | on `SIGTERM` it stops taking requests and finishes the ones it has, for up to 25 seconds. Give the platform a stop grace period of **40 seconds** (`render.yaml` sets it) |
 | Memory | fits 512 MB. The JVM reads the container's limit and takes 60 % of it as its heap |
 | Database schema | Flyway migrates it on startup, inside the app. There is no separate migration step |
-| Secrets in the image | none. Everything below comes from the environment at startup |
+| Secrets in the image | none. Everything comes from the environment at startup |
 
 The container **refuses to start** when a required setting is missing, and the log says which
-one (see [Missing settings](#missing-settings)). It never starts half-configured.
-
-## Environment variables
-
-"Secret" means: set it in the platform's secret store, never in a file in the repository, and
-never paste it into a chat or an issue. The example column shows the *shape* of a value, never a
-real one.
-
-### Required
-
-| Variable | Secret | Example shape | What it is |
-|---|---|---|---|
-| `DB_URL` | no | `jdbc:postgresql://db.example.com:5432/helpdesk?sslmode=require` | JDBC url of the database. Hosted providers usually require `sslmode=require` |
-| `DB_USERNAME` | no | `helpdesk` | the database user |
-| `DB_PASSWORD` | **yes** | 24 or more random characters | that user's password |
-| `JWT_SECRET` | **yes** | base64 of 64 random bytes, e.g. `3Qp…==` (88 characters) | signs the access tokens. Anyone who has it can forge a token for any user. Changing it signs everybody out |
-
-Generate a signing key (never reuse the local one):
-
-```powershell
-$b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
-```
-
-### Required the first time, to get an admin account
-
-Nobody can sign up as an admin, so the first one is created at startup when the database has no
-active admin. Set both **before the first start**; afterwards they do nothing.
-
-| Variable | Secret | Example shape | What it is |
-|---|---|---|---|
-| `ADMIN_EMAIL` | no | `admin@example.com` | email of the first admin |
-| `ADMIN_PASSWORD` | **yes** | 16 random characters, letters and digits | its password. The enforced rule is 8 to 72 characters with at least one letter and one digit, and a password that breaks it stops the startup. Nothing stops you from choosing a short one, so choose a long one |
-
-### Optional, with safe defaults
-
-| Variable | Default | Example shape | What it is |
-|---|---|---|---|
-| `SPRING_PROFILES_ACTIVE` | `prod` (set in the image) | `prod` or `prod,demo` | which settings file applies. Add `demo` to fill an **empty** database with the demo institute. A name that is not `prod` loads no settings file of its own, but the required settings above are still required, so a typo here fails loudly instead of changing behaviour |
-| `SERVER_PORT` | `8080` | `8080` | the port inside the container. The health check follows it |
-| `DB_POOL_SIZE` | `10` | `5` | how many database connections the app may hold at once. Keep it below the limit of the database plan |
-| `JWT_ACCESS_TTL` | `15m` | `15m` | how long an access token is valid |
-| `JWT_REFRESH_TTL` | `7d` | `7d` | how long someone can stay away and still be signed in |
-| `MAIL_ENABLED` | `false` | `true` | whether emails are sent at all. Notifications inside the app work either way |
-| `JAVA_TOOL_OPTIONS` | empty | `-XX:MaxRAMPercentage=50.0` | extra JVM flags, without rebuilding the image |
-
-### Required when `MAIL_ENABLED=true`
-
-| Variable | Secret | Example shape | What it is |
-|---|---|---|---|
-| `MAIL_HOST` | no | `smtp.example.com` | the mail server |
-| `MAIL_PORT` | no | `587` | its port. **The default is 1025**, which is Mailpit's, so a real provider always needs this |
-| `MAIL_FROM` | no | `Helpdesk <help@example.com>` | the sender of every email |
-| `APP_BASE_URL` | no | `https://helpdesk.example.com` | where people open the web app. Emails link to it |
-| `MAIL_USERNAME` | no | `apikey` | the login of the mail provider, if it wants one |
-| `MAIL_PASSWORD` | **yes** | provider's API key or password | that login's password |
-| `MAIL_AUTH` | no | `true` | log in to the mail server. Almost every provider needs this |
-| `MAIL_STARTTLS` | no | `true` | encrypt the connection to the mail server. Almost every provider needs this |
-
-The app starts without a mail server and stays healthy without one: mail is deliberately not part
-of the health check, so a mail outage never gets the app restarted.
-
-### Required when the `demo` profile is on
-
-| Variable | Secret | Example shape | What it is |
-|---|---|---|---|
-| `DEMO_ADMIN_PASSWORD` | **yes** | 16 random characters, letters and digits | password of the demo admin. Same rule as above. The local default from `.env.example` is refused outside development, because everyone can read it |
-| `DEMO_AGENT_PASSWORD` | no | `Demo-agent-2026` | password of the three demo agents. Meant to be shared with visitors |
-| `DEMO_CUSTOMER_PASSWORD` | no | `Demo-customer-2026` | password of the fifteen demo customers. Meant to be shared with visitors |
-
-All four passwords (`ADMIN_PASSWORD` included) must be different. The demo data is only created
-when the database has no demo accounts yet, so a restart never duplicates it.
-
-### Not needed yet
-
-The browser client does not exist yet, so the API has no list of allowed origins (CORS) to
-configure. The frontend task adds that setting, and it will be listed here.
-
-## First deployment, step by step
-
-1. **Create the database.** PostgreSQL 17 with `pgvector` available. Note the host, database name,
-   user and password. Write down the JDBC url: `jdbc:postgresql://<host>:<port>/<database>?sslmode=require`.
-2. **Generate `JWT_SECRET`** (command above) and keep it in the platform's secret store.
-3. **Choose the first admin**: `ADMIN_EMAIL` and a strong `ADMIN_PASSWORD`.
-4. **Create the service** from the Dockerfile: Dockerfile path `backend/Dockerfile`, build context
-   `backend`. Memory 512 MB is enough. Stop grace period 40 seconds.
-5. **Set the environment variables** from the tables above. Start with `MAIL_ENABLED=false` and
-   add mail later: fewer things can go wrong at once.
-6. **Start it** and watch the log. A healthy first start says, in this order:
-   `The following 1 profile is active: "prod"`, `Successfully applied N migrations to schema
-   "public"`, `Tomcat started on port 8080`, `Started HelpdeskApplication`, `Created initial admin
-   <email>`.
-7. **Smoke-test it** (see below).
-
-## Smoke test after every deployment
-
-Real PowerShell, so it runs as written. `curl` in PowerShell is an alias for `Invoke-WebRequest`
-and does not understand `-w` or `-o`, which is why these use the cmdlets directly.
-
-```powershell
-$base = "https://helpdesk.example.com"
-
-# 1. Is it alive, and is its database reachable?  -> status : UP
-Invoke-RestMethod "$base/actuator/health"
-
-# 2. Which build is running?  -> the version from the jar
-Invoke-RestMethod "$base/actuator/info"
-
-# 3. Do the API docs load?  -> 200
-(Invoke-WebRequest "$base/v3/api-docs").StatusCode
-# and open $base/swagger-ui.html in a browser
-
-# 4. Is the API actually closed?  -> 401
-try { Invoke-WebRequest "$base/api/v1/tickets" } catch { $_.Exception.Response.StatusCode.value__ }
-
-# 5. Does login work? It asks for the password, so it is not left in the shell history.
-$password = Read-Host "admin password" -AsSecureString
-$body = @{ email = "admin@example.com"
-           password = [Runtime.InteropServices.Marshal]::PtrToStringBSTR(
-               [Runtime.InteropServices.Marshal]::SecureStringToBSTR($password)) } | ConvertTo-Json
-$login = Invoke-RestMethod -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body
-
-# 6. Does an authenticated request work?  -> the admin's own account
-Invoke-RestMethod "$base/api/v1/auth/me" -Headers @{ Authorization = "Bearer $($login.accessToken)" }
-```
-
-In bash, the same six steps with `curl`:
-
-```bash
-BASE=https://helpdesk.example.com
-curl -s "$BASE/actuator/health"                                  # {"status":"UP"}
-curl -s "$BASE/actuator/info"
-curl -s -o /dev/null -w '%{http_code}\n' "$BASE/v3/api-docs"     # 200
-curl -s -o /dev/null -w '%{http_code}\n' "$BASE/api/v1/tickets"  # 401
-read -rsp 'admin password: ' PASSWORD && echo
-TOKEN=$(curl -s -X POST "$BASE/api/v1/auth/login" -H 'Content-Type: application/json' \
-  --data-raw "{\"email\":\"admin@example.com\",\"password\":\"$PASSWORD\"}" \
-  | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
-curl -s "$BASE/api/v1/auth/me" -H "Authorization: Bearer $TOKEN"
-```
-
-A deployment counts as good when all six pass. If mail is on, also create a ticket, answer it from
-another account and check that the email arrives.
-
-## Missing settings
-
-A container started without `JWT_SECRET` and without the database settings stops in under a
-second and says exactly this:
+one. It never starts half-configured:
 
 ```
 ***************************
@@ -196,28 +525,18 @@ Set the settings above as environment variables and start again.
 No value of a setting is ever written to the log.
 ```
 
-No value of a setting is ever logged, so this output is safe to paste into an issue.
-
-Other settings are checked by the code that uses them, and also stop the startup with a message
+Other settings are checked by the code that uses them and also stop the startup with a message
 naming the variable: a signing key that is not base64 or shorter than 256 bits, an admin password
 that breaks the password rules, `MAIL_ENABLED=true` without `MAIL_HOST`, `MAIL_FROM` or
 `APP_BASE_URL`, and a demo password that is missing, weak, used twice, or the public default.
 
-## Upgrading
-
-1. Build the new image from the commit you want to deploy.
-2. Start it with the same environment variables. Flyway applies any new migrations on startup.
-3. Watch for `Successfully applied N migrations` and then `Started HelpdeskApplication`.
-
-Migrations are never edited after they are merged, only added, so an older image can keep running
-against a newer schema for the length of a rollout. Rolling **back** to an older image is only
-safe when no migration ran in between; otherwise restore the database as well.
-
-Nothing is stored inside the container, so replacing it loses nothing. Its log disappears with it,
-which is why the platform's log viewer (or a log service) is the only place logs are kept.
-
-## Locally, the same image
+### The same image, locally
 
 `docker compose --profile full up --build` runs this exact image against the local database and
-mail server. See [DEVELOPMENT.md](DEVELOPMENT.md#the-whole-stack-in-docker). Use it to try a
-change to the Dockerfile or to the `prod` profile before deploying.
+mail server — see [DEVELOPMENT.md](DEVELOPMENT.md#the-whole-stack-in-docker). Use it to try a
+change to the Dockerfile or to the `prod` profile before deploying. To rehearse what the hosting
+platform does, give it a port of its own and no mail server:
+
+```powershell
+docker run --rm -p 18080:10000 -e PORT=10000 -e MAIL_ENABLED=false --cpus 0.1 --memory 512m ...
+```

@@ -8,6 +8,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -29,6 +30,11 @@ class DemoResetScriptTest {
 	/** Surefire runs with the module as its working directory, so the repository root is one up. */
 	private static final Path SCRIPT = Path.of("..", "scripts", "reset-demo-data.sql");
 
+	/**
+	 * The tables that must come out empty. The script's own list is read from the file as well and
+	 * checked too, so a table added there is covered; this list is the other direction - it notices
+	 * if one disappears from the script.
+	 */
 	private static final List<String> EMPTIED = List.of("users", "refresh_tokens", "tickets", "ticket_comments",
 			"ticket_events", "notifications", "app_settings");
 
@@ -50,11 +56,15 @@ class DemoResetScriptTest {
 
 		run(statements());
 
-		assertThat(EMPTIED).allSatisfy(table -> assertThat(count(table)).as(table).isZero());
+		assertThat(tablesTheScriptEmpties(statements())).as("the script's own list of tables")
+			.containsAll(EMPTIED);
+		assertThat(tablesTheScriptEmpties(statements()))
+			.allSatisfy(table -> assertThat(count(table)).as(table).isZero());
 		assertThat(count("categories")).as("the migrations' categories, which the demo needs").isPositive();
 		assertThat(jdbc.queryForObject("select count(*) from categories where not active", Long.class))
 			.as("a category switched off during the demo is switched back on")
 			.isZero();
+		assertThat(count("sla_policies")).as("the response-time policies are left alone").isPositive();
 		assertThat(count("flyway_schema_history")).as("no migration may ever run a second time")
 			.isEqualTo(migrations);
 	}
@@ -72,7 +82,9 @@ class DemoResetScriptTest {
 	void theScriptSaysWhatItDestroysBeforeItDoesIt() throws IOException {
 		String text = Files.readString(SCRIPT, StandardCharsets.UTF_8);
 
-		assertThat(text.indexOf("cannot be undone")).isLessThan(text.indexOf("TRUNCATE"));
+		// isBetween and not isLessThan: with the warning gone, indexOf returns -1, and -1 is less
+		// than any position, so the check would pass exactly when it should fail.
+		assertThat(text.indexOf("cannot be undone")).isBetween(0, text.indexOf("TRUNCATE"));
 	}
 
 	/**
@@ -84,6 +96,20 @@ class DemoResetScriptTest {
 		statements.stream()
 			.filter(statement -> !statement.equals("BEGIN") && !statement.equals("COMMIT"))
 			.forEach(jdbc::execute);
+	}
+
+	/** The tables the script's own TRUNCATE names, in the script's words. */
+	private static List<String> tablesTheScriptEmpties(List<String> statements) {
+		String truncate = statements.stream()
+			.filter(statement -> statement.toUpperCase(Locale.ROOT).startsWith("TRUNCATE"))
+			.findFirst()
+			.orElseThrow(() -> new AssertionError("the script no longer empties anything"));
+		String names = truncate.substring(truncate.indexOf("TABLE") + "TABLE".length());
+		int restartIdentity = names.indexOf("RESTART");
+		if (restartIdentity >= 0) {
+			names = names.substring(0, restartIdentity);
+		}
+		return Arrays.stream(names.split(",")).map(String::strip).filter(table -> !table.isEmpty()).toList();
 	}
 
 	/** The script without its comments: what the database would actually be asked to do. */

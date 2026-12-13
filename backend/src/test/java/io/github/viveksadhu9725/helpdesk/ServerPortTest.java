@@ -51,6 +51,9 @@ class ServerPortTest {
 	 */
 	private static String port(Map<String, Object> variables) throws IOException {
 		StandardEnvironment environment = new StandardEnvironment();
+		// The real environment is replaced by the given one, and the JVM's system properties are
+		// taken out: a -Dserver.port on the test run would otherwise decide the answer.
+		environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
 		environment.getPropertySources()
 			.replace(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, new SystemEnvironmentPropertySource(
 					StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME, variables));

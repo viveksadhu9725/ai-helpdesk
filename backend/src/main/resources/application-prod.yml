@@ -42,8 +42,9 @@ spring:
       # milliseconds, so the first request after a pause is slow and still succeeds.
       connection-timeout: 30000
       # How long the "is this connection still alive?" check before handing it out may take.
-      # Must stay well under connection-timeout, so a dead connection is replaced inside the
-      # same request instead of using up its whole budget.
+      # This is Hikari's own default, written down rather than changed: it has to stay well under
+      # connection-timeout, which is six times larger here, so that finding out a connection is
+      # dead cannot use up the budget the request has for getting a live one.
       validation-timeout: 5000
 
   jpa:

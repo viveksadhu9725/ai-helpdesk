@@ -3,10 +3,14 @@ package io.github.viveksadhu9725.helpdesk;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.List;
 
 import javax.sql.DataSource;
 
@@ -25,6 +29,13 @@ import com.zaxxer.hikari.HikariDataSource;
  * <p>A hosted database on a free plan suspends itself after a few minutes without a query and drops
  * every connection it was holding. The next request has to wake it up again, which takes seconds,
  * and it must then succeed rather than fail once before the application works again.
+ *
+ * <p>Two different things are checked here, and they are worth telling apart. The first test is
+ * behaviour: it kills the connections of the pool this test context runs with - the test profile's
+ * own, with Hikari's defaults - and proves the pool replaces a dead connection inside one request.
+ * That mechanism is the same whatever the numbers are. The rest read the numbers a deployment
+ * actually uses out of application-prod.yml, which no test context loads, so they check the
+ * settings and not their effect.
  */
 @IntegrationTest
 class DatabasePoolTest {
@@ -34,6 +45,9 @@ class DatabasePoolTest {
 
 	@Autowired
 	private DataSource dataSource;
+
+	/** Surefire runs with the module as its working directory, so the repository root is one up. */
+	private static final Path BLUEPRINT = Path.of("..", "render.yaml");
 
 	/**
 	 * Cuts every connection of the pool from the database's side, which is what a database that
@@ -58,9 +72,19 @@ class DatabasePoolTest {
 		assertThat(jdbc.queryForObject("select count(*) from users", Long.class)).isNotNull();
 	}
 
+	/**
+	 * The deployment's own number lives in render.yaml, not here, so this checks the relationship
+	 * rather than the value: whatever the blueprint asks a hosted database for, it is never more
+	 * than the fallback, and the fallback is already small.
+	 */
 	@Test
-	void thePoolStaysSmallEnoughForAHostedDatabase() throws IOException {
-		assertThat(deploymentSetting("spring.datasource.hikari.maximum-pool-size")).isEqualTo("10");
+	void theDeploymentNeverAsksForABiggerPoolThanTheDefault() throws IOException {
+		int fallback = Integer.parseInt(deploymentSetting("spring.datasource.hikari.maximum-pool-size"));
+
+		assertThat(fallback).as("the default when DB_POOL_SIZE is not set").isEqualTo(10);
+		assertThat(blueprintPoolSize()).as("what render.yaml asks the hosted database for")
+			.isPositive()
+			.isLessThanOrEqualTo(fallback);
 	}
 
 	/** An idle connection is useless once the database has suspended itself, and keeps it awake. */
@@ -109,9 +133,26 @@ class DatabasePoolTest {
 		}
 	}
 
-	/** The value a deployment uses: application-prod.yml, with application.yml behind it. */
+	/** DB_POOL_SIZE as render.yaml sets it. */
+	private static int blueprintPoolSize() throws IOException {
+		List<String> lines = Files.readAllLines(BLUEPRINT, StandardCharsets.UTF_8);
+		for (int line = 0; line < lines.size() - 1; line++) {
+			if (lines.get(line).strip().equals("- key: DB_POOL_SIZE")) {
+				return Integer.parseInt(lines.get(line + 1).strip().replace("value:", "").replace("\"", "").strip());
+			}
+		}
+		throw new AssertionError("render.yaml no longer sets DB_POOL_SIZE");
+	}
+
+	/**
+	 * The value a deployment uses: application-prod.yml, with application.yml behind it, and
+	 * nothing else. The shell's own variables and the JVM's system properties are taken out, or a
+	 * DB_POOL_SIZE left over in somebody's terminal would decide what this test reads.
+	 */
 	private static String deploymentSetting(String property) throws IOException {
 		StandardEnvironment environment = new StandardEnvironment();
+		environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+		environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
 		for (String file : new String[] { "application-prod.yml", "application.yml" }) {
 			new YamlPropertySourceLoader().load(file, new ClassPathResource(file))
 				.forEach(environment.getPropertySources()::addLast);

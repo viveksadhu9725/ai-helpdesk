@@ -45,6 +45,10 @@ TRUNCATE TABLE
 -- A category an admin added during the demo is left alone on purpose. It does no harm, and
 -- removing it would mean this file having to know which categories the migrations created -
 -- a list that would quietly go out of date the first time a migration adds one.
+--
+-- A category an admin RENAMED is the one case this does not put right: the demo tickets name
+-- their category, so those tickets come back without one (the column allows it) rather than
+-- failing the restart. Rename it back by hand if the demo looks thin.
 UPDATE categories SET active = true, updated_at = now() WHERE NOT active;
 
 COMMIT;

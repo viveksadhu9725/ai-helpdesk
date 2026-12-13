@@ -178,28 +178,49 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
 
 ## Part C — The first deploy
 
-It builds the image from scratch, so it takes a while: **8 to 15 minutes** for the build, then
-**2 to 4 minutes** before the service answers, because a free instance has a tenth of a CPU and
-the first start also creates the whole database and the demo data. Later deploys are quicker:
-the build reuses its cache, and the database is already there.
+**Expect the better part of a quarter of an hour, and do not touch anything.** Two parts:
 
-Watch the **Logs** page of the service. A healthy first start says, in this order:
+- **The build.** Render builds the image on its own machine, so I cannot give you its time; on
+  mine a build from nothing takes about three minutes and one after a code-only change under a
+  minute. Reckon with several minutes the first time.
+- **The start.** I measured this on a container held to exactly this plan's limits
+  (`--cpus 0.1 --memory 512m`): **7 to 8 minutes** before `/actuator/health` answers `UP`. It is
+  not the database work that costs it - a restart with the migrations and the demo data already
+  done took the same 7 to 8 minutes. On a tenth of a CPU it is the application's own start:
+  roughly two minutes before it even opens a database connection, a quarter of a minute of
+  migrations, three minutes of Hibernate, security and API docs, and half a minute of hashing the
+  admin and demo passwords. It used 311 MB of its 512 MB.
+
+So later deploys are quicker only in the build, not in the start.
+
+Watch the **Logs** page of the service. These are the lines of a healthy first start, in the order
+they really come out:
 
 ```
-The following 1 profile is active: "prod"          <- or 2 profiles: "prod", "demo"
-Starting HelpdeskApplication ...
+Starting HelpdeskApplication v0.0.1-SNAPSHOT using Java 21.0.13.1 with PID 1 ...
+The following 2 profiles are active: "prod", "demo"
 HikariPool-1 - Starting...
 Successfully applied 15 migrations to schema "public"
-Tomcat started on port 10000
+Emails about tickets are switched off
+Tomcat started on port 10000 (http) with context path '/'
 Started HelpdeskApplication in ... seconds
 Created initial admin <your email>
-Created the demo data: 20 people, 85 tickets, ...
+Created the demo data: 19 people, 84 tickets, 208 comments and 676 history entries in ... ms
 ```
 
-Then Render's own line that it is live. While it waits, Render sends no traffic to the new
-instance and keeps the old one answering; if the health check does not pass within 15 minutes it
-cancels the deploy and the previous version stays live. On the very first deploy there is no
-previous version, so a failure means the service simply does not answer yet.
+Note the order of the last three: Spring says `Started` and *then* creates the admin and the demo
+data. So the application is up for about a minute before the demo is in the database, and
+`/actuator/health` only answers once the database is free again, because it checks the database
+too.
+
+That is also the one rough edge of this plan. Render scores a health check as passed only if it
+answers within **five seconds**, and a tenth of a CPU busy writing the demo data does not always
+manage that. It does not matter, because Render keeps trying for 15 minutes and then gives up: a
+few scored-as-failed probes at the start of the very first deploy are normal, and the deploy goes
+live as soon as one gets through. While it waits, Render sends no traffic to the new instance and
+keeps the old one answering; if nothing gets through in 15 minutes it cancels the deploy and the
+previous version stays live. On the very first deploy there is no previous version, so a failure
+there means the service simply does not answer yet.
 
 The three failures worth knowing:
 

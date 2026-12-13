@@ -5,11 +5,14 @@
 #
 # Two things are deliberately not in here:
 #
-#  * Any secret, and any value that does not exist until the database does. Those are marked
-#    `sync: false`: Render then asks me for each of them on the screen where the service is
-#    created, stores them with the service, and never writes them back here. A `sync: false`
-#    variable is only asked for at creation, so one added later has to be set on the service by
-#    hand - and so nothing in this repository ever has to be rotated because it leaked.
+#  * Any value I would not want in a public repository: a secret, something personal such as my
+#    own email address, a value that does not exist until the database does, and the two demo
+#    passwords - which are meant to be published on the demo page, and for exactly that reason
+#    may not sit in the repository where they would also be the ones in every old commit.
+#    Those are marked `sync: false`: Render then asks me for each of them on the screen where the
+#    service is created, stores them with the service, and never writes them back here. A
+#    `sync: false` variable is only asked for at creation, so one added later has to be set on the
+#    service by hand - and so nothing in this repository ever has to be rotated because it leaked.
 #
 #  * The database. It is a PostgreSQL project on Neon, created once by hand and kept out of this
 #    file on purpose: a `databases:` block here would create a Render database instead, which is
@@ -38,7 +41,11 @@ services:
     autoDeployTrigger: commit
 
     # Render sends traffic to the new instance only once this answers, and keeps the old one
-    # running if it never does. It reports UP only when the database is reachable too.
+    # running if it never does. It reports UP only when the database is reachable too, which is
+    # what makes it a real check and also its one cost: a probe has five seconds to answer, and on
+    # a tenth of a CPU that is not always enough while the database is still being seeded. Render
+    # retries for fifteen minutes, so a few failed probes at the start of a first deploy are
+    # normal rather than a problem (docs/DEPLOYMENT.md, part C).
     healthCheckPath: /actuator/health
     # On a stop signal the application finishes the requests it is holding, for up to 25 seconds.
     # Render's own default is 30; 40 leaves it room instead of killing it mid-request.

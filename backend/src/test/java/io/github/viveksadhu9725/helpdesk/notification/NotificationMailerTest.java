@@ -136,8 +136,10 @@ class NotificationMailerTest {
 
 			on.send(email("Asha", "Wi-Fi is down"));
 
+			// accept() returning at all is the result; without a connection it throws the timeout
+			// the test above expects. The address says the caller was the mailer on this machine.
 			try (Socket attempt = smtp.accept()) {
-				assertThat(attempt.isConnected()).isTrue();
+				assertThat(attempt.getInetAddress()).isEqualTo(InetAddress.getLoopbackAddress());
 			}
 		}
 	}

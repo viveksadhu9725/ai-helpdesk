@@ -382,9 +382,26 @@ foreach ($i in 1..6) {
     catch { $code = $_.Exception.Response.StatusCode.value__ }
     "forged $i -> $code"
 }
+
+# 11. Sign-up, and the two ways it should refuse.  -> 400, 400, 201, 409
+# Last on purpose: this is the only step that leaves something behind. The address is on
+# `.example`, which can receive no mail by definition, and the password is made here and kept
+# nowhere - the account itself goes at the next demo reset, and until then nobody holds its
+# password, which is the point.
+$pw  = "Aa1" + (-join ([char[]]"abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789" | Get-Random -Count 14))
+$new = "signup-check@northbridge.example"
+function Try-Register($body) {
+    try   { (Invoke-WebRequest -Method Post "$base/api/v1/auth/register" -ContentType "application/json" -Body $body).StatusCode }
+    catch { $_.Exception.Response.StatusCode.value__ }
+}
+"no digit   -> " + (Try-Register (@{ email = "weak@northbridge.example"; password = "onlyletters"; fullName = "Weak" } | ConvertTo-Json))
+"bad email  -> " + (Try-Register (@{ email = "not-an-email";             password = $pw;          fullName = "Bad"  } | ConvertTo-Json))
+$signup = @{ email = $new; password = $pw; fullName = "Signup Check" } | ConvertTo-Json
+"sign-up    -> " + (Try-Register $signup)
+"again      -> " + (Try-Register $signup)
 ```
 
-A deployment counts as good when all eleven pass. Then sign in as the demo **agent**
+A deployment counts as good when all twelve pass. Then sign in as the demo **agent**
 `kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) and check three things an agent can
 see and a customer cannot:
 

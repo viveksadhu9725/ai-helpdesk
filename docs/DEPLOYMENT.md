@@ -190,8 +190,8 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
   build and start together, until the service was live and answering - took **3 minutes 3 seconds**
   by Render's own clock. On my machine a build from nothing takes about three minutes and one after
   a code-only change under a minute.
-- **The start.** On the live service, waking from sleep takes about **a minute and a half**: the
-  first request after 18 minutes of idle got its answer in **87.5 s**, and that figure covers both
+- **The start.** On the live service, waking from sleep takes about **a minute and a half**: two
+  wakes, each after 18 minutes of idle, answered in **87.5 s** and **88.6 s**. That covers both
   halves of the wait, the platform restoring the stopped instance and the application starting on
   top of it.
 
@@ -287,9 +287,9 @@ service page; everything below calls it `$base`.
 ### In a browser
 
 1. `<address>/actuator/health` → `{"groups":["liveness","readiness"],"status":"UP"}`. If this is
-   the first request in a while, be patient: the instance was asleep, and coming back took **87.5 s**
-   when I timed it. Leave the tab loading rather than reloading it — a reload does not make it
-   quicker and only makes it look broken.
+   the first request in a while, be patient: the instance was asleep, and coming back took
+   **87.5 s** and **88.6 s** on the two wakes I timed. Leave the tab loading rather than reloading
+   it — a reload does not make it quicker and only makes it look broken.
 2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock. The very
    first `/v3/api-docs` after a start takes about **13 s** while springdoc builds the document;
    every call after that is under half a second. So a visitor who opens Swagger UI as the first
@@ -433,7 +433,7 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service: **87.5 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation says the instance alone takes about a minute, so the application's own start is the smaller half of it here. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service, twice: **87.5 s** and **88.6 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation says the instance alone takes about a minute, so the application's own start is the smaller half of it here. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
 | **The database sleeps too** | after about 5 minutes with no query, and waking it does not show. Measured on this service with the application still awake and the database left idle for 8 minutes: the first query answered in **0.33 s**, against 0.13-0.31 s for the ones straight after it. That first one also had to open a brand-new connection, because the pool deliberately keeps none while nothing is happening ([DECISIONS D73](DECISIONS.md)) - so connecting, waking and querying together cost about two tenths of a second more than a warm request. Nothing to do about it, and nothing to worry about |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |

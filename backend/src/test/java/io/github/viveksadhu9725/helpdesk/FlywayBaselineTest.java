@@ -23,6 +23,19 @@ class FlywayBaselineTest {
 		assertThat(count).isEqualTo(1);
 	}
 
+	/**
+	 * Trigram search, from V9. Together with the two above this is everything the migrations ask a
+	 * fresh database for beyond plain tables, and all three need a role that is allowed to add an
+	 * extension and a schema. On a hosted database that is what the owner role it hands you can do.
+	 */
+	@Test
+	void theSearchIndexesInstallTheTrigramExtension() {
+		Integer count = jdbcTemplate.queryForObject(
+				"SELECT count(*) FROM pg_extension WHERE extname = 'pg_trgm'", Integer.class);
+
+		assertThat(count).isEqualTo(1);
+	}
+
 	@Test
 	void baselineMigrationCreatesAiSchema() {
 		Integer count = jdbcTemplate.queryForObject(

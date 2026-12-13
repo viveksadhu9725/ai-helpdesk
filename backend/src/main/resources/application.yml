@@ -17,6 +17,10 @@ spring:
         # waits forever, so after a dropped connection a job would hang and never run again. Also the
         # limit for a single statement of a migration.
         socketTimeout: 300
+        # Seconds to get a connection open and logged in. The driver's own default is 10, which is
+        # tight for a hosted database that suspends itself and has to start up first. Hikari's
+        # connection-timeout still bounds the wait the request actually sees.
+        connectTimeout: 20
         tcpKeepAlive: true
 
   jpa:

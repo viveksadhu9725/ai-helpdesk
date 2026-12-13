@@ -20,14 +20,31 @@ spring:
       # PostgreSQL plans allow few connections, and this app's work is short queries, not
       # long reports. Raise it only together with the limit of the database.
       maximum-pool-size: ${DB_POOL_SIZE:10}
-      # Keep two connections ready and hand the rest back when the app is quiet: an idle
-      # connection still costs memory on the database server.
-      minimum-idle: 2
+
+      # Hold no connection open while nothing is happening. Hosted databases suspend
+      # themselves when no query arrives for a few minutes, which makes every connection the
+      # pool kept useless anyway, and a free plan is billed by the hour the database is awake.
+      # An empty pool costs the first request after a quiet spell one fresh connection, and
+      # that is the request that also has to wait for the database to wake up.
+      minimum-idle: 0
       # Milliseconds (Hikari counts in milliseconds here, so no "60s").
+      # Give a connection back a minute after the last use.
       idle-timeout: 60000
+      # Retire a connection ten minutes after it was opened, the next time it comes back to
+      # the pool, well before a hosted database closes it from its side. A connection that is
+      # in use is never taken away mid-query.
+      max-lifetime: 600000
+
       # Waiting this long for a free connection fails the one request, instead of letting a
-      # queue of requests pile up behind an overloaded database.
-      connection-timeout: 10000
+      # queue of requests pile up behind an overloaded database. It has to cover a database
+      # that is asleep: the pool notices the old connection is dead, throws it away, and opens
+      # a new one, and the connection itself is what wakes the database. That is seconds, not
+      # milliseconds, so the first request after a pause is slow and still succeeds.
+      connection-timeout: 30000
+      # How long the "is this connection still alive?" check before handing it out may take.
+      # Must stay well under connection-timeout, so a dead connection is replaced inside the
+      # same request instead of using up its whole budget.
+      validation-timeout: 5000
 
   jpa:
     # No SQL in the log. It would bury the useful lines, and ticket texts travel in the
@@ -42,6 +59,17 @@ spring:
 
 helpdesk:
   mail:
+    # Off, and here that is a decision and not just a default. Free hosting plans block
+    # outbound connections to the SMTP ports (25, 465 and 587), so an attempt does not fail
+    # fast: it hangs until it times out, once per notification. Notifications inside the app
+    # never touch a mail server and work exactly the same with this off.
+    #
+    # Two ways to switch emails on later (docs/DEPLOYMENT.md has the steps):
+    #  1. a paid instance, which unblocks 465 and 587, plus MAIL_ENABLED=true and the MAIL_*
+    #     settings of the provider. No code changes.
+    #  2. a provider that takes email over HTTPS instead of SMTP, which no plan blocks. That
+    #     needs a sender of our own in place of JavaMailSender, so it is a task, not a setting.
+    enabled: ${MAIL_ENABLED:false}
     # With MAIL_ENABLED=true these are required: the app doesn't start without them.
     host: ${MAIL_HOST:}
     from: ${MAIL_FROM:}

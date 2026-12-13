@@ -3,12 +3,14 @@ spring:
   application:
     name: helpdesk
 
-  # Defaults match docker-compose.yml, so the dev setup works without a .env file.
-  # The prod profile replaces them with required variables.
+  # No defaults here on purpose: a default that points at localhost is wrong on every server,
+  # and it would apply to any profile that is not dev or test, a misspelled one included. The dev
+  # and test profiles bring the values that match docker-compose.yml; everywhere else they are
+  # required and RequiredSettings says so by name.
   datasource:
-    url: ${DB_URL:jdbc:postgresql://localhost:5432/helpdesk}
-    username: ${DB_USERNAME:helpdesk}
-    password: ${DB_PASSWORD:helpdesk}
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
     hikari:
       data-source-properties:
         # Seconds without an answer from the database before a query fails. By default the driver

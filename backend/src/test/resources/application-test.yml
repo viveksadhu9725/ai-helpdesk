@@ -4,6 +4,13 @@ spring:
   main:
     banner-mode: off
 
+  # @ServiceConnection replaces all three with the Testcontainers database. They are only here
+  # so that a test context never depends on DB_URL and friends being set in the shell.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/helpdesk}
+    username: ${DB_USERNAME:helpdesk}
+    password: ${DB_PASSWORD:helpdesk}
+
 # Tests never seed an admin from the developer's shell (ADMIN_EMAIL / ADMIN_PASSWORD).
 # Tests that need an admin create one themselves.
 helpdesk:

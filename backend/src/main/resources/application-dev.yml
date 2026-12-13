@@ -6,6 +6,12 @@ spring:
     # Real environment variables still win over values from the file.
     import: optional:file:../.env[.properties]
 
+  # The database from docker-compose.yml, so the backend starts without a .env file.
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/helpdesk}
+    username: ${DB_USERNAME:helpdesk}
+    password: ${DB_PASSWORD:helpdesk}
+
 helpdesk:
   mail:
     # Mailpit catches them, so nobody gets a real email.

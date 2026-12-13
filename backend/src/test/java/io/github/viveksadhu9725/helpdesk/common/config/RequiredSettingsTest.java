@@ -74,16 +74,41 @@ class RequiredSettingsTest {
 			.withMessageContaining("DB_URL");
 	}
 
-	@Test
-	void asksOnlyForTheSigningKeyOutsideADeployment() {
+	@ParameterizedTest
+	@ValueSource(strings = { "dev", "test" })
+	void asksOnlyForTheSigningKeyWhileDeveloping(String profile) {
 		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
-		environment.setActiveProfiles("dev", "demo");
+		environment.setActiveProfiles(profile, "demo");
 
 		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
 	}
 
+	/**
+	 * The settings of a deployment are required unless this is clearly development, so that a
+	 * misspelled profile name, or no profile at all, cannot skip the check it needs most.
+	 */
+	@ParameterizedTest
+	@ValueSource(strings = { "prod", "production", "prod-eu", "staging" })
+	void checksTheDatabaseSettingsForEveryStartThatIsNotDevelopment(String profile) {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
+		environment.setActiveProfiles(profile);
+
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("DB_URL")
+			.withMessageContaining("DB_USERNAME")
+			.withMessageContaining("DB_PASSWORD");
+	}
+
 	@Test
-	void checksTheDatabaseSettingsWheneverTheProdProfileIsOn() {
+	void checksTheDatabaseSettingsWhenNoProfileIsActiveAtAll() {
+		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
+
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("DB_URL");
+	}
+
+	@Test
+	void stillChecksTheDatabaseSettingsWhenDemoRunsNextToProd() {
 		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET);
 		environment.setActiveProfiles("prod", "demo");
 

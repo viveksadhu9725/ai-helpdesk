@@ -13,9 +13,8 @@
 # API docs stay on (see application.yml): the deployment is a public demo.
 spring:
   datasource:
-    url: ${DB_URL}
-    username: ${DB_USERNAME}
-    password: ${DB_PASSWORD}
+    # The connection itself (DB_URL, DB_USERNAME, DB_PASSWORD) is required in application.yml,
+    # which has no defaults. Only the pool is tuned here.
     hikari:
       # How many database connections the app may hold at once. Small on purpose: hosted
       # PostgreSQL plans allow few connections, and this app's work is short queries, not

@@ -848,3 +848,128 @@ Template:
   - Starting the jar with no profile now fails instead of quietly using the development database. That is the point, but it does mean `java -jar` needs `--spring.profiles.active=dev` locally, which the development guide says.
   - Settings whose *contents* can be wrong (a signing key that is not base64, a weak admin password, mail switched on without a host) are still checked where they are bound, by the classes that know the rules. Those messages were already clear; this check only covers "no value at all".
   - Spring Boot's `@Validated` on properties could do some of it, but not for `spring.datasource.*`, which is Spring's own, and not before the datasource bean is built.
+
+## D71: Emails stay switched off on the deployment, and notifications carry the demo (2026-12-13, task H-020)
+
+- Context: the backend sends an email for the things people need to know about a ticket, and writes the same thing as a notification inside the app. The free plan I deploy on blocks outbound connections to the SMTP ports (25, 465 and 587) altogether. Port 25 stays blocked on every plan there.
+- Decision:
+  - `MAIL_ENABLED=false` on the deployment, written into `render.yaml` with the reason next to it, and declared again in `application-prod.yml` so reading that one file tells you emails are off.
+  - Nothing about notifications changes: they are written in the same transaction as the change they describe, and `/api/v1/notifications` serves them.
+  - `NotificationMailer.send` already returned immediately when emails are off. I added a test that proves it at the socket: a mail server is listening on a real port, and with emails off nothing ever connects to it — plus the mirror test, that the same listening socket *does* see a connection when they are on, so the first test cannot pass by accident.
+  - Two documented ways back: a paid instance (ports 465 and 587 open, then `MAIL_ENABLED=true` and the `MAIL_*` settings, no code change), or a provider that takes email over HTTPS, which needs a sender of our own and is therefore a task.
+- Why:
+  - A blocked port does not refuse a connection, it swallows it. Every notification would hold the mail thread for the five-second connect timeout and then log a failure, so the log would be mostly noise and the queue would run minutes behind.
+  - The demo has no real inboxes to send to anyway: every demo address ends in `.example`, which nobody can register.
+  - Mail is deliberately not part of `/actuator/health` (D69), so a mail outage never gets the service restarted. That only helps if "no mail" is a state the app is happy in, which this makes true by design rather than by luck.
+  - Testing the switch at the sender proves the method returns early. Testing it at the socket proves the thing that actually costs money and time — the connection — never happens. The first is what the code says; the second is what the platform sees.
+- Trade-offs / alternatives:
+  - A visitor who resolves a ticket gets no email. For a demo that is honest: there is nobody to email.
+  - A free SMTP provider would not help, because the block is on the port, not the provider.
+  - An HTTPS provider (SendGrid, Mailgun, Postmark, SES) would work on the free plan, and is the right answer the day this stops being a demo. It is a new sender, a new secret and a new failure mode, which does not belong in a deployment task.
+  - I could have left `enabled` to the default in `application.yml` alone. Writing it in the production profile as well is one duplicated line that answers "does the live site send email?" without reading two files.
+
+## D72: The port comes from the platform, and the image fixes none (2026-12-13, task H-020)
+
+- Context: hosting platforms choose the port themselves, pass it in `PORT`, and then scan for something listening there. If nothing is, the deploy fails with "no open ports detected" even though the application started perfectly.
+- Decision: `server.port: ${PORT:8080}` in `application.yml`. The image no longer sets `SERVER_PORT` at all, and its health check works the port out the same way the application does: `${SERVER_PORT:-${PORT:-8080}}`.
+- Why:
+  - `SERVER_PORT` is the environment-variable spelling of `server.port` itself, so Spring reads it with no help from any file — and, being a real environment variable, it beats anything written in one. The image's old `ENV SERVER_PORT=8080` would therefore have silently won against `${PORT:...}`, and the application would have listened on 8080 while the platform looked at 10000. Removing that line is the actual fix; the placeholder on its own would not have worked.
+  - The order that leaves is the one I want: `PORT` is the platform's choice, `SERVER_PORT` is mine, and mine wins. `ServerPortTest` pins all four cases (neither set, `PORT`, `SERVER_PORT`, both) against a real environment, so relaxed binding is exercised and not imitated.
+  - One image then serves any port, which is what makes it the same image locally, in compose and on the platform.
+- Trade-offs / alternatives:
+  - `EXPOSE 8080` now only documents the local default. It never opened anything by itself, so nothing is lost.
+  - I could have told the platform to use 8080 instead. That works on this one and not on the next, and it means remembering a setting that has a standard name.
+  - The health check line is shell, not a list, so the `${...:-...}` fallbacks work. That was already the case.
+
+## D73: The direct connection, not the pooled one, and a pool that holds nothing while idle (2026-12-13, task H-020)
+
+- Context: the hosted database offers two connection strings, a direct one and a pooled one (the same host name with `-pooler` in it, a PgBouncer in transaction mode). It allows around a hundred direct connections on the smallest compute, suspends itself after about five minutes without a query, and is billed by the hour it is awake. The application is Hibernate over JDBC with HikariCP, running one instance with a tenth of a CPU.
+- Decision:
+  - `DB_URL` is the **direct** connection string. `docs/DEPLOYMENT.md` says to switch the `Connection pooling` toggle off and why.
+  - The pool: `maximum-pool-size` 5 on the deployment (`DB_POOL_SIZE` in `render.yaml`), `minimum-idle` **0**, `idle-timeout` 60 s, `max-lifetime` 10 min, `connection-timeout` 30 s, `validation-timeout` 5 s, and the driver's own `connectTimeout` 20 s.
+  - No `keepalive-time`.
+- Why the direct connection:
+  - A server-side pooler exists to share a few database connections between many clients. I have one client with at most five connections against a limit of about a hundred, so it solves a problem I do not have, and adds a hop.
+  - Transaction mode is not transparent. `SET`, `LISTEN`/`NOTIFY`, `WITH HOLD` cursors, SQL-level `PREPARE`, session-level advisory locks and `CREATE INDEX CONCURRENTLY` stop working, and the provider's own documentation says to use a direct connection for schema migrations — which this application runs itself, on every start. Session settings such as `search_path` and `statement_timeout` also leak from one client to the next.
+  - What the application does today happens to survive transaction mode: it issues no `SET`, takes no session-level locks, and its row locks (`for no key update`) are transaction-scoped. So the choice is not forced — but choosing the pooler would mean every future migration and every `SET`-like thing becoming a trap for a benefit of zero.
+- Why the pool holds nothing while idle:
+  - An idle connection to a database that has suspended itself is dead, and finding that out costs the next request a round trip and a replacement. Holding none means there is nothing to go stale.
+  - Keeping connections warm with `keepalive-time` is Hikari's usual answer and is exactly wrong here: a ping every couple of minutes would keep the database awake around the clock and spend the free plan's hours on nothing.
+  - The cost is one fresh connection on the first request after a quiet spell, which is the same request that is waiting for the database to wake up anyway. The waits are sized for that: 20 s for the driver to get a connection open, 30 s for the request to get one from the pool, and a 5 s aliveness check so a dead connection is replaced well inside that budget.
+  - What that test does and does not prove, because it matters: it kills the connections of the pool the test context runs with, which is the test profile's own pool with Hikari's defaults, and shows that a dead connection is replaced inside one request. The mechanism is the same whatever the numbers are, but no test context loads `application-prod.yml`, so the numbers above are checked as settings and not as behaviour. The deployment's own pool size lives in `render.yaml`, and the test checks the relationship rather than the value: the blueprint may never ask for more than the fallback.
+  - Writing `DatabasePoolTest` turned up something worth knowing: Hikari hands out a connection **without checking it** if it came back to the pool less than half a second ago. Cut the connections and ask again immediately and the query fails with `terminating connection due to administrator command`. After that window it replaces them and the query succeeds. A suspended database has been idle for minutes, so the real case is always the second one — but the test now says which case it is testing and why it waits.
+- Trade-offs / alternatives:
+  - Five connections is a low ceiling. On one 0.1-CPU instance it is not the bottleneck; a second instance or a heavier plan would need it raised together with the database's own limit.
+  - The pooler would allow thousands of clients. The day this runs several instances behind a load balancer, it becomes the right answer — and the migrations should move out of application startup first.
+  - Draining the pool to zero makes the first request after an idle spell slower. On a plan where the whole service sleeps after fifteen minutes and then takes minutes to start again (D74 has the measurements), that extra second is invisible.
+  - `initialization-fail-timeout` is left at its default, so a start without a reachable database fails loudly. Flyway needs the database anyway, so there is nothing to be gained by starting without one.
+
+## D74: One JVM flag for the startup, and nothing else (2026-12-13, task H-020)
+
+- Context: the free plan gives a tenth of a CPU and 512 MB, puts the service to sleep after fifteen minutes without a request, and starts it again on the next one. A visitor arriving after a quiet spell therefore waits for the whole application to start, which makes startup time a feature of the demo rather than a build-time detail. I measured it locally with `docker run --cpus 0.1 --memory 512m` on the same image the platform will build, profiles `prod,demo`, timing the wall clock from `docker run` to the first `UP` out of `/actuator/health`.
+- Measured, one container start per run:
+
+| Configuration | runs | wall clock to `UP` | Spring's own "Started in" | memory |
+|---|---|---|---|---|
+| As it was, restarting on a database already set up | 4 | 375, 417, 470, 545 s | 339-506 s | 310-324 MB |
+| As it was, first start on an empty database | 1 | 442 s | 363 s | 311 MB |
+| With the flag, restarting | 3 | 198, 221, 237 s | 176-212 s | 272-280 MB |
+| With the flag, first start on an empty database | 1 | 247 s | 202 s | 280 MB |
+| `-XX:+UseSerialGC` on its own, which is the same thing as the first row | 1 | 545 s | 506 s | 310 MB |
+| With the flag and `-XX:+UseSerialGC` together | 1 | 247 s | 212 s | 272 MB |
+| `spring.main.lazy-initialization=true` | 1 | 590 s | 482 s | 311 MB |
+| No CPU limit at all, for scale: before the flag, then after | 2, 1 | 38, 44 s / 24 s | 33, 38 s / 19 s | 317 MB |
+
+  Pooled, that is five starts without the flag - the four in the first row plus the `-XX:+UseSerialGC` one, which is the same configuration - spanning 375-545 s, against five with it - three restarts, one first start and the one with the redundant collector flag - spanning 198-247 s. The two ranges do not touch.
+
+- Decision: add `-XX:TieredStopAtLevel=1` to the image's `ENTRYPOINT`. Nothing else.
+- Why that flag:
+  - It roughly halves the start, and the two groups do not overlap: the slowest start with it, 247 s, is still quicker than the fastest start without it, 375 s. Everything else I tried disappears into the noise.
+  - The same holds at full speed, where it is not supposed to matter much: with no CPU limit the start went from 38 s to 24 s. So this is not an artefact of the limit.
+  - Why it works: the JVM normally compiles a hot method twice, once with a quick compiler and again with an optimising one, and the optimising compiler runs on threads of its own. With a tenth of a CPU those threads are not free - they take the CPU that starting needs, in order to optimise methods a demo will call a handful of times. Stopping at the quick compiler spends the whole budget on starting up.
+  - It also saves about 35 MB, because the optimising compiler's queues and the better code it would generate are simply not there. In a 512 MB container that is worth having.
+  - The cost is a lower ceiling on sustained throughput. One instance with a tenth of a CPU never comes near that ceiling, and these requests spend their time waiting for the database rather than burning CPU. I did not measure steady-state latency, so that last part is reasoning and not a measurement - which is exactly why it is one line in the `ENTRYPOINT` and the comment above it says to delete the line if the live site feels slow.
+  - Three rows of the table are the same configuration as each other, because `-XX:+UseSerialGC` provably changes nothing here (see below): the three restarts, the first start and the run with the redundant collector flag are five runs of what now ships. They are listed apart so that the pooling is visible rather than taken on trust.
+- What I measured and did not keep:
+  - `-XX:+UseSerialGC`: no effect, because the JVM already picks it. Under these limits `-XX:+PrintFlagsFinal` prints `UseSerialGC = true {ergonomic}` - with fewer than two CPUs the serial collector is already the default. So the run labelled with that flag was the shipped configuration under a different name, and its 545 s turned out to be the most useful number I have: together with the four runs that were not labelled with it, it shows how far apart five runs of one single configuration can drift, 375 to 545 s - 31% measured against the slow end, 45% against the fast one. Any flag whose effect is smaller than that cannot be separated from noise by one run each, which is why the decision rests on repeated runs of the one flag that mattered and not on a wide single-run sweep.
+  - Lazy initialization: slower here, 590 s, and wrong in principle anyway. It puts off building beans until something asks for them, which moves failures out of startup and into whichever request trips over them first. For a public demo I would much rather a bad setting stop the deploy than greet a visitor with a 500.
+  - Trimming the startup work itself: the database work looks like the obvious candidate and is not. On the measured first start the fifteen migrations took 12 s end to end, and the SQL inside them 1.8 s of that; writing the demo data took 21 s; hashing the first admin's password took 12 s. Together that is under a minute of the 247, and only the very first start pays the last two at all. That shows up as a small saving on a restart and no more: the three restarts came out at 198, 221 and 237 s against the 247 of the first start, so 10 to 49 s, which brackets the 33 s of admin and demo work they skip and sits inside the run-to-run spread anyway. The cost is the minute before it opens a database connection at all and the two minutes of Hibernate, security and API docs after it.
+- What would actually fix this, and why it is not in this task: a class-data-sharing archive, which lets the JVM load classes it has already seen instead of working them out again. Two thirds of the groundwork is already here, because the image uses the extracted layered layout that CDS needs, and the documented recipe does the training run at image build time and bakes the archive into the image - so a filesystem that is thrown away between starts is no obstacle. The obstacle is that the training run refreshes the real application context, which connects to the database and runs Flyway, and the platform builds the image on its own builders where no database is reachable. Making it work means either a throwaway database during the build or a training profile whose context does not need one, and then proving the archive still covers the beans that matter. That is a task of its own, not a flag.
+- Trade-offs / alternatives:
+  - These numbers come from Docker's hard `--cpus 0.1` ceiling. Whether the platform's "0.1 CPU" is the same hard ceiling or something burstier, only the deployed service can tell me, so until it is deployed these are a pessimistic bound and not a prediction.
+  - The platform's own documentation says a sleeping free service takes about a minute to come back. That is the platform bringing the instance back; the application then has to start on top of it, and that is the number above. I have written both down separately wherever the guide mentions waking up, rather than quoting the friendlier one.
+  - Paying for an instance that never sleeps removes this problem instead of shrinking it, and is the right answer the day this stops being a demo.
+
+## D75: Resetting the demo is a file you run against the database, not a button (2026-12-13, task H-020)
+
+- Context: the demo is two months in the life of an invented institute, seeded once. It ages, and visitors leave their own tickets and changed passwords behind. It needs to go back to day one every so often.
+- Decision:
+  - `scripts/reset-demo-data.sql`: one transaction that empties the seven tables people and the application write to (`RESTART IDENTITY`, so the first ticket is `HD-1001` again) and switches every category back on. Then restart the service, and the existing seeders fill it again.
+  - No endpoint, no flag, no scheduled job, and nothing in the application knows about it.
+  - It never touches `flyway_schema_history`, so no migration can run twice, and it changes no table, column or index: afterwards the database is a migrated database with nothing in it.
+  - `DemoResetScriptTest` runs the file against a real database inside a transaction it rolls back, and also checks that the file warns about what it destroys before the line that destroys it.
+- Why:
+  - It deletes every account, ticket and comment, mine included. The safest reset is one a visitor cannot reach at all, and "you must be able to sign in to the database" is a much stronger gate than any role check I could write. An admin-only endpoint would be one stolen admin password away from wiping the demo.
+  - It costs me two clicks a few times a year. That is the right price for something this destructive, and it needs no code, no migration and no new failure mode.
+  - Categories are the one thing the reseeding depends on and an admin can break: the demo tickets name their category, and a category that was switched off cannot be used. Switching them all back on is enough, and is two lines rather than a copy of what the migrations insert.
+  - A category an admin *added* during the demo is left alone on purpose. Removing it would mean the script carrying its own list of "the categories the migrations create" — a list that would quietly go out of date the first time a migration adds one.
+- Trade-offs / alternatives:
+  - It is manual. On a free plan there is no shell on the service and no scheduled job, so an automatic reset would need an endpoint or a job inside the application, which is the thing I decided against.
+  - It leaves the response-time policies as an admin left them. New demo tickets are then measured against those minutes, which is odd but not broken, and nobody is going to notice on a demo.
+  - An admin-only endpoint (`POST /api/v1/admin/demo/reset`, only in the `demo` profile, asking for a confirmation phrase) is the obvious next step if this ever gets tedious. It is written down for the hardening task rather than built now: it is a destructive endpoint, and a destructive endpoint deserves its own task with its own review.
+  - Dropping and recreating the whole database would also work and is worse: it loses the schema as well, so the next start has to migrate from nothing, and a mistyped database name is unrecoverable.
+
+## D76: The client address behind the platform's proxy is left alone until the live site says what it sends (2026-12-13, task H-020)
+
+- Context: the login rate limit counts failed attempts per client address, and takes that address from `getRemoteAddr()`. Behind a reverse proxy that is the proxy, so every visitor shares one allowance. The usual fix is to trust `X-Forwarded-For`.
+- Decision: change nothing in this task. Write down what the problem is, what would settle it, and what the two candidate configurations are, and settle it with the live site in front of me.
+- Why:
+  - Trusting the header *wrongly* is worse than not trusting it. Spring Framework's filter (`strategy: framework`) reads the **first** entry of `X-Forwarded-For`, which is whatever the client sent, so anybody could pick their own address and have their own rate-limit bucket — or somebody else's.
+  - The web server's own support (`strategy: web-server`, Tomcat's `RemoteIpValve`) reads from the **right** instead, skipping addresses it knows are internal. That is unspoofable as long as the entry the platform appends is itself a public address. If the platform appends a private one, the valve skips it too and lands on the client's forged entry — which is the spoofable case again.
+  - So the right configuration depends on exactly what this platform's proxy puts in the header, and the only honest way to find that out is to ask the running service. The documentation I could find on it is community reports from several years ago that disagree.
+  - Meanwhile the behaviour is merely annoying, not unsafe: one shared allowance, which recovers by itself. Guessing would trade that for a hole.
+  - Spring Boot 4.2 renamed the property: `server.forward-headers-strategy` is deprecated in favour of `server.request.header.forwarded.strategy`, with values `web-server`, `framework` and `none`. I checked the configuration metadata in the 4.2.0 jar rather than trusting the older name.
+- Trade-offs / alternatives:
+  - Until it is settled, a burst of failed logins from one visitor eats the allowance everyone shares.
+  - The same missing configuration makes the application think requests arrive over `http`, which is why the `servers` entry of `/v3/api-docs` may say `http://` and Swagger UI's "Try it out" may call the wrong scheme. The smoke test in `docs/DEPLOYMENT.md` checks for exactly that, so the live site reports both problems at once.
+  - A third option avoids the question: trust `X-Forwarded-Proto` for the scheme and ignore `X-Forwarded-For` entirely (`server.tomcat.remoteip.remote-ip-header` empty). That fixes the links and leaves the rate limit as it is. It is worth doing if the header turns out to be untrustworthy.

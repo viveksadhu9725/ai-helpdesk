@@ -2,6 +2,7 @@ package io.github.viveksadhu9725.helpdesk.notification;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.assertThatIllegalArgumentException;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
@@ -9,8 +10,12 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockingDetails;
 
 import java.io.IOException;
+import java.net.InetAddress;
 import java.net.ServerSocket;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.Executor;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -104,6 +109,39 @@ class NotificationMailerTest {
 		new NotificationMailer(server, new SyncTaskExecutor(), settings(false)).send(email("Asha", "Wi-Fi is down"));
 
 		assertThat(server.attempts()).isZero();
+	}
+
+	/**
+	 * Proven at the socket rather than at the sender: a mail server is listening, and with emails
+	 * switched off nobody ever knocks on its door. It matters for the public demo, whose hosting
+	 * platform blocks the SMTP ports outright: an attempt there does not fail fast, it hangs until
+	 * it times out, and it would do that for every single notification.
+	 */
+	@Test
+	void nothingConnectsToAMailServerWhenEmailsAreSwitchedOff() throws IOException {
+		try (ServerSocket smtp = listening(2_000)) {
+			NotificationMailer off = new NotificationMailer(senderFor(smtp), new SyncTaskExecutor(), settings(false));
+
+			off.send(email("Asha", "Wi-Fi is down"));
+
+			assertThatExceptionOfType(SocketTimeoutException.class).isThrownBy(smtp::accept);
+		}
+	}
+
+	/** The check above is worth nothing unless the same listening socket does see a real attempt. */
+	@Test
+	void theSameSocketSeesTheAttemptWhenEmailsAreSwitchedOn() throws IOException {
+		try (ServerSocket smtp = listening(10_000)) {
+			NotificationMailer on = new NotificationMailer(senderFor(smtp), inADaemonThread(), settings(true));
+
+			on.send(email("Asha", "Wi-Fi is down"));
+
+			// accept() returning at all is the result; without a connection it throws the timeout
+			// the test above expects. The address says the caller was the mailer on this machine.
+			try (Socket attempt = smtp.accept()) {
+				assertThat(attempt.getInetAddress()).isEqualTo(InetAddress.getLoopbackAddress());
+			}
+		}
 	}
 
 	/** Mail servers repeat the address in their answer. The log says who it was by id. */
@@ -211,6 +249,32 @@ class NotificationMailerTest {
 	}
 
 	// --- helpers ---
+
+	/** A mail server's port with nothing behind it: only the connection itself is of interest here. */
+	private static ServerSocket listening(int acceptTimeoutMillis) throws IOException {
+		ServerSocket socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+		socket.setSoTimeout(acceptTimeoutMillis);
+		return socket;
+	}
+
+	private static JavaMailSenderImpl senderFor(ServerSocket smtp) {
+		JavaMailSenderImpl sender = new JavaMailSenderImpl();
+		sender.setHost(smtp.getInetAddress().getHostAddress());
+		sender.setPort(smtp.getLocalPort());
+		// This server never greets its caller, and JavaMail's own default is to wait for that forever.
+		sender.getJavaMailProperties().setProperty("mail.smtp.connectiontimeout", "2000");
+		sender.getJavaMailProperties().setProperty("mail.smtp.timeout", "2000");
+		return sender;
+	}
+
+	/** So send() returns while the attempt is still being made, and no thread outlives the test. */
+	private static Executor inADaemonThread() {
+		return task -> {
+			Thread thread = new Thread(task, "mail-test");
+			thread.setDaemon(true);
+			thread.start();
+		};
+	}
 
 	/** @return how often it was tried */
 	private static int sendWith(Throwable failure) {

@@ -7,6 +7,8 @@
 
 A support-ticket system for one organization, such as a coaching institute, a college department or a shop. Customers raise tickets, agents answer them before a deadline, and admins see how well that works. Small teams often do this with a shared inbox or a chat group, where requests get lost and nobody knows what is late. I'm building the whole product step by step: the backend is finished and tested, and next come AI features that answer from the organization's own documents, and a web app.
 
+**Live demo:** _coming with the next release._ <!-- the address goes here once the demo is up -->
+
 **Try it in two minutes:** [run it locally](#run-locally-in-3-commands) with demo data, then click through it in Swagger UI.
 
 ![Swagger UI showing the tickets of a demo customer](docs/images/swagger-tickets.jpg)
@@ -76,7 +78,7 @@ docker compose --profile full up --build
 
 The first build takes a few minutes. When the log says `Created the demo data`, open http://localhost:8080/swagger-ui.html and sign in as the customer or the agent below. `Ctrl+C` stops it; `docker compose down -v` removes everything, data included.
 
-The demo admin gets a random password here, because it is not needed for the tour and a password printed in a README is a password everybody knows. To get an admin account of your own, add `ADMIN_EMAIL` and an `ADMIN_PASSWORD` you choose: see the [deployment guide](docs/DEPLOYMENT.md#environment-variables).
+The demo admin gets a random password here, because it is not needed for the tour and a password printed in a README is a password everybody knows. To get an admin account of your own, add `ADMIN_EMAIL` and an `ADMIN_PASSWORD` you choose: see the [deployment guide](docs/DEPLOYMENT.md#appendix-every-setting).
 
 The image is built from [`backend/Dockerfile`](backend/Dockerfile): a Java 21 runtime pinned to its digest, the application in four cached layers, and a user that is not root. Plain `docker compose up -d` still starts only the database and the mail server, which is what the Maven wrapper above expects.
 
@@ -158,7 +160,7 @@ The details are in the [milestones](https://github.com/viveksadhu9725/ai-helpdes
 | [Architecture](docs/ARCHITECTURE.md) | diagrams, a request from start to end, data model, known limits |
 | [API](docs/API.md) | every endpoint with roles, rules and errors, and a walkthrough |
 | [Development guide](docs/DEVELOPMENT.md) | setup on Windows, settings, demo data, Docker, tests, common problems |
-| [Deployment guide](docs/DEPLOYMENT.md) | the container image, every environment variable, smoke test, upgrades |
+| [Deployment guide](docs/DEPLOYMENT.md) | putting it on the internet step by step: the database, the web service, the first deploy, a smoke test, every setting |
 | [Decisions](docs/DECISIONS.md) | why things are the way they are, with the alternatives |
 | [Changelog](CHANGELOG.md) | what changed |
 

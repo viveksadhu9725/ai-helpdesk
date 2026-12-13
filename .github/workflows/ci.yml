@@ -39,6 +39,13 @@ jobs:
               - 'backend/**'
               - 'docker-compose.yml'
               - '.github/workflows/**'
+              # Backend tests read these two, so a change to either has to run them:
+              # DemoResetScriptTest runs scripts/reset-demo-data.sql against a real database,
+              # and DatabasePoolTest checks render.yaml does not ask for a bigger pool than the
+              # default. Without these lines a pull request that touches only the reset script -
+              # the one place where a mistake wipes the demo - would skip the whole backend job.
+              - 'scripts/**'
+              - 'render.yaml'
             # ai-service (H-022):
             #   - 'ai-service/**'
             #   - '.github/workflows/**'

@@ -83,20 +83,25 @@ USER helpdesk:helpdesk
 # instead of quietly trying localhost. Add demo data with "prod,demo".
 ENV SPRING_PROFILES_ACTIVE=prod
 
-# The port inside the container. Spring binds `server.port`, and SERVER_PORT is the
-# environment-variable spelling of that same setting, so changing this one variable
-# moves both the application and the health check below.
-ENV SERVER_PORT=8080
+# No port is fixed in the image, so one image serves whatever port a platform asks for.
+# Hosting platforms set PORT and then check that something listens there; the application
+# follows it, and SERVER_PORT still overrides both (see application.yml and ServerPortTest).
+# EXPOSE only documents the local default - by itself it opens nothing.
 EXPOSE 8080
 
 # Is the application answering, and is its database reachable? /actuator/health
 # returns {"status":"UP"} only when both are true, so grep for that instead of
 # trusting the HTTP status alone. The request never leaves the container (127.0.0.1),
 # and the endpoint returns a status and nothing else (`show-details: never`).
-# start-period covers the JVM start and the Flyway migrations; during it a failing
-# check does not count as a retry.
-HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
-	CMD wget -q -O- "http://127.0.0.1:${SERVER_PORT}/actuator/health" | grep -q '"status":"UP"'
+# start-period covers the whole start; during it a failing check does not count as a
+# retry and the container reads as "starting", and the first success ends it early.
+# 300 s because the measured worst case is a first start on a tenth of a CPU, which
+# took 247 s: at the old 120 s the retries would have run out at 195 s and called a
+# perfectly healthy container unhealthy. A genuinely dead one is still caught, just
+# at 300 s + 5 x 15 s instead. The port is worked out exactly as the application
+# works it out, so the check follows a port the platform chose.
+HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=5 \
+	CMD wget -q -O- "http://127.0.0.1:${SERVER_PORT:-${PORT:-8080}}/actuator/health" | grep -q '"status":"UP"'
 
 # -XX:MaxRAMPercentage: the JVM reads the container's memory limit by itself
 #   (UseContainerSupport, on by default), but its default heap is only 25% of it.
@@ -104,11 +109,24 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=90s --retries=5 \
 #   stacks, code cache) and fits a 512 MB container.
 # -XX:+ExitOnOutOfMemoryError: stop instead of limping along, so the platform
 #   restarts the container.
+# -XX:TieredStopAtLevel=1: stop the JIT at the quick compiler and never start the
+#   optimising one. On a tenth of a CPU the optimising compiler's own threads fight
+#   the startup they exist to speed up, and a demo calls most methods far too few
+#   times to earn that work back. Measured on --cpus 0.1 --memory 512m: five starts
+#   without it took 375-545 s to answer UP, five with it took 198-247 s, and the two
+#   ranges do not touch. Memory went from 310-324 MB to 272-280 MB too. The cost
+#   is a lower ceiling on sustained throughput, which one 0.1-CPU instance never
+#   reaches; deleting this one line gives it back.
 # -Duser.timezone=UTC: timestamps in the logs match the ones in the database.
 # Extra flags without rebuilding the image: set JAVA_TOOL_OPTIONS, which the JVM
-# reads on its own.
+# reads on its own. It can only ADD flags: the JVM reads it before the command line,
+# so any of the four above wins over the same flag set there. Checked in this image:
+# with JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=4 the JVM still reports
+# `TieredStopAtLevel = 1 {command line}`. Changing one of these four means editing
+# this ENTRYPOINT.
 ENTRYPOINT ["java", \
 	"-XX:MaxRAMPercentage=60.0", \
 	"-XX:+ExitOnOutOfMemoryError", \
+	"-XX:TieredStopAtLevel=1", \
 	"-Duser.timezone=UTC", \
 	"-jar", "application.jar"]

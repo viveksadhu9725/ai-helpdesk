@@ -1,0 +1,101 @@
+# The public demo as code: one web service, built from the backend's own Dockerfile.
+#
+# Render reads this file from the repository root when I create a Blueprint from the repository,
+# and again every time I ask it to sync. docs/DEPLOYMENT.md is the step-by-step that goes with it.
+#
+# Two things are deliberately not in here:
+#
+#  * Any value I would not want in a public repository: a secret, something personal such as my
+#    own email address, a value that does not exist until the database does, and the two demo
+#    passwords - which are meant to be published on the demo page, and for exactly that reason
+#    may not sit in the repository where they would also be the ones in every old commit.
+#    Those are marked `sync: false`: Render then asks me for each of them on the screen where the
+#    service is created, stores them with the service, and never writes them back here. A
+#    `sync: false` variable is only asked for at creation, so one added later has to be set on the
+#    service by hand - and so nothing in this repository ever has to be rotated because it leaked.
+#
+#  * The database. It is a PostgreSQL project on Neon, created once by hand and kept out of this
+#    file on purpose: a `databases:` block here would create a Render database instead, which is
+#    not the one the application connects to, and I would end up paying attention to two.
+services:
+  - type: web
+    name: ai-helpdesk-api
+    # Built from a Dockerfile, not from a language runtime Render detects.
+    runtime: docker
+    # 0.1 CPU, 512 MB, and it sleeps after 15 minutes without a request. Render says the instance
+    # itself comes back in about a minute; starting the application on a tenth of a CPU took three
+    # and a quarter to four minutes when I measured it, so a visitor after a quiet spell waits.
+    # Fine for a demo; docs/DEPLOYMENT.md says what it costs in plain words.
+    plan: free
+    # Nearest region to me, and the Neon project is in the same one, so a query crosses a city
+    # and not an ocean. It cannot be changed afterwards: moving means a new service.
+    # Render documents the five regions and the free instance type separately and never says the
+    # free one exists in all five, so the creation screen is the first proof. If it does not offer
+    # Free here, this is the line to change.
+    region: singapore
+
+    # Everything the build needs is under backend/, which is also the build context, so the image
+    # is byte for byte what `docker build ./backend` produces on my machine. Render only rebuilds
+    # when something under this directory changes.
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+
+    branch: main
+    # Every commit that lands on main deploys itself.
+    autoDeployTrigger: commit
+
+    # Render sends traffic to the new instance only once this answers, and keeps the old one
+    # running if it never does. It reports UP only when the database is reachable too, which is
+    # what makes it a real check and also its one cost: a probe has five seconds to answer, and on
+    # a tenth of a CPU that is not always enough while the database is still being seeded. Render
+    # retries for fifteen minutes, so a few failed probes at the start of a first deploy are
+    # normal rather than a problem (docs/DEPLOYMENT.md, part C).
+    healthCheckPath: /actuator/health
+    # On a stop signal the application finishes the requests it is holding, for up to 25 seconds.
+    # Render's own default is 30; 40 leaves it room instead of killing it mid-request.
+    maxShutdownDelaySeconds: 40
+
+    envVars:
+      # --- what this deployment is -------------------------------------------------------------
+      # prod brings the production settings; demo fills an empty database with the institute that
+      # visitors look at. Both are needed: the demo is the point of this deployment.
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod,demo
+      # Five database connections is plenty for one 0.1 CPU instance and leaves the database's
+      # small connection allowance alone. The pool keeps none of them open while nothing happens.
+      - key: DB_POOL_SIZE
+        value: "5"
+      # Off, and it has to be: free instances here cannot reach the SMTP ports at all, so an email
+      # would hang until it timed out. Notifications inside the app work exactly the same without
+      # it. docs/DEPLOYMENT.md, part E, has the two ways to switch it on later.
+      - key: MAIL_ENABLED
+        value: "false"
+
+      # --- the database, from the Neon dashboard (part A) --------------------------------------
+      - key: DB_URL
+        sync: false
+      - key: DB_USERNAME
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+
+      # --- signs the access tokens; anyone who has it can sign in as anyone ---------------------
+      - key: JWT_SECRET
+        sync: false
+
+      # --- the first real admin, created on the first start only --------------------------------
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+
+      # --- the demo accounts. The agent and customer ones are meant to be published, which is
+      # --- exactly why they may not be written down here, and why none of them opens the account
+      # --- above: the application refuses to start if any two of the four are the same.
+      - key: DEMO_ADMIN_PASSWORD
+        sync: false
+      - key: DEMO_AGENT_PASSWORD
+        sync: false
+      - key: DEMO_CUSTOMER_PASSWORD
+        sync: false

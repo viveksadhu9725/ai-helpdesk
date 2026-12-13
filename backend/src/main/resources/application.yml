@@ -17,6 +17,10 @@ spring:
         # waits forever, so after a dropped connection a job would hang and never run again. Also the
         # limit for a single statement of a migration.
         socketTimeout: 300
+        # Seconds to get a connection open and logged in. The driver's own default is 10, which is
+        # tight for a hosted database that suspends itself and has to start up first. Hikari's
+        # connection-timeout still bounds the wait the request actually sees.
+        connectTimeout: 20
         tcpKeepAlive: true
 
   jpa:
@@ -77,7 +81,12 @@ spring:
     timeout-per-shutdown-phase: 25s
 
 server:
-  port: 8080
+  # Hosting platforms choose the port themselves and hand it over in PORT (on Render it is 10000
+  # unless changed), then check that something is listening there. 8080 is only the local default.
+  # SERVER_PORT is the environment-variable spelling of this very setting, so Spring reads it on
+  # its own and, being a real variable, it overrides this line: PORT is the platform's choice,
+  # SERVER_PORT is mine. See ServerPortTest.
+  port: ${PORT:8080}
   # Spring Boot's default, written down because the deployment depends on it: on a stop signal
   # the server refuses new requests and lets the running ones finish, instead of cutting them off.
   shutdown: graceful

@@ -119,7 +119,11 @@ HEALTHCHECK --interval=15s --timeout=5s --start-period=300s --retries=5 \
 #   reaches; deleting this one line gives it back.
 # -Duser.timezone=UTC: timestamps in the logs match the ones in the database.
 # Extra flags without rebuilding the image: set JAVA_TOOL_OPTIONS, which the JVM
-# reads on its own; what it sets also overrides the flags above.
+# reads on its own. It can only ADD flags: the JVM reads it before the command line,
+# so any of the four above wins over the same flag set there. Checked in this image:
+# with JAVA_TOOL_OPTIONS=-XX:TieredStopAtLevel=4 the JVM still reports
+# `TieredStopAtLevel = 1 {command line}`. Changing one of these four means editing
+# this ENTRYPOINT.
 ENTRYPOINT ["java", \
 	"-XX:MaxRAMPercentage=60.0", \
 	"-XX:+ExitOnOutOfMemoryError", \

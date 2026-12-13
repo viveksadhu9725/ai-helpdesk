@@ -191,20 +191,22 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
   minute. Reckon with several minutes the first time.
 - **The start.** I measured this on a container held to exactly this plan's limits
   (`--cpus 0.1 --memory 512m`), running the image exactly as it ships: **about four minutes**
-  before `/actuator/health` answers `UP` the first time (246 s measured), and **about three and a
+  before `/actuator/health` answers `UP` the first time (247 s measured), and **about three and a
   quarter minutes** on a restart once the database is already set up (198 s). It used 280 MB of
   its 512 MB.
 
   It is not the database work that costs it. Of that first four minutes, the fifteen migrations
   took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21, and
-  hashing the first admin's password took 12. That is why a restart, which skips the last two
-  entirely, saves only about 49 seconds. On a tenth of a CPU the cost is the application's own
+  hashing the first admin's password took 12. A restart skips the last two entirely, and that buys
+  less than it sounds: the three restarts I timed came out at 198, 221 and 237 seconds against
+  the 247 of a first start, so 10 to 50 seconds - about the 33 seconds of work they skip, and
+  well inside how much two identical runs differ anyway. On a tenth of a CPU the cost is the application's own
   start: a full minute before it so much as opens a database connection, then nearly two minutes
   of Hibernate, security and API docs before Tomcat begins listening.
 
 So later deploys are quicker in the build, and only a little quicker in the start. Four minutes
 is itself the result of tuning: before I stopped the JVM's optimising compiler from competing with
-the startup for the same tenth of a CPU, the same first deploy took 7 and a half minutes.
+the startup for the same tenth of a CPU, the same first deploy took 442 s - over seven minutes.
 
 Watch the **Logs** page of the service. These are the lines of a healthy first start, in the order
 they really come out:
@@ -222,9 +224,9 @@ Created the demo data: 19 people, 84 tickets, 208 comments and 676 history entri
 ```
 
 Note the order of the last three: Spring says `Started` and *then* creates the admin and the demo
-data. So the application is up for a little over half a minute before the demo is in the database
-(34 seconds when I measured it), and `/actuator/health` only answers once the database is free
-again, because it checks the database too.
+data. So it is listening, and answering, for a little over half a minute before the demo is in the
+database - 33 seconds on the start I measured - and `/actuator/health` only answers `UP` once the
+database is free again, because it checks the database too.
 
 That is also the one rough edge of this plan. Render scores a health check as passed only if it
 answers within **five seconds**, and a tenth of a CPU busy writing the demo data does not always
@@ -406,7 +408,7 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Render's own documentation says bringing the instance back takes about a minute - but the application then has to start on top of that, and a container held to this plan's tenth of a CPU took **three and a half to four minutes** to answer `UP` in my own measurements. Expect the first visit after a quiet spell to be slow, not instant. There is no way around it on this plan other than paying |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Render's own documentation says bringing the instance back takes about a minute - but the application then has to start on top of that, and a container held to this plan's tenth of a CPU took **three and a quarter to four minutes** to answer `UP` in my own measurements. Expect the first visit after a quiet spell to be slow, not instant. There is no way around it on this plan other than paying |
 | **The database sleeps too** | after about 5 minutes with no query. It wakes in well under a second, and the application is built for it: it keeps no connection open while nothing is happening, so the first request afterwards opens a fresh one instead of using a dead one |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |
@@ -483,7 +485,7 @@ active admin. Set both **before the first start**; afterwards they do nothing.
 | `JWT_ACCESS_TTL` | `15m` | how long an access token is valid |
 | `JWT_REFRESH_TTL` | `7d` | how long someone can stay away and still be signed in |
 | `MAIL_ENABLED` | `false` | whether emails are sent at all. Notifications inside the app work either way |
-| `JAVA_TOOL_OPTIONS` | empty | extra JVM flags, without rebuilding the image |
+| `JAVA_TOOL_OPTIONS` | empty | extra JVM flags, without rebuilding the image. It can only add: the JVM reads it before the image's own flags, so it cannot change `MaxRAMPercentage`, `ExitOnOutOfMemoryError`, `TieredStopAtLevel` or the time zone - those live in the Dockerfile's `ENTRYPOINT` |
 
 ### Required when `MAIL_ENABLED=true`
 

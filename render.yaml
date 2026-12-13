@@ -24,7 +24,7 @@ services:
     runtime: docker
     # 0.1 CPU, 512 MB, and it sleeps after 15 minutes without a request. Render says the instance
     # itself comes back in about a minute; starting the application on a tenth of a CPU took three
-    # and a half to four minutes when I measured it, so a visitor after a quiet spell waits.
+    # and a quarter to four minutes when I measured it, so a visitor after a quiet spell waits.
     # Fine for a demo; docs/DEPLOYMENT.md says what it costs in plain words.
     plan: free
     # Nearest region to me, and the Neon project is in the same one, so a query crosses a city

@@ -62,27 +62,37 @@ server:
   request:
     header:
       forwarded:
-        # Behind the platform's proxy a request does not arrive from the visitor, it arrives from
-        # the proxy - and this platform answers from a pool of addresses. On the live site twenty
-        # failed logins for one email from one client produced not a single 429, because each one
-        # landed in a rate-limit bucket of its own. The limit was not slowing anything down at all.
+        # none is Spring Boot's default, and it is written out here because the obvious change is
+        # wrong on this platform and the next person will want to know why before trying it.
         #
-        # web-server hands the job to Tomcat's RemoteIpValve, which reads X-Forwarded-For from the
-        # RIGHT and skips the ranges it knows are internal (10/8, 192.168/16, 172.16/12, 100.64/10,
-        # 127/8, 169.254/16 and the IPv6 equivalents). So the last address a proxy appended decides,
-        # and anything the client wrote into the header itself stays to the left of it and is
-        # ignored. The `framework` strategy reads the FIRST entry instead, which is exactly what the
-        # client sent, so it would let anybody pick their own bucket - or somebody else's.
+        # The problem is real. Behind the platform's proxy a request does not arrive from the
+        # visitor, and this platform answers from a pool of addresses: on the live site twenty
+        # failed logins for one email from one client produced not a single 429, because every one
+        # landed in a rate-limit bucket of its own. The login limit does nothing there.
         #
-        # That last part rests on the platform appending its own entry to the right of whatever
-        # arrived. This one passes a client's X-Forwarded-Host straight through, so it is not a
-        # thing to assume: the forged-header burst in docs/DEPLOYMENT.md, part D step 10b, checks it
-        # against the running service, and D76 carries the answer.
+        # web-server does not fix it. It hands the job to Tomcat's RemoteIpValve, which only rewrites
+        # the address when the IMMEDIATE PEER matches server.tomcat.remoteip.internal-proxies - by
+        # default the private ranges (10/8, 192.168/16, 172.16/12, 100.64/10, 127/8, 169.254/16 and
+        # the IPv6 equivalents). Deployed with web-server, three bursts of six failed logins all came
+        # back as six 401s: with no header, with a different forged X-Forwarded-For each time, and
+        # with the same forged one six times. The third is the one that matters - had the valve been
+        # running it would have believed that header and refused the sixth attempt. It never ran, so
+        # the platform's proxy reaches this container from an address outside those ranges.
+        #
+        # Switching the valve on anyway means widening internal-proxies, which tells Tomcat to
+        # believe X-Forwarded-For from ANY peer. That is only safe if nothing but the platform's edge
+        # can open a connection to this container, and that is not established - so it is a task with
+        # evidence behind it, not a line to add here. D76 has the measurements and what is still
+        # unknown; part D of docs/DEPLOYMENT.md keeps the bursts as a check that the platform has not
+        # changed underneath this.
+        #
+        # framework would be worse: ForwardedHeaderFilter has no peer check at all and reads the
+        # FIRST entry, which is exactly what the client sent, so anybody could pick their own bucket
+        # or push somebody else into a locked one.
         #
         # Nothing here depends on the scheme: springdoc reads the forwarded headers itself, which is
-        # why /v3/api-docs already said https before this setting existed. ForwardedHeadersTest pins
-        # the behaviour above against a real Tomcat, and that this file asks for it.
-        strategy: web-server
+        # why /v3/api-docs says https whatever this is set to.
+        strategy: none
 
 helpdesk:
   mail:

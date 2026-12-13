@@ -100,9 +100,9 @@ Template:
 
 ## D14: A small in-memory login rate limiter (2026-12-01, task H-006)
 - Context: without a limit, an attacker can guess passwords as fast as BCrypt allows.
-- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()` - which behind the deployment's proxy is filled in from `X-Forwarded-For` by the server, read from the right so a client cannot choose its own (D76).
+- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()`, which behind a reverse proxy is the proxy rather than the visitor. On the deployment it could not be made to resolve to the visitor at all, so the limit counts nothing useful there - measured, and written up with what would have to change, in D76.
 - Why: about 60 lines that I can test completely with a movable clock, against a dependency (Bucket4j) for one counter. Keying on address and email together means people behind one shared address (a college network) don't lock each other out, and one attacker can't lock a real user out from elsewhere. Memory stays bounded: only pairs seen in the last minute are kept, and creating a new pair costs one BCrypt check, which caps how fast pairs can grow.
-- Trade-offs / alternatives: the state is per instance and lost on restart, fine for one instance; several instances would need a shared store such as Redis. An attacker with many addresses can still try one account slowly from each; a per-account limit would cover that, at the cost of letting attackers lock accounts. Behind a reverse proxy `getRemoteAddr()` is the proxy's address, so every client would share one counter: the deployment task must configure forwarded headers (`server.forward-headers-strategy`) and trust only the proxy.
+- Trade-offs / alternatives: the state is per instance and lost on restart, fine for one instance; several instances would need a shared store such as Redis. An attacker with many addresses can still try one account slowly from each; a per-account limit would cover that, at the cost of letting attackers lock accounts. Behind a reverse proxy `getRemoteAddr()` is the proxy's address. That turned out to be the optimistic case: on the deployed service the proxy answers from a pool, so instead of one shared counter there was no working counter at all, and the forwarded-header settings could not recover the visitor's address either (D76). A per-account limit would not care about the address, and is the alternative to weigh if that stays true.
 
 ## D15: CSRF protection stays off for the bearer-token API (2026-12-01, task H-006)
 - Context: Spring Security enables CSRF protection by default, which makes every POST without a CSRF token fail.
@@ -963,90 +963,111 @@ Template:
   - An admin-only endpoint (`POST /api/v1/admin/demo/reset`, only in the `demo` profile, asking for a confirmation phrase) is the obvious next step if this ever gets tedious. It is written down for the hardening task rather than built now: it is a destructive endpoint, and a destructive endpoint deserves its own task with its own review.
   - Dropping and recreating the whole database would also work and is worse: it loses the schema as well, so the next start has to migrate from nothing, and a mistyped database name is unrecoverable.
 
-## D76: The client address comes from the proxy's header, read from the right (2026-12-14, task H-020b)
+## D76: The proxy's header cannot be read on this platform, so the login limit does not work there (2026-12-14, task H-020b)
 
 - Context: the login rate limit counts failed attempts per client address and email, and takes that
   address from `getRemoteAddr()`. When I first wrote this decision the service was not deployed yet,
   so it said to change nothing and settle it with the live site in front of me. It is deployed now,
-  and the live site changed the answer rather than just confirming it.
-- What the live site does, measured against the deployed service:
-  - **The rate limit was not working at all.** Twenty failed logins for one email, from one client,
-    one straight after another, returned twenty `401`s and not one `429`. The limiter is the first
-    thing `AuthService.login` does, before the email is even looked up; it is keyed on
-    `(address, email)`; and `AuthApiTest.sixthFailedLoginWithinAMinuteIsRateLimited` proves the sixth
-    attempt is refused when the address holds still. So the address was not holding still: the
-    platform's proxy reaches the container from more than one address, and every attempt opened a
-    counting window of its own.
-  - That is worse than the problem this decision was written about. I had expected one allowance
-    shared by every visitor, which is merely annoying. What was actually running was no limit at
-    all, which means nothing was slowing password guessing down.
-  - The platform **replaces** `X-Forwarded-Proto`: a request sent with `X-Forwarded-Proto: http`
-    still produced `https://` in the `servers` entry of `/v3/api-docs`.
+  and the live site did not confirm the plan - it refused it.
+- **The rate limit does not work on the deployment.** Twenty failed logins for one email, from one
+  client, one straight after another, returned twenty `401`s and not one `429`. The limiter is the
+  first thing `AuthService.login` does, before the email is even looked up; it is keyed on
+  `(address, email)`; and `AuthApiTest.sixthFailedLoginWithinAMinuteIsRateLimited` proves the sixth
+  attempt is refused when the address holds still. So the address is not holding still: the
+  platform's proxy reaches the container from more than one address, and every attempt opens a
+  counting window of its own. That is worse than the problem this decision was written about - I had
+  expected one allowance shared by every visitor, which is merely annoying - and it means nothing is
+  slowing password guessing down on the live site today.
+- What the platform does with each forwarded header, measured by sending one and reading the
+  `servers` entry of `/v3/api-docs` back:
+  - It **replaces** `X-Forwarded-Proto`: a request sent with `X-Forwarded-Proto: http` still came
+    back as `https://`.
   - It **passes `X-Forwarded-Host` and `X-Forwarded-Port` through** from the client untouched: a
     request with `X-Forwarded-Host: forged.example` came back as `https://forged.example`. An RFC
     7239 `Forwarded` header had no effect at all, so either the platform drops it or the library
     ignores it; either way nothing downstream acts on it.
-  - **The one header I could not read is `X-Forwarded-For` itself.** Everything above was measured
-    by sending a header and watching what came back out of `/v3/api-docs`; nothing the application
-    serves reports the value it received, so the contents of this one stay a gap. Reading from the
-    right is only unspoofable if the platform appends its own entry to the right of whatever
-    arrived - and since this platform passes a client's `X-Forwarded-Host` straight through, "a
-    proxy appends" is not a thing to assume here. Two bursts settle it against the running service,
-    and they are now steps 10a and 10b of the smoke test: six logins with no header at all, where a
-    `429` on the sixth proves the application sees a steady address; then six with a different
-    forged address each, where a `429` proves the forged entries are skipped. Six `401`s on the
-    second burst would mean every forgery gets an allowance of its own, and then the strategy has
-    to go back to `none`.
   - `/v3/api-docs` already said `https://` before any of this was configured, because springdoc
     reads the forwarded headers itself instead of relying on the server. So that check never tested
-    this setting, and `docs/DEPLOYMENT.md` claimed it did. Both are corrected.
-- Decision: `server.request.header.forwarded.strategy: web-server` in `application-prod.yml`, and
-  nothing else.
-- Why `web-server` and not `framework`:
-  - Tomcat's `RemoteIpValve` reads `X-Forwarded-For` from the **right** and skips the ranges it
-    knows are internal. Spring Boot 4.2's default list is `10.0.0.0/8`, `192.168.0.0/16`,
-    `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`, `127.0.0.0/8` and
-    `fe80::/10` - read out of the `spring-boot-tomcat-4.2.0` jar's own configuration metadata, not
-    from memory. So the last address a proxy appended is the one that counts.
-  - A proxy appends to the right of whatever arrived, so anything a client writes into the header
-    itself stays to the left of the proxy's entry and is skipped. `framework` reads the **first**
-    entry instead, which is exactly what the client sent: it would let anyone choose their own
-    rate-limit bucket, or somebody else's. Trusting the header wrongly is worse than not trusting
-    it, which is why the first version of this decision refused to guess.
-  - The third option the earlier version floated - trust `X-Forwarded-Proto` for the scheme and
-    ignore `X-Forwarded-For` - is now ruled out. It was written for the case where the limit merely
-    had a shared allowance. With no working limit at all it fixes nothing worth having.
+    this setting, although `docs/DEPLOYMENT.md` claimed it did. That is corrected - and it is how a
+    dead rate limit passed a smoke test.
+- **`web-server` was deployed and measured, and it changes nothing.** Three bursts of six failed
+  logins against the running service with the strategy live, each burst on an address no account
+  uses:
+
+  | burst | what it sent | result |
+  |---|---|---|
+  | no header | six logins, no `X-Forwarded-For` | six `401`s |
+  | varying forgery | a different `X-Forwarded-For` each time | six `401`s |
+  | fixed forgery | the same `X-Forwarded-For` six times | six `401`s |
+
+  The third burst is the one that settles it. Had the valve been running it would have read that
+  header, every attempt would have landed in one bucket, and the sixth would have been refused. It
+  was not. `RemoteIpValve` only rewrites the address when the **immediate peer** matches
+  `server.tomcat.remoteip.internal-proxies`, whose default is the private ranges (`10.0.0.0/8`,
+  `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`,
+  `127.0.0.0/8`, `fe80::/10` - read out of the `spring-boot-tomcat-4.2.0` jar's own metadata). The
+  valve never ran, so this platform's proxy reaches the container from an address outside all of
+  them. The previous version of this decision listed exactly that as the thing which would make the
+  valve "go inert, silently"; it turns out not to be a future risk but the state from the start.
+- Decision: `server.request.header.forwarded.strategy: none` in `application-prod.yml` - Spring
+  Boot's own default, written out explicitly with the reasoning beside it, because the obvious change
+  is wrong here and the next person deserves to know why before trying it.
+- What is NOT established, and matters:
+  - Whether the platform sends `X-Forwarded-For` at all. Nothing the application serves reports a
+    header it received, and the valve never ran, so its contents were never observed. "No header" and
+    "a header nobody is allowed to read" look identical from outside.
+  - The platform documents none of this. Its docs do not mention `X-Forwarded-For`,
+    `CF-Connecting-IP`, `True-Client-IP`, any recommended header for the client address, or the range
+    its proxy connects from; the only related sentence is that its load balancer terminates SSL and
+    forwards over HTTP. One documented detail points the same way as the measurement: the platform
+    sets Gunicorn's `FORWARDED_ALLOW_IPS` to `*` for Python services, where Gunicorn's own default is
+    `127.0.0.1`. That override is only needed when the peer is not a predictable address.
+  - Its responses carry `Server: cloudflare` and `CF-RAY`, so there is a CDN in front, which may mean
+    `CF-Connecting-IP` is present and is the header to read. Unverified.
+- Why not fix it now:
+  - Making the valve fire means widening `internal-proxies`, which tells Tomcat to believe
+    `X-Forwarded-For` from **any** peer. That is safe only if nothing except the platform's edge can
+    open a connection to this container, and that is not established. Believing a forged header is
+    worse than reading the wrong address: it would let anyone pick their own allowance, or push
+    somebody else into a locked one.
+  - `framework` is worse again: `ForwardedHeaderFilter` has no peer check at all and reads the
+    **first** entry, which is exactly what the client sent.
+  - So the fix is a task with evidence behind it - find out what actually arrives, by logging the
+    headers of one request on the deployment and reading it back - and not a line of configuration
+    added on a hunch. Carried to H-021.
   - `server.forward-headers-strategy` is deprecated in favour of
     `server.request.header.forwarded.strategy`; both names and the replacement are in the
     `spring-boot-web-server-4.2.0` jar's metadata, which is where I checked rather than trusting the
     older spelling.
 - How it is tested: `ForwardedHeadersTest` starts a real Tomcat, because the valve is part of the
-  server and MockMvc does not run it. It reads the resolved address back **through the rate limiter
-  itself**, which is the only thing the API exposes it through: requests that share an allowance
-  were seen as one client, and requests that do not were seen as different ones. It pins four
-  things - an entry the client forged in front of the proxy's is ignored, a private hop appended
-  behind the client's address is skipped, two visitors behind the proxy get separate allowances, and
-  this profile is the one that asks for the strategy.
+  server and MockMvc does not run it, and reads the resolved address back **through the rate limiter
+  itself** - the only thing the API exposes it through. Three tests run with `web-server` set and the
+  peer on loopback, which Tomcat trusts, so the valve does run: an entry the client forged in front
+  of the proxy's is ignored, a private hop appended behind the client's address is skipped, and two
+  visitors behind the proxy get separate allowances. They are kept deliberately even though the
+  deployment uses `none`: they are the control that makes the live result a statement about the
+  platform rather than a guess, because they show the mechanism works when the peer is trusted. What
+  failed on the deployment is the trust check, not the reading of the header. A fourth test pins that
+  the production profile asks for `none`.
 - Trade-offs / alternatives:
-  - `web-server` hands the client's `X-Forwarded-Host` and `X-Forwarded-Port` to the request object
-    as well, not only to springdoc: Spring Boot's Tomcat customizer sets the valve's host and port
-    headers too. Nothing in the application builds a URL out of the request today - there is no
-    `getServerName`, `getServerPort`, `getRequestURL` or `UriComponentsBuilder` anywhere under
-    `backend/src/main/java` - so this costs nothing now, and has to be looked at again the first
-    time something does.
+  - **The login rate limit protects nothing on the live site, and that is the honest state.** It
+    works locally and in the tests, and it will work the moment the address can be resolved. In the
+    meantime BCrypt's own cost is the only thing making guessing slow, and the unknown-email path
+    pays that same cost so attempts cannot be told apart by timing. `docs/DEPLOYMENT.md` lists this
+    under known limits rather than leaving a reader to assume the limit is live.
+  - A per-account limit instead of per-address would work regardless of the address, and was
+    rejected in D14 because it lets an attacker lock somebody out of their own account. That
+    trade-off is unchanged, but it is now the obvious alternative if the header turns out to be
+    unreadable, so H-021 should weigh it rather than only chasing the header.
+  - Keeping the three bursts in part D of `docs/DEPLOYMENT.md` is a check in reverse: six `401`s is
+    the expected result, and a `429` would mean the platform changed underneath this decision and it
+    should be revisited.
   - `X-Forwarded-Host` stays spoofable, so `/v3/api-docs` will keep echoing a forged host back to
-    whoever forged it. It is cosmetic: it only changes that caller's own response, and nothing
-    derives a link from it, because emails use `APP_BASE_URL`. Pinning the host would mean another
-    setting per environment for no gain today; `docs/DEPLOYMENT.md` lists it under known limits.
+    whoever forged it. It is cosmetic: it only changes that caller's own response, nothing derives a
+    link from it, and emails use `APP_BASE_URL`. With `none` the forged host does not reach the
+    request object at all, only springdoc's view of it.
   - `server.tomcat.servlet.redirect-context-root` is deliberately left alone. Spring Boot's own note
     only calls for it when relative redirects are switched off, and this application serves from
     context path `/`, so there is no context-root redirect for a wrong scheme to appear on.
-  - The valve only acts when the **immediate peer** matches the internal ranges above. If this
-    platform ever reaches the container from a public address the valve goes inert and the limit
-    goes back to being useless, silently. That is why the check after the deploy is behavioural -
-    repeat the burst and see whether the sixth attempt is refused - and not a reading of the
-    configuration.
   - The limit is still per instance and in memory (D14), so a second instance would double it. That
     is written down in `docs/ARCHITECTURE.md` and is a problem for the day there is a second one.
-  - The warning logged once per blocked window carries the address, which is now the visitor's
-    rather than the proxy's. It is one line per window and no email, which is the balance D14 struck.

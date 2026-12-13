@@ -35,6 +35,8 @@ COPY src/ src/
 #    so running them again here would only make every deploy twice as slow;
 #  - the integration tests start PostgreSQL with Testcontainers, which would need
 #    a Docker daemon inside the Docker build.
+# -DskipTests, not -Dmaven.test.skip: the test sources are still compiled, so a test that no
+# longer matches the code fails the image build too. Running them is CI's job (see above).
 RUN ./mvnw -B -ntp -DskipTests package
 
 # Split the one fat jar into the four layers Spring Boot prepares for containers
@@ -66,8 +68,9 @@ WORKDIR /app
 
 # One COPY per layer, in the order "changes least" to "changes most": a new build
 # of unchanged dependencies reuses the first three layers and writes only the last.
-# The files stay owned by root and are only readable by the app user, so the
-# running application cannot overwrite its own code.
+# The files stay owned by root and readable by everyone, which is what matters here:
+# the application can read its code and cannot write it, so nothing that gets in
+# through the application can leave code behind for the next restart to run.
 COPY --from=build /build/extracted/dependencies/ ./
 COPY --from=build /build/extracted/spring-boot-loader/ ./
 COPY --from=build /build/extracted/snapshot-dependencies/ ./

@@ -12,14 +12,25 @@
 # Everything Maven produces locally, including the jar and the test reports.
 target/
 
-# Secrets and local settings. The container gets its settings as environment
-# variables; no .env file is ever copied into an image.
+# Secrets and local settings. The container gets its settings as environment variables;
+# no .env file and no key is ever copied into an image.
+#
+# Both forms of every pattern on purpose: unlike .gitignore, a .dockerignore pattern is matched
+# against the whole path from the context root, so `*.key` matches ./server.key and NOT
+# ./src/main/resources/server.key. Without the `**/` form a key dropped under src/ would be
+# copied by `COPY src/ src/` and, under src/main/resources/, packaged into the jar.
 .env
 .env.*
+**/.env
+**/.env.*
 *.pem
+**/*.pem
 *.key
+**/*.key
 *.p12
+**/*.p12
 *.jks
+**/*.jks
 
 # Version control and CI metadata.
 .git/
@@ -29,6 +40,7 @@ target/
 
 # Other parts of the repository, if the context is ever the repository root.
 node_modules/
+**/node_modules/
 dist/
 .venv/
 __pycache__/

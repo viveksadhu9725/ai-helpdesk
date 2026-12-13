@@ -53,8 +53,10 @@ services:
     # normal rather than a problem (docs/DEPLOYMENT.md, part C).
     healthCheckPath: /actuator/health
     # On a stop signal the application finishes the requests it is holding, for up to 25 seconds.
-    # Render's own default is 30; 40 leaves it room instead of killing it mid-request.
-    maxShutdownDelaySeconds: 40
+    # I would rather give it 40 to be sure, but the free instance type does not accept a stop
+    # grace period at all: the blueprint is rejected at validation if this file asks for one, so
+    # the platform's own default has to do. Nothing here holds a request for long, so the demo
+    # loses nothing by it. The setting belongs back here on the first paid instance.
 
     envVars:
       # --- what this deployment is -------------------------------------------------------------

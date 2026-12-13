@@ -533,7 +533,7 @@ docker build -t helpdesk-backend ./backend
 | Needs | a PostgreSQL 17 database that allows the `vector` and `pg_trgm` extensions |
 | Writes | nothing to disk except temporary files in `/tmp`; logs go to standard output |
 | Health | `GET /actuator/health` returns `{"status":"UP"}` when the app and its database are both fine. The image checks this itself every 15 seconds |
-| Stopping | on `SIGTERM` it stops taking requests and finishes the ones it has, for up to 25 seconds. Give the platform a stop grace period of **40 seconds** (`render.yaml` sets it) |
+| Stopping | on `SIGTERM` it stops taking requests and finishes the ones it has, for up to 25 seconds. A stop grace period of **40 seconds** suits it, but the free instance type refuses the setting, so the platform's default applies there |
 | Memory | fits 512 MB. The JVM reads the container's limit and takes 60 % of it as its heap |
 | Database schema | Flyway migrates it on startup, inside the app. There is no separate migration step |
 | Secrets in the image | none. Everything comes from the environment at startup |

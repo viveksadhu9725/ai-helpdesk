@@ -50,6 +50,36 @@ The first command creates the key that signs the access tokens; there is no defa
 
 For your own setup with a `.env` file, see the [development guide](docs/DEVELOPMENT.md).
 
+### Or with Docker only, no Java installed
+
+The backend also runs as a container, so one command brings up the database, the mail server and the API. Nothing but Docker is needed.
+
+**PowerShell**
+
+```powershell
+Copy-Item .env.example .env
+$b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $env:JWT_SECRET = [Convert]::ToBase64String($b)
+$env:BACKEND_PROFILES = "prod,demo"; $env:DEMO_AGENT_PASSWORD = "Demo-agent-2026"; $env:DEMO_CUSTOMER_PASSWORD = "Demo-customer-2026"
+$env:DEMO_ADMIN_PASSWORD = "demo-admin-9" + [guid]::NewGuid().ToString("N").Substring(0, 12)
+docker compose --profile full up --build
+```
+
+**bash**
+
+```bash
+cp .env.example .env
+export JWT_SECRET=$(openssl rand -base64 64 | tr -d '\r\n')
+export BACKEND_PROFILES="prod,demo" DEMO_AGENT_PASSWORD="Demo-agent-2026" DEMO_CUSTOMER_PASSWORD="Demo-customer-2026"
+export DEMO_ADMIN_PASSWORD="demo-admin-9$(openssl rand -hex 8)"
+docker compose --profile full up --build
+```
+
+The first build takes a few minutes. When the log says `Created the demo data`, open http://localhost:8080/swagger-ui.html and sign in as the customer or the agent below. `Ctrl+C` stops it; `docker compose down -v` removes everything, data included.
+
+The demo admin gets a random password here, because it is not needed for the tour and a password printed in a README is a password everybody knows. To get an admin account of your own, add `ADMIN_EMAIL` and an `ADMIN_PASSWORD` you choose: see the [deployment guide](docs/DEPLOYMENT.md#environment-variables).
+
+The image is built from [`backend/Dockerfile`](backend/Dockerfile): a Java 21 runtime pinned to its digest, the application in four cached layers, and a user that is not root. Plain `docker compose up -d` still starts only the database and the mail server, which is what the Maven wrapper above expects.
+
 ## Try the demo data
 
 The `demo` profile fills an empty database with two months in the life of the fictional *Northbridge Coaching Institute*: 15 customers, 3 agents and 84 tickets, from a missing fee receipt to a stuck lift.
@@ -127,7 +157,8 @@ The details are in the [milestones](https://github.com/viveksadhu9725/ai-helpdes
 |---|---|
 | [Architecture](docs/ARCHITECTURE.md) | diagrams, a request from start to end, data model, known limits |
 | [API](docs/API.md) | every endpoint with roles, rules and errors, and a walkthrough |
-| [Development guide](docs/DEVELOPMENT.md) | setup on Windows, settings, demo data, tests, common problems |
+| [Development guide](docs/DEVELOPMENT.md) | setup on Windows, settings, demo data, Docker, tests, common problems |
+| [Deployment guide](docs/DEPLOYMENT.md) | the container image, every environment variable, smoke test, upgrades |
 | [Decisions](docs/DECISIONS.md) | why things are the way they are, with the alternatives |
 | [Changelog](CHANGELOG.md) | what changed |
 

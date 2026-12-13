@@ -64,7 +64,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `docs/ARCHITECTURE.md` with diagrams of the system, a request and the data model, and a walkthrough in `docs/API.md`.
 - The database refuses a ticket that was answered, resolved or closed before it was created.
 
+- The backend runs as a container: `backend/Dockerfile` builds it in two stages and ships it on a pinned Java 21 runtime, as a user that is not root, with a health check on `/actuator/health`. The application is split into four image layers, so a code change rewrites less than half a megabyte.
+- `docker compose --profile full up --build` starts the database, the mail server and the backend container together, with or without demo data. Plain `docker compose up -d` is unchanged and still starts only the database and the mail server.
+- The backend refuses to start when a required setting is missing and names all of them at once (`JWT_SECRET` always, `DB_URL`, `DB_USERNAME` and `DB_PASSWORD` in the `prod` profile), as a short note instead of a stack trace. No value is ever logged.
+- `prod` profile settings for a container: a small, configurable connection pool (`DB_POOL_SIZE`), no SQL and no colour codes in the log, and logs to standard output only.
+- A mail provider that needs a login can be configured with `MAIL_USERNAME`, `MAIL_PASSWORD`, `MAIL_AUTH` and `MAIL_STARTTLS`.
+- `docs/DEPLOYMENT.md`: the container image, every environment variable with which are required and which are secret, a first deployment step by step, a smoke test and how to upgrade.
+- CI builds the container image on every backend change, publishes nothing, and fails if the image would run as root.
+
 ### Changed
+- Stopping the backend is now written down as a graceful shutdown with a 25-second limit, and the container is given 40 seconds before Docker would kill it, so the last emails of a request still go out.
 - In the OpenAPI document, comments have the tag `Comments` and the history of a ticket belongs to `Tickets`. Errors are described with their `code` and `errors`, and optional filters are no longer filled in when you try a request.
 - JSON numbers and booleans must be real ones: text such as `"3"`, `"true"` or `""` in their place is a `400` instead of being converted or read as `null`.
 - A badly encoded query string (for example `?q=100%`) now returns `400 VALIDATION_FAILED` instead of `500`.

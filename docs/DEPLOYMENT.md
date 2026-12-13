@@ -184,29 +184,36 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
 
 ## Part C — The first deploy
 
-**Expect the better part of a quarter of an hour, and do not touch anything.** Two parts:
+**Expect a few minutes, and do not touch anything.** Two parts:
 
-- **The build.** Render builds the image on its own machine, so I cannot give you its time; on
-  mine a build from nothing takes about three minutes and one after a code-only change under a
-  minute. Reckon with several minutes the first time.
-- **The start.** I measured this on a container held to exactly this plan's limits
-  (`--cpus 0.1 --memory 512m`), running the image exactly as it ships: **about four minutes**
-  before `/actuator/health` answers `UP` the first time (247 s measured), and **about three and a
-  quarter minutes** on a restart once the database is already set up (198 s). It used 280 MB of
-  its 512 MB.
+- **The build.** Render builds the image on its own machines. The first deploy of this service -
+  build and start together, until the service was live and answering - took **3 minutes 3 seconds**
+  by Render's own clock. On my machine a build from nothing takes about three minutes and one after
+  a code-only change under a minute.
+- **The start.** On the live service, waking from sleep takes about **a minute and a half**: the
+  first request after 18 minutes of idle got its answer in **87.5 s**, and that figure covers both
+  halves of the wait, the platform restoring the stopped instance and the application starting on
+  top of it.
 
-  It is not the database work that costs it. Of that first four minutes, the fifteen migrations
-  took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21, and
-  hashing the first admin's password took 12. A restart skips the last two entirely, and that buys
-  less than it sounds: the three restarts I timed came out at 198, 221 and 237 seconds against
-  the 247 of a first start, so 10 to 50 seconds - about the 33 seconds of work they skip, and
-  well inside how much two identical runs differ anyway. On a tenth of a CPU the cost is the application's own
-  start: a full minute before it so much as opens a database connection, then nearly two minutes
-  of Hibernate, security and API docs before Tomcat begins listening.
+  The same image, in a container held to this plan's limits on my machine
+  (`--cpus 0.1 --memory 512m`), takes much longer: 247 s on a first start against an empty database
+  and 198 s on a restart, using 280 MB of its 512 MB. Those numbers are a **floor on how slow a
+  start can be**, not a prediction of this one - Docker's `--cpus 0.1` is a hard ceiling and this
+  platform's tenth of a CPU is burstier, by a factor of about 2.5. They are still the numbers the
+  JVM tuning was chosen on, because there one thing changes at a time.
 
-So later deploys are quicker in the build, and only a little quicker in the start. Four minutes
-is itself the result of tuning: before I stopped the JVM's optimising compiler from competing with
-the startup for the same tenth of a CPU, the same first deploy took 442 s - over seven minutes.
+  Either way it is not the database work that costs it. Of that local first start, the fifteen
+  migrations took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21,
+  and hashing the first admin's password took 12. A restart skips the last two entirely, and that
+  buys less than it sounds: the three restarts I timed came out at 198, 221 and 237 seconds against
+  the 247 of a first start, so 10 to 50 seconds - about the 33 seconds of work they skip, and well
+  inside how much two identical runs differ anyway. The cost is the application's own start: a full
+  minute before it so much as opens a database connection, then nearly two minutes of Hibernate,
+  security and API docs before Tomcat begins listening.
+
+So later deploys are quicker in the build, and much the same in the start. The start is itself the
+result of tuning: before I stopped the JVM's optimising compiler from competing with the startup for
+the same tenth of a CPU, that local first start took 442 s instead of 247.
 
 Watch the **Logs** page of the service. These are the lines of a healthy first start, in the order
 they really come out:
@@ -279,10 +286,14 @@ service page; everything below calls it `$base`.
 
 ### In a browser
 
-1. `<address>/actuator/health` → `{"status":"UP"}`. If this is the first request in a while, be
-   patient and read the note below: the instance was asleep and it does not come back in a
-   second. Leave the tab loading rather than reloading it.
-2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock.
+1. `<address>/actuator/health` → `{"groups":["liveness","readiness"],"status":"UP"}`. If this is
+   the first request in a while, be patient: the instance was asleep, and coming back took **87.5 s**
+   when I timed it. Leave the tab loading rather than reloading it — a reload does not make it
+   quicker and only makes it look broken.
+2. `<address>/swagger-ui.html` → the API docs load, over **https**, with the padlock. The very
+   first `/v3/api-docs` after a start takes about **13 s** while springdoc builds the document;
+   every call after that is under half a second. So a visitor who opens Swagger UI as the first
+   thing after a quiet spell pays the wake *and* that, one after the other.
 3. In Swagger UI, open **POST /api/v1/auth/login** → **Try it out** and sign in as the demo
    customer `aarav.mehta@northbridge.example` with `DEMO_CUSTOMER_PASSWORD`. You should get an
    `accessToken` back, not a 401. (Every demo address ends in `.example`, a domain nobody can
@@ -422,7 +433,7 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Render's own documentation says bringing the instance back takes about a minute - but the application then has to start on top of that, and a container held to this plan's tenth of a CPU took **three and a quarter to four minutes** to answer `UP` in my own measurements. Expect the first visit after a quiet spell to be slow, not instant. There is no way around it on this plan other than paying |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service: **87.5 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation says the instance alone takes about a minute, so the application's own start is the smaller half of it here. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
 | **The database sleeps too** | after about 5 minutes with no query. It wakes in well under a second, and the application is built for it: it keeps no connection open while nothing is happening, so the first request afterwards opens a fresh one instead of using a dead one |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |

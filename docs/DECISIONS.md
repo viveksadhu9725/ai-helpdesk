@@ -748,7 +748,7 @@ Template:
 - Decision:
   - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them, and it refuses the admin's default, because that one is in the public repository.
   - All three and `ADMIN_PASSWORD` must be different.
-  - Only the customer and agent passwords are meant to be published.
+  - Only the customer and agent passwords are meant to be published. Since H-020b the README publishes them next to the live address, which is what "meant to be published" was always for. Two consequences are accepted on purpose: they are now in the repository's history, so rotating one leaves the old value readable in an old commit - harmless, because it was public the whole time - and rotating one means changing it on the service *and* in the README, or the demo stops letting visitors in. `render.yaml` still asks for all four rather than writing any of them down, so there is one rule there instead of two.
   - The addresses end with `.example`, which nobody can register, so no email can reach a stranger.
 - Why: visitors should click around without signing up, but an admin can disable accounts and change settings for everybody. If one password were used twice, publishing it for agents would give away the admin as well.
 - Trade-offs / alternatives:

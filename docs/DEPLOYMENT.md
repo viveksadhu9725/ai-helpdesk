@@ -288,8 +288,10 @@ service page; everything below calls it `$base`.
    `accessToken` back, not a 401. (Every demo address ends in `.example`, a domain nobody can
    own, so no email can ever reach a real person.)
 4. Check the address that Swagger UI itself calls: `<address>/v3/api-docs` and look at its
-   `servers` entry. It must say `https://`. If it says `http://`, Swagger UI's "Try it out" is
-   calling the wrong scheme — see [Known limits](#known-limits-and-what-to-do-about-them).
+   `servers` entry. It says `https://` — and it said so even before the forwarded-header setting
+   existed, because springdoc reads those headers itself rather than through the server. So this
+   step tells you the docs are usable; it is **not** a test of the proxy settings. The rate-limit
+   check below is.
 
 ### In PowerShell
 
@@ -337,9 +339,21 @@ Invoke-RestMethod "$base/api/v1/tickets/$($ticket.id)" -Headers $auth | Select-O
 $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
 $web.Cookies.GetAllCookies() | Where-Object Name -eq "refreshToken" | Select-Object Name, Secure, HttpOnly, Path
+
+# 10. Is the login rate limit actually limiting?  -> five 401s, then 429
+# This is the one step that tests the proxy settings: the limit counts per client address, so if
+# the application cannot see the real one, the sixth attempt is a 401 like the rest. The address
+# below belongs to no account, so only the password can fail and no real account is ever locked;
+# the one-minute window clears by itself.
+$probe = @{ email = "rate-check@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
+foreach ($i in 1..6) {
+    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe).StatusCode }
+    catch { $code = $_.Exception.Response.StatusCode.value__ }
+    "attempt $i -> $code"
+}
 ```
 
-A deployment counts as good when all nine pass. Then sign in as the demo **agent**
+A deployment counts as good when all ten pass. Then sign in as the demo **agent**
 `kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) in a browser and answer the ticket
 from step 8, and check that the customer's `GET /api/v1/notifications` has a new unread entry.
 That is the part that has to keep working with email switched off.
@@ -434,20 +448,32 @@ Two ways, and only the first is a setting:
 
 ## Known limits, and what to do about them
 
-Two things are known rather than guessed, and both need the live site to settle:
+Two of these were open questions until the service was live. The live site settled both.
 
-- **The client address behind the platform's proxy.** The login rate limit counts attempts per
-  address, and behind a proxy the application sees the proxy, not the visitor — so every visitor
-  shares one allowance. Trusting `X-Forwarded-For` would fix that, and would also let anyone set
-  their own address by hand unless it is read from the right end of the list. Which end is right
-  depends on what the platform puts there, which I can only see on the live site, so it stays as
-  it is until then. Until it is settled, a burst of failed logins from one visitor can use up the
-  shared allowance; it recovers by itself.
-- **The `servers` entry in `/v3/api-docs`.** Same cause (the application sees `http` behind the
-  proxy). If step 4 of the smoke test shows `http://`, the fix is to pin the address instead of
-  letting it be guessed from the request.
+- **The client address behind the platform's proxy — fixed, and it was worse than expected.** The
+  login rate limit counts attempts per address and email. Behind the proxy the application saw the
+  proxy rather than the visitor, which would have meant one allowance shared by everyone. What the
+  live site actually showed was worse: the proxy reaches the container from more than one address,
+  so **twenty failed logins for one email produced no `429` at all** and the limit was doing
+  nothing. The `prod` profile now sets `server.request.header.forwarded.strategy: web-server`, so
+  the server reads `X-Forwarded-For` from the right and skips the ranges it knows are internal: the
+  last address a proxy appended decides, and an entry a client wrote into the header itself is
+  ignored. The burst check in [Part D](#part-d--smoke-test-after-a-deploy) proves it on a running
+  service, and [DECISIONS D76](DECISIONS.md) has the evidence and the reasoning.
 
-Both are written up as [DECISIONS D76](DECISIONS.md), with the request that settles them.
+- **The `servers` entry in `/v3/api-docs` — never actually broken.** Earlier versions of this guide
+  warned it might say `http://` behind the proxy. It does not and never did: springdoc builds that
+  URL from the forwarded headers itself, independently of the server's own forwarded-header
+  support. The platform also replaces `X-Forwarded-Proto` with its own value, so a client cannot
+  talk it into `http://` either.
+
+One limit is real and left alone on purpose:
+
+- **`X-Forwarded-Host` is passed through from the client.** The platform does not strip it, so a
+  request sent with `X-Forwarded-Host: forged.example` gets `https://forged.example` back in the
+  `servers` entry of its own `/v3/api-docs` response. It is cosmetic: it changes only that caller's
+  own response, and nothing in the application builds a link from it — emails use `APP_BASE_URL`.
+  Pinning the address would mean one more setting per environment for no gain today.
 
 ---
 

@@ -58,6 +58,27 @@ spring:
       # characters like [32m instead of colours.
       enabled: never
 
+server:
+  request:
+    header:
+      forwarded:
+        # Behind the platform's proxy a request does not arrive from the visitor, it arrives from
+        # the proxy - and this platform answers from a pool of addresses. On the live site twenty
+        # failed logins for one email from one client produced not a single 429, because each one
+        # landed in a rate-limit bucket of its own. The limit was not slowing anything down at all.
+        #
+        # web-server hands the job to Tomcat's RemoteIpValve, which reads X-Forwarded-For from the
+        # RIGHT and skips the ranges it knows are internal (10/8, 192.168/16, 172.16/12, 100.64/10,
+        # 127/8, 169.254/16 and the IPv6 equivalents). So the last address a proxy appended decides,
+        # and anything the client wrote into the header itself stays to the left of it and is
+        # ignored. The `framework` strategy reads the FIRST entry instead, which is exactly what the
+        # client sent, so it would let anybody pick their own bucket - or somebody else's.
+        #
+        # Nothing here depends on the scheme: springdoc reads the forwarded headers itself, which is
+        # why /v3/api-docs already said https before this setting existed. ForwardedHeadersTest pins
+        # the behaviour above against a real Tomcat, and that this file asks for it.
+        strategy: web-server
+
 helpdesk:
   mail:
     # Off, and here that is a decision and not just a default. Free hosting plans block

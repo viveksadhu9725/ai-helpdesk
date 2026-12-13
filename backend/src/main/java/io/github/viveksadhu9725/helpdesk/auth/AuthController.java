@@ -97,8 +97,10 @@ public class AuthController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request,
 			HttpServletRequest httpRequest) {
-		// The direct peer address. Behind a reverse proxy this needs forwarded-header support
-		// configured at deploy time, or every client would share the proxy's address.
+		// The visitor's address, not the proxy's: behind a reverse proxy the prod profile turns on
+		// forwarded-header support, so the server has already taken it from X-Forwarded-For, read
+		// from the right so a client cannot choose its own (application-prod.yml,
+		// ForwardedHeadersTest). Without that support this is the peer, which is the proxy.
 		return withRefreshCookie(ResponseEntity.ok(), authService.login(request, httpRequest.getRemoteAddr()));
 	}
 

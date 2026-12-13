@@ -74,6 +74,11 @@ server:
         # ignored. The `framework` strategy reads the FIRST entry instead, which is exactly what the
         # client sent, so it would let anybody pick their own bucket - or somebody else's.
         #
+        # That last part rests on the platform appending its own entry to the right of whatever
+        # arrived. This one passes a client's X-Forwarded-Host straight through, so it is not a
+        # thing to assume: the forged-header burst in docs/DEPLOYMENT.md, part D step 10b, checks it
+        # against the running service, and D76 carries the answer.
+        #
         # Nothing here depends on the scheme: springdoc reads the forwarded headers itself, which is
         # why /v3/api-docs already said https before this setting existed. ForwardedHeadersTest pins
         # the behaviour above against a real Tomcat, and that this file asks for it.

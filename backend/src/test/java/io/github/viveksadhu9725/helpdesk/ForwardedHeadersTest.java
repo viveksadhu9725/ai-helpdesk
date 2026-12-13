@@ -114,7 +114,11 @@ class ForwardedHeadersTest {
 
 	private static String productionSetting(String key) throws IOException {
 		StandardEnvironment environment = new StandardEnvironment();
+		// Both of the real environment's sources come out, and they have to: either a -D on the test
+		// run or a variable spelled SERVER_REQUEST_HEADER_FORWARDED_STRATEGY would be read before the
+		// file and the test would be asserting the machine it runs on instead of application-prod.yml.
 		environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+		environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
 		new YamlPropertySourceLoader().load("application-prod.yml", new ClassPathResource("application-prod.yml"))
 			.forEach(environment.getPropertySources()::addLast);
 		return environment.getProperty(key);

@@ -198,9 +198,12 @@ has a sensible default; the full list is in the [appendix](#appendix-every-setti
   The same image, in a container held to this plan's limits on my machine
   (`--cpus 0.1 --memory 512m`), takes much longer: 247 s on a first start against an empty database
   and 198 s on a restart, using 280 MB of its 512 MB. Those numbers are a **floor on how slow a
-  start can be**, not a prediction of this one - Docker's `--cpus 0.1` is a hard ceiling and this
-  platform's tenth of a CPU is burstier, by a factor of about 2.5. They are still the numbers the
-  JVM tuning was chosen on, because there one thing changes at a time.
+  start can be**, not a prediction of this one: Docker's `--cpus 0.1` is a hard ceiling and this
+  platform's tenth of a CPU is burstier. By **at least two and a half times** - and the true figure
+  is larger, because the 87.5 s also pays for restoring the instance, which the application's own
+  start does not. I did not measure where the line between the two falls, so that is as far as
+  these numbers go. They are still the ones the JVM tuning was chosen on, because there one thing
+  changes at a time.
 
   Either way it is not the database work that costs it. Of that local first start, the fifteen
   migrations took 12 seconds - under 2 of them actually running SQL - writing the demo data took 21,
@@ -353,27 +356,45 @@ $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
 $web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select-Object Name, Secure, HttpOnly, Path, Expires
 
-# 10. Is the login rate limit actually limiting?  -> five 401s, then 429
-# This is the one step that tests the proxy settings: the limit counts per client address, so if
-# the application cannot see the real one, the sixth attempt is a 401 like the rest. The address
-# below belongs to no account, so only the password can fail and no real account is ever locked;
-# the one-minute window clears by itself.
+# 10a. Is the login rate limit actually limiting?  -> five 401s, then 429
+# This and 10b are the only steps that test the proxy settings: the limit counts per client
+# address, so if the application cannot see a steady one, the sixth attempt is a 401 like the rest.
+# Both addresses below belong to no account, so only the password can fail and no real account is
+# ever locked; the one-minute window clears by itself.
 $probe = @{ email = "rate-check@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
 foreach ($i in 1..6) {
     try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe).StatusCode }
     catch { $code = $_.Exception.Response.StatusCode.value__ }
     "attempt $i -> $code"
 }
+
+# 10b. Can a visitor pick their own allowance by sending the header?  -> five 401s, then 429 again
+# Six attempts, each claiming a different address. 10a passing only proves the platform puts
+# SOMETHING in X-Forwarded-For; it does not prove the entry a client sends is ignored. The server
+# reads the header from the right, so these forged entries are only harmless if the platform
+# appends its own to the right of whatever arrived. If it does, all six land in one bucket and the
+# sixth is refused. Six 401s instead means each forgery got an allowance of its own - the limit can
+# then be stepped around one address at a time, and the strategy has to go back to `none`.
+$probe2 = @{ email = "rate-check-2@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
+foreach ($i in 1..6) {
+    $forged = @{ "X-Forwarded-For" = "203.0.113.$i" }
+    try   { $code = (Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $probe2 -Headers $forged).StatusCode }
+    catch { $code = $_.Exception.Response.StatusCode.value__ }
+    "forged $i -> $code"
+}
 ```
 
-A deployment counts as good when all ten pass. Then sign in as the demo **agent**
+A deployment counts as good when all eleven pass. Then sign in as the demo **agent**
 `kavita.iyer@northbridge.example` (with `DEMO_AGENT_PASSWORD`) and check three things an agent can
 see and a customer cannot:
 
-- `GET /api/v1/tickets` → **84** seeded tickets, plus whatever visitors have added since. By status
-  that is 9 open, 11 in progress, 5 waiting on the customer, 7 resolved and 52 closed, and 9 of
-  them unassigned. Those are the numbers the seeder produces, so a different total means either
-  visitors have been busy or the demo was reseeded.
+- `GET /api/v1/tickets` → **84** seeded tickets, plus whatever visitors have added since. Just
+  after a seed the split is 9 open, 11 in progress, 5 waiting on the customer, 7 resolved and 52
+  closed, with 9 of them unassigned. Expect the resolved ones to drain into closed over the days
+  that follow, with nobody touching anything: `ticket.auto_close_days` is 3, and the hourly job
+  closes a resolved ticket once it has been resolved that long. So the total and the shape are what
+  to check, not the exact split - a total above 84 means visitors have been busy, and a total under
+  it means something is wrong.
 - `GET /api/v1/reports/summary` → the numbers of the last 30 days. A customer gets `403` here.
 - Answer the ticket from step 8: assign it, comment on it, set it to `RESOLVED`. Then the
   customer's `GET /api/v1/notifications` has four new unread entries - assigned, in progress,
@@ -445,8 +466,8 @@ the database. There is deliberately no endpoint for it (see [DECISIONS D75](DECI
 
 | | |
 |---|---|
-| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service, twice: **87.5 s** and **88.6 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation says the instance alone takes about a minute, so the application's own start is the smaller half of it here. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
-| **The database sleeps too** | after about 5 minutes with no query, and waking it does not show. Measured on this service with the application still awake and the database left idle for 8 minutes: the first query answered in **0.33 s**, against 0.13-0.31 s for the ones straight after it. That first one also had to open a brand-new connection, because the pool deliberately keeps none while nothing is happening ([DECISIONS D73](DECISIONS.md)) - so connecting, waking and querying together cost about two tenths of a second more than a warm request. Nothing to do about it, and nothing to worry about |
+| **The service sleeps** | after 15 minutes with no request, and the next visitor waits for it, watching a loading page. Measured on this service, twice: **87.5 s** and **88.6 s** from the first request after 18 minutes of idle to the answer, which covers both the platform restoring the instance and the application starting on top of it. Render's own documentation puts the restore at about a minute on its own; I did not measure where the line falls, so how much of the 87.5 s is the application is not something this number can tell you. Expect the first visit after a quiet spell to take a minute and a half, not to be instant - and there is no way around it on this plan other than paying. Warm requests after that were 0.14-0.36 s |
+| **The database sleeps too** | after about 5 minutes with no query, and waking it does not show. Measured on this service with the application still awake and the database left idle for 8 minutes: the first query answered in **0.33 s**, against 0.13-0.31 s for the ones straight after it. That first one also had to open a brand-new connection, because the pool deliberately keeps none while nothing is happening ([DECISIONS D73](DECISIONS.md)) - so connecting, waking and querying together land inside the spread of a warm request rather than outside it. Nothing to do about it, and nothing to worry about |
 | **The jobs do not run while it sleeps** | missed deadlines are marked every minute and resolved tickets close every hour — but only while the service is awake. After a long sleep they all catch up at once, within a minute or an hour of the first visitor |
 | **750 instance hours a month** | the whole workspace, not per service. A sleeping service uses none. One service that never slept would use about 730, so this is comfortable — but a second free web service alongside it would not be |
 | **The disk is not kept** | nothing is stored in the container. Every deploy, restart and sleep starts with an empty filesystem. Everything that matters is in the database |

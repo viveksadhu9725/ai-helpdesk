@@ -18,7 +18,7 @@ Open **POST /api/v1/auth/login**, press *Try it out*, and sign in as either of t
 | **Agent** — sees every ticket, the reports and the history | `kavita.iyer@northbridge.example` | `agent-2026` |
 | **Customer** — sees only their own tickets | `aarav.mehta@northbridge.example` | `customer-2026` |
 
-Behind it is a fictional coaching institute with two months of history: 84 seeded tickets across 19 people, some answered in minutes, some late, some escalated. The agent sees them all; Aarav sees only his own, and other people's tickets come back as `404`, as if they did not exist. Change what you like — the demo data goes back to how it started every so often.
+Behind it is a fictional coaching institute with two months of history: 84 seeded tickets across 19 people, some answered in minutes, some late, some escalated. The agent sees them all; Aarav sees only his own, and other people's tickets come back as `404`, as if they did not exist. Raise a ticket, answer one, move it through the workflow — the demo data goes back to how it started every so often. These are shared accounts, so if the sign-in above ever stops working, somebody has changed a password and it comes back with the next reset.
 
 > **The first request after a quiet spell takes about a minute and a half.** The free instance sleeps after 15 minutes without traffic, and waking it took **87.5 s** and **88.6 s** on the two times I measured it. Opening Swagger UI adds about 13 seconds more the first time, while the API document is built. After that, requests come back in well under half a second. Leave the tab loading rather than reloading it — reloading does not make it quicker, it only looks broken.
 

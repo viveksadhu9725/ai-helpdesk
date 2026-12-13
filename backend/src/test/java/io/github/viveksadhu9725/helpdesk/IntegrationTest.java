@@ -13,9 +13,11 @@ import org.springframework.test.context.ActiveProfiles;
 /**
  * Full application context against a real PostgreSQL (with pgvector) in Docker.
  *
- * <p>Every integration test uses exactly this set of annotations. Spring caches a context per
- * unique configuration, so all of them share one context and one database container instead
- * of starting a new one per test class.
+ * <p>Spring caches a context per unique configuration, so every test that uses exactly this set of
+ * annotations shares one context and one database container instead of starting a new one per test
+ * class. A test that needs something this cannot give - a real port for {@code BadQueryStringTest}
+ * and {@code ForwardedHeadersTest}, because a Tomcat valve is not run by MockMvc - declares its own
+ * annotations and pays for a context of its own. Keep those few; everything else belongs here.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)

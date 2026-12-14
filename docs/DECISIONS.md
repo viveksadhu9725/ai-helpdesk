@@ -986,10 +986,15 @@ Template:
     request with `X-Forwarded-Host: forged.example` came back as `https://forged.example`. An RFC
     7239 `Forwarded` header had no effect at all, so either the platform drops it or the library
     ignores it; either way nothing downstream acts on it.
-  - `/v3/api-docs` already said `https://` before any of this was configured, because springdoc
-    reads the forwarded headers itself instead of relying on the server. So that check never tested
-    this setting, although `docs/DEPLOYMENT.md` claimed it did. That is corrected - and it is how a
-    dead rate limit passed a smoke test.
+  - `/v3/api-docs` already said `https://` before any of this was configured. I put that down to
+    springdoc reading the forwarded headers itself rather than relying on the server, and used it to
+    argue that the check never tested this setting. **That was wrong**, and the `none` experiment
+    below disproved it: switching the server's support off turned the same entry into `http://` and
+    stopped a forged `X-Forwarded-Host` being echoed. If springdoc were reading the headers itself,
+    neither would have changed. Something in the server was doing it all along. What remains true is
+    the conclusion that mattered - a dead rate limit passed a smoke test whose only proxy-related
+    check was this one - but the reason is the opposite of what I wrote: the check does depend on the
+    setting, and it is the scheme it tests, not the address.
 - **`web-server` was deployed and measured, and it changes nothing.** Three bursts of six failed
   logins against the running service with the strategy live, each burst on an address no account
   uses:
@@ -1000,15 +1005,28 @@ Template:
   | varying forgery | a different `X-Forwarded-For` each time | six `401`s |
   | fixed forgery | the same `X-Forwarded-For` six times | six `401`s |
 
-  The third burst is the one that settles it. Had the valve been running it would have read that
-  header, every attempt would have landed in one bucket, and the sixth would have been refused. It
-  was not. `RemoteIpValve` only rewrites the address when the **immediate peer** matches
+  I read the third burst as proof that the valve never ran: had it been running it would have read
+  that header, all six attempts would have shared a bucket, and the sixth would have been refused.
+  `RemoteIpValve` only rewrites the address when the **immediate peer** matches
   `server.tomcat.remoteip.internal-proxies`, whose default is the private ranges (`10.0.0.0/8`,
   `192.168.0.0/16`, `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`,
-  `127.0.0.0/8`, `fe80::/10` - read out of the `spring-boot-tomcat-4.2.0` jar's own metadata). The
-  valve never ran, so this platform's proxy reaches the container from an address outside all of
-  them. The previous version of this decision listed exactly that as the thing which would make the
-  valve "go inert, silently"; it turns out not to be a future risk but the state from the start.
+  `127.0.0.0/8`, `fe80::/10` - read out of the `spring-boot-tomcat-4.2.0` jar's own metadata), so I
+  concluded the peer is outside all of them.
+
+  **That conclusion does not fit the evidence, and the contradiction is this:** the valve rewrites
+  *nothing* when the peer is untrusted - the scheme included - yet with forwarded-header support on,
+  `/v3/api-docs` reported `https://`, and switching it off turned that into `http://`. Something was
+  rewriting the scheme, and `web-server` installs only the valve. So the valve was running.
+
+  **Leading hypothesis, fitting all four observations.** The immediate peer *is* a trusted private
+  address, so the valve runs and rewrites the scheme from `X-Forwarded-Proto`. It then walks
+  `X-Forwarded-For` from the right, skipping internal entries, and lands on a **public, varying
+  platform address** - the responses carry `Server: cloudflare` and `CF-RAY`, and the platform
+  answers from a pool. The resolved address therefore changes per request, which is why no burst ever
+  reached a limit; and a client's forged entries sit further *left* than that address, so they are
+  never reached, which is why the fixed-forgery burst behaved exactly like the varying one rather
+  than sharing a bucket. Nothing here is implemented or assumed settled - it is the hypothesis the
+  measurement below has to confirm or kill.
 - **Then setting `none` explicitly broke the demo, and that is how the rest of this was learned.**
   I shipped `strategy: none` believing it was Spring Boot's own default written out for the next
   reader. It is not. `ForwardedHeaderStrategy.get` takes the new property, else the deprecated
@@ -1039,16 +1057,32 @@ Template:
   overrides `getRemoteAddr` and `getRemoteHost` as well as `getScheme` - read off
   `spring-web-7.0.11` - and the filter has no trusted-peer concept at all, so the rate-limit bucket
   would become whatever a client writes in the header.
-- What H-021 should weigh, now that the mechanism is understood: `none` **together with an explicit
-  OpenAPI server URL**, so the scheme is pinned in configuration instead of depending on a forwarded
-  header. That would give the stable address and a working Swagger UI at the same time. Against it:
-  a single shared allowance on a public demo means one visitor's five wrong guesses lock out the
-  next, which on a demo whose passwords are published may be worse than no limit. A per-account
-  limit avoids both, at the cost D14 named.
+- What H-021 should weigh. **First the measurement, because it decides which of these is even on the
+  table:** log one real request's `X-Forwarded-For` and `getRemoteAddr()` from inside the deployment.
+  Everything below is a guess until that exists.
+  - **If the hypothesis above holds** - the valve runs and merely resolves to the wrong entry - then
+    the fix is to make it skip that entry, by widening `internal-proxies` to cover the platform's own
+    address range so the walk continues past it, or to read `CF-Connecting-IP` instead via
+    `server.tomcat.remoteip.remote-ip-header`. **Neither requires trusting an arbitrary peer**, which
+    is what made the earlier options unpalatable, and both would give a correct scheme *and* a bucket
+    per client. This is the better outcome and the one to aim at.
+  - `none` **plus an explicit OpenAPI server URL** pins the scheme in configuration and gives a stable
+    address, so Swagger UI works and the limit bites. But the address it stabilises on is the proxy's,
+    which means **one allowance shared by the entire internet**: five wrong guesses from anybody lock
+    out everybody for the rest of the minute. On a public demo that is arguably worse than no limit,
+    and it is strictly worse than the option above. Keep it as the fallback, not the plan.
+  - A **per-account** limit does not care about the address at all, and is the answer if the header
+    turns out to be unreadable - at the cost D14 named, that somebody can lock another person out of
+    their own account.
+  - Whatever is chosen, the three bursts in part D of `docs/DEPLOYMENT.md` are the acceptance test,
+    and the fixed-forgery one is the one that distinguishes a fix from a hole: it must stay at six
+    `401`s under an address-based limit that works, because a client's own entry must never be the
+    one that decides.
 - What is NOT established, and matters:
-  - Whether the platform sends `X-Forwarded-For` at all. Nothing the application serves reports a
-    header it received, and the valve never ran, so its contents were never observed. "No header" and
-    "a header nobody is allowed to read" look identical from outside.
+  - What the platform actually puts in `X-Forwarded-For`. Nothing the application serves reports a
+    header it received, so its contents have never been observed. Under the hypothesis above the
+    header is present and its rightmost public entry is the platform's own varying address, but that
+    is inference from the rate-limit behaviour, not a reading.
   - The platform documents none of this. Its docs do not mention `X-Forwarded-For`,
     `CF-Connecting-IP`, `True-Client-IP`, any recommended header for the client address, or the range
     its proxy connects from; the only related sentence is that its load balancer terminates SSL and

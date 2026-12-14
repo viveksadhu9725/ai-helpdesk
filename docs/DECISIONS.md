@@ -1328,6 +1328,12 @@ Template:
   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
   font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
   frame-ancestors 'none'`, plus `Referrer-Policy: no-referrer`.
+- `data:` in `img-src` is needed and is not the gratuitous relaxation it looks like: `swagger-ui.css`
+  carries twenty `data:image/svg` URIs on controls the page really uses - `.checkbox`,
+  `.copy-to-clipboard`, `.dialog-ux`, `.model-toggle`. Checked in the webjar after a review argued
+  the opposite from the four `data:` PNGs, which do belong to `debug-grid` rules nothing applies.
+  The favicons are ordinary files. `blob:` is deliberately absent: Swagger UI would want it to
+  preview an image response body, and no endpoint here returns one.
 - **`'unsafe-inline'` is in `style-src` and nowhere else, and it is the cautious choice rather than
   a proven requirement.** What is established: the page renders with it, checked in a browser. What
   is not: whether it renders without it. I first wrote that React's inline styles force the
@@ -1360,8 +1366,12 @@ Template:
   H-021 asked for a test that fails if somebody adds to that list.
 - Decision: assert the **discovery page**, `GET /actuator`, rather than the property. It links every
   endpoint Actuator actually exposes over HTTP, so an addition shows up whichever way it arrived -
-  `application.yml`, a profile, an environment variable, or a dependency that brings its own
-  endpoint. Asserting the property would only catch somebody editing that one line.
+  `application.yml` or a dependency that brings its own endpoint. Asserting the property would only
+  catch somebody editing that one line.
+  - Its reach is one Spring context, the one the test profile builds. An endpoint exposed only by
+    `application-prod.yml`, by the demo profile or by a `MANAGEMENT_*` variable in the hosting
+    dashboard is invisible to it. No profile overrides `management.*` today, which is the only
+    reason this currently reaches production too.
   - `containsOnlyKeys("self", "health", "health-path", "info")`: `health-path` is health's own
     templated `/actuator/health/{*path}` entry and `self` is the page doing the linking.
   - Proved it fails by adding `beans` to the list: the test went red and named `beans`.

@@ -58,41 +58,33 @@ spring:
       # characters like [32m instead of colours.
       enabled: never
 
-server:
-  request:
-    header:
-      forwarded:
-        # none is Spring Boot's default, and it is written out here because the obvious change is
-        # wrong on this platform and the next person will want to know why before trying it.
-        #
-        # The problem is real. Behind the platform's proxy a request does not arrive from the
-        # visitor, and this platform answers from a pool of addresses: on the live site twenty
-        # failed logins for one email from one client produced not a single 429, because every one
-        # landed in a rate-limit bucket of its own. The login limit does nothing there.
-        #
-        # web-server does not fix it. It hands the job to Tomcat's RemoteIpValve, which only rewrites
-        # the address when the IMMEDIATE PEER matches server.tomcat.remoteip.internal-proxies - by
-        # default the private ranges (10/8, 192.168/16, 172.16/12, 100.64/10, 127/8, 169.254/16 and
-        # the IPv6 equivalents). Deployed with web-server, three bursts of six failed logins all came
-        # back as six 401s: with no header, with a different forged X-Forwarded-For each time, and
-        # with the same forged one six times. The third is the one that matters - had the valve been
-        # running it would have believed that header and refused the sixth attempt. It never ran, so
-        # the platform's proxy reaches this container from an address outside those ranges.
-        #
-        # Switching the valve on anyway means widening internal-proxies, which tells Tomcat to
-        # believe X-Forwarded-For from ANY peer. That is only safe if nothing but the platform's edge
-        # can open a connection to this container, and that is not established - so it is a task with
-        # evidence behind it, not a line to add here. D76 has the measurements and what is still
-        # unknown; part D of docs/DEPLOYMENT.md keeps the bursts as a check that the platform has not
-        # changed underneath this.
-        #
-        # framework would be worse: ForwardedHeaderFilter has no peer check at all and reads the
-        # FIRST entry, which is exactly what the client sent, so anybody could pick their own bucket
-        # or push somebody else into a locked one.
-        #
-        # Nothing here depends on the scheme: springdoc reads the forwarded headers itself, which is
-        # why /v3/api-docs says https whatever this is set to.
-        strategy: none
+# No server.request.header.forwarded.strategy here, and that is deliberate - leaving it out is NOT
+# the same as setting `none`, which is the mistake this comment exists to stop.
+#
+# Spring Boot 4.2 resolves the setting in ForwardedHeaderStrategy.get(): the new property, else the
+# deprecated server.forward-headers-strategy, and adaptDeprecated(null) returns null. So "absent" is
+# a third state, not a synonym for NONE, and Boot decides what to do with it. On this platform that
+# decision turns forwarded-header support ON.
+#
+# Measured, by setting it to `none` on the live service and watching what broke:
+#   * /v3/api-docs `servers` changed from https://... to http://..., because nothing was reading
+#     X-Forwarded-Proto any more. Swagger UI is served over https, so "Try it out" then fires a
+#     cross-scheme request that the browser blocks outright - confirmed in a browser, not inferred:
+#     fetch("http://<host>/actuator/health") from the https page failed with "Failed to fetch".
+#     That is the one thing the README asks a visitor to click.
+#   * A forged X-Forwarded-Host stopped being echoed back, which is the same cause.
+#   * The login rate limit started working: getRemoteAddr() became the proxy's own address, which
+#     holds still, so eight bursts of six failed logins all gave five 401s then a 429.
+#
+# So the two things trade off against each other here, and the demo needs the scheme more than it
+# needs a shared allowance. Leaving the setting out keeps the behaviour the service shipped with.
+# D76 has the measurements and what H-021 has to weigh, which is `none` together with an explicit
+# OpenAPI server URL so the scheme does not depend on this at all.
+#
+# `framework` is not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides getRemoteAddr
+# as well as getScheme (checked in spring-web-7.0.11), and the filter has no trusted-peer concept,
+# so the rate-limit bucket would become whatever a client puts in the header.
+
 
 helpdesk:
   mail:

@@ -1009,9 +1009,42 @@ Template:
   valve never ran, so this platform's proxy reaches the container from an address outside all of
   them. The previous version of this decision listed exactly that as the thing which would make the
   valve "go inert, silently"; it turns out not to be a future risk but the state from the start.
-- Decision: `server.request.header.forwarded.strategy: none` in `application-prod.yml` - Spring
-  Boot's own default, written out explicitly with the reasoning beside it, because the obvious change
-  is wrong here and the next person deserves to know why before trying it.
+- **Then setting `none` explicitly broke the demo, and that is how the rest of this was learned.**
+  I shipped `strategy: none` believing it was Spring Boot's own default written out for the next
+  reader. It is not. `ForwardedHeaderStrategy.get` takes the new property, else the deprecated
+  `server.forward-headers-strategy`, and `adaptDeprecated(null)` returns `null` - so **absent is a
+  third state**, and Boot decides what to do with it. On this platform that decision turns
+  forwarded-header support on. Writing `none` switched off something that had been running since the
+  first deploy. What it cost, measured on the live service:
+  - `/v3/api-docs` `servers` went from `https://...` to `http://...`, because nothing was reading
+    `X-Forwarded-Proto` any more, and a forged `X-Forwarded-Host` stopped being echoed back.
+  - Swagger UI is served over `https`, so its "Try it out" began firing cross-scheme requests that
+    the browser refuses. Confirmed in a browser rather than reasoned about: from the Swagger UI page,
+    `fetch("http://<host>/actuator/health")` failed with `TypeError: Failed to fetch`. That is the
+    single thing the README asks a visitor to click, so the demo's main action was dead for the
+    twenty minutes between the two deploys.
+  - And the login rate limit **started working**: with no valve, `getRemoteAddr()` becomes the
+    proxy's own address, which holds still. Eight bursts of six failed logins each gave five `401`s
+    and then a `429`, with and without a forged header. That is the shared allowance this decision
+    originally expected - one bucket for every visitor - and it is the first configuration tonight in
+    which the limit did anything at all.
+- So the two effects pull against each other on this platform: the setting that lets the limit see a
+  steady address is the same one that stops anything correcting the scheme. The demo needs the scheme
+  more than it needs an allowance that one visitor can use up for everybody, so:
+- Decision: **leave `server.request.header.forwarded.strategy` out of `application-prod.yml`
+  altogether**, which is what the service shipped with and what Swagger UI needs, with a comment in
+  the file saying why `none` is not the same as leaving it out. The login rate limit therefore does
+  nothing on this platform, and that is written down rather than papered over.
+- `framework` is not a way out of the trade-off. In Spring 7 `ForwardedHeaderFilter`'s wrapper
+  overrides `getRemoteAddr` and `getRemoteHost` as well as `getScheme` - read off
+  `spring-web-7.0.11` - and the filter has no trusted-peer concept at all, so the rate-limit bucket
+  would become whatever a client writes in the header.
+- What H-021 should weigh, now that the mechanism is understood: `none` **together with an explicit
+  OpenAPI server URL**, so the scheme is pinned in configuration instead of depending on a forwarded
+  header. That would give the stable address and a working Swagger UI at the same time. Against it:
+  a single shared allowance on a public demo means one visitor's five wrong guesses lock out the
+  next, which on a demo whose passwords are published may be worse than no limit. A per-account
+  limit avoids both, at the cost D14 named.
 - What is NOT established, and matters:
   - Whether the platform sends `X-Forwarded-For` at all. Nothing the application serves reports a
     header it received, and the valve never ran, so its contents were never observed. "No header" and

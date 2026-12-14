@@ -6,6 +6,10 @@ import static org.assertj.core.api.Assertions.assertThatIllegalStateException;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -98,6 +102,32 @@ class DemoPropertiesTest {
 			.satisfies(ex -> assertThat(ex.getMessage()).doesNotContain(local.adminPassword()));
 		assertThatCode(() -> new DemoProperties("Own-admin-1", local.agentPassword(), local.customerPassword())
 			.check(policy, REAL_ADMIN, false)).doesNotThrowAnyException();
+	}
+
+	/**
+	 * The commented-out defaults in {@code .env.example} must be the same pair as the dev profile's.
+	 *
+	 * <p>This is the gap the live demo fell through. The test above already holds
+	 * {@code application-dev.yml} and {@code openapi/examples.json} together, but nothing held
+	 * {@code .env.example} to either, so somebody reading the repository and somebody reading Swagger
+	 * UI could be told two different passwords. Worth pinning because the values are published on
+	 * purpose (D64): they are not a secret that may quietly differ per environment, they are an
+	 * instruction to a visitor, and an instruction that is wrong anywhere is wrong.
+	 */
+	@Test
+	void theEnvExampleOffersTheSameDefaultsAsTheDevProfile() throws IOException {
+		DemoProperties local = bind("application-dev.yml", "application.yml");
+		Map<String, String> commentedOut = new LinkedHashMap<>();
+		for (String line : Files.readAllLines(Path.of("..", ".env.example"))) {
+			String bare = line.strip().replaceFirst("^#", "");
+			if (bare.startsWith("DEMO_") && bare.contains("=")) {
+				commentedOut.put(bare.substring(0, bare.indexOf('=')), bare.substring(bare.indexOf('=') + 1));
+			}
+		}
+
+		assertThat(commentedOut).as(".env.example's DEMO_* defaults")
+			.containsExactlyInAnyOrderEntriesOf(Map.of("DEMO_ADMIN_PASSWORD", local.adminPassword(),
+					"DEMO_AGENT_PASSWORD", local.agentPassword(), "DEMO_CUSTOMER_PASSWORD", local.customerPassword()));
 	}
 
 	/** Binds the settings from the given files only (first file wins), without the shell's variables. */

@@ -748,11 +748,11 @@ Template:
 - Decision:
   - One password for each role, from `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD` and `DEMO_CUSTOMER_PASSWORD`. Only the `dev` profile has defaults. Elsewhere the app doesn't start the demo without them, and it refuses the admin's default, because that one is in the public repository.
   - All three and `ADMIN_PASSWORD` must be different.
-  - Only the customer and agent passwords are meant to be published. Since H-020b the README publishes them next to the live address, which is what "meant to be published" was always for. Two consequences are accepted on purpose: they are now in the repository's history, so rotating one leaves the old value readable in an old commit - harmless, because it was public the whole time - and rotating one means changing it on the service *and* in the README, or the demo stops letting visitors in. `render.yaml` still asks for all four rather than writing any of them down, so there is one rule there instead of two. Publishing them also makes the trade-off two bullets down everybody's: anyone who can read the README can change a shared account's password, and the README now says the sign-in may stop working until the demo is reset rather than inviting it.
+  - Only the customer and agent passwords are meant to be published. Since H-020b the README publishes them next to the live address, which is what "meant to be published" was always for. Two consequences are accepted on purpose: they are now in the repository's history, so rotating one leaves the old value readable in an old commit - harmless, because it was public the whole time - and rotating one means changing it on the service *and* in the README, or the demo stops letting visitors in. `render.yaml` still asks for all four rather than writing any of them down, so there is one rule there instead of two. Publishing them used to make the trade-off two bullets down everybody's, because anyone who could read the README could change a shared account's password. Since H-021 they cannot: the seeded accounts' passwords are fixed and the attempt is refused (D77), so the README no longer needs to warn that signing in may stop working.
   - The addresses end with `.example`, which nobody can register, so no email can reach a stranger.
 - Why: visitors should click around without signing up, but an admin can disable accounts and change settings for everybody. If one password were used twice, publishing it for agents would give away the admin as well.
 - Trade-offs / alternatives:
-  - A visitor can change the password of a shared account, or write nonsense into tickets. Resetting the demo database fixes both.
+  - A visitor can write nonsense into tickets, which resetting the demo database fixes. Changing the password of a shared account was the other half of this and is no longer possible (D77).
   - The defaults for agents and customers may be used on a public demo. They are published anyway, and the login examples in Swagger UI work with them.
   - Whoever starts `dev,demo` on a public server still has an admin account with a known password. The `dev` profile is not for servers.
 
@@ -1138,3 +1138,47 @@ Template:
     context path `/`, so there is no context-root redirect for a wrong scheme to appear on.
   - The limit is still per instance and in memory (D14), so a second instance would double it. That
     is written down in `docs/ARCHITECTURE.md` and is a problem for the day there is a second one.
+
+## D77: The demo accounts' passwords cannot be changed at all (2026-12-14, task H-021)
+
+- Context: the demo customer's and agent's passwords are printed in the README next to the live
+  address, which is what lets a visitor look around without signing up (D64). `POST
+  /api/v1/auth/change-password` is open to every signed-in user, so until now any visitor could sign
+  in with a published password and change it. The account belongs to nobody, so there was nobody to
+  put it right: the next visitor would be locked out until somebody ran the demo reset by hand. The
+  README used to carry a warning about exactly that, which is an apology where a rule belongs.
+- Decision: **the accounts the demo seeder creates cannot change their password.** The attempt is
+  refused with `403 FORBIDDEN` and a message that says why and what to do instead - sign up for an
+  account of your own. The refusal comes before the rate limiter and before any BCrypt work, because
+  the answer does not depend on the passwords sent and reveals nothing a reader of the README does
+  not already know.
+- How it knows which accounts those are: a `SharedAccounts` interface in the `user` package with one
+  method, `isShared(normalizedEmail)`. The `demo` profile supplies `DemoAccounts`, which reads the
+  addresses out of the same `demo/people.yml` the seeder reads, so the two cannot drift apart - an
+  account is shared because it appears in the demo, with no second list to keep in step. Every other
+  profile gets `noSharedAccounts`, which answers no.
+- Why not a column on `users`: it would put a demo-only idea into the schema of every installation
+  and need a migration for it. The two profile conditions are opposites (`@Profile("demo")` and
+  `@Profile("!demo")`), so exactly one bean exists and nothing depends on the order beans are found
+  in; a missing bean would be a startup failure, not a quiet "nothing is shared".
+- Why not match the email domain instead: `@northbridge.example` is content, not a rule. Reading the
+  seeder's own file says what is actually true.
+- What this does **not** cover, on purpose: a visitor can still write nonsense into tickets and
+  comments, which the demo reset fixes and which costs nobody their way in. Nothing else can take an
+  account away either - there is no endpoint that sets somebody else's password (an admin can change
+  a name, a role and the active flag, and that is all), and deactivating an account is admin-only
+  while the demo admin's password is not published.
+- How it is tested: `SharedDemoAccountsTest` runs against the real seeded demo database, in the same
+  context `DemoDataSeederTest` already starts. The seeded customer and agent are refused; the old
+  password still works afterwards, which is the assertion that matters, because a refusal that
+  changed the password anyway would be worthless; and an account registered during the test can
+  change its password, so the way out the message points at is known to work. Taking the rule out
+  fails three of the five - checked, not assumed.
+- Trade-offs / alternatives:
+  - The demo admin is seeded too, so its password is fixed as well. One rule for everything the demo
+    creates is easier to hold in your head than "the published ones only", and `DEMO_ADMIN_PASSWORD`
+    is set per deployment anyway.
+  - A visitor who wants to try changing a password has to register first. That is one more step for
+    a feature that is worth trying, and the message says so.
+  - After a demo reset the accounts come back with the passwords from the environment, so rotating
+    one still means changing it on the service *and* in the README (D64). That has not changed.

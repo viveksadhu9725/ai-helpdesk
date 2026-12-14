@@ -330,6 +330,7 @@ Response `204 No Content`. The new password works at once and the old one stops 
 | Missing field | `400 VALIDATION_FAILED` |
 | Wrong current password | `401 UNAUTHORIZED` "Current password is incorrect" |
 | No or invalid access token, or the account was disabled | `401 UNAUTHORIZED` |
+| The account is a **shared demo account** | `403 FORBIDDEN` "This is a shared demo account, so its password is fixed and stays the same for everyone who tries the demo. Sign up for an account of your own to change a password." Only the accounts the `demo` profile seeds; an account somebody registered themselves is never one of them |
 | More than 5 attempts in one minute (shared with login, per client address and email) | `429 RATE_LIMITED` with `Retry-After` |
 
 The `401` for a wrong current password is not an expired session: the client should show the message and must not refresh the token and retry.

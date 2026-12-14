@@ -1316,3 +1316,53 @@ Template:
   that line is now written out and asserted. No test can go red for a platform move, since the tests
   synthesise the header themselves and the profile test reads the file - what goes red is removing a
   line from the file. Step 10 of the deployment smoke test is what catches the platform.
+
+## D79: A content security policy that Swagger UI can live with (2026-12-14, task H-021)
+
+- Context: the hosted demo answered with `X-Content-Type-Options`, `X-Frame-Options` and HSTS, which
+  are Spring Security's own defaults, and with nothing else. Two headers were missing, and one of
+  them - the content security policy - is the only one that constrains what a page this API serves
+  is allowed to load. The API serves exactly one page, Swagger UI, and it is the one thing the
+  README asks a visitor to click, so a policy that breaks it breaks the demo.
+- Decision: one policy for every response, in `SecurityConfig`:
+  `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
+  font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
+  frame-ancestors 'none'`, plus `Referrer-Policy: no-referrer`.
+- **`'unsafe-inline'` is in `style-src` and nowhere else, and that is the whole compromise.** Swagger
+  UI is a React application that sets style attributes on elements, which CSP counts as inline style
+  and refuses without it. There is no version of this that keeps the page working and the directive
+  out, short of serving a patched build. Scripts are the ones that matter for script injection and
+  they stay `'self'`: I checked the webjar this build serves rather than assuming, and its
+  `index.html` carries no inline `<script>` at all - the initialiser is a separate file - so nothing
+  needed relaxing there. `'unsafe-eval'` is absent and a test asserts it stays absent.
+- Why `no-referrer` rather than `same-origin` or `strict-origin-when-cross-origin`: this is an API,
+  not a site with outbound links, so it has no use for telling anybody else which of its addresses a
+  request came from. Sending nothing costs nothing here.
+- Why `frame-ancestors 'none'` as well as the `X-Frame-Options: DENY` that Spring Security already
+  sends: they are the same rule for different generations of browser, and keeping both costs a
+  header.
+- `X-Content-Type-Options` and `X-Frame-Options` are not configured here, because they are already
+  defaults. `SecurityHeadersTest` asserts all four on real responses anyway, which makes the two
+  default ones a guard against somebody switching the defaults off. Proved the tests can fail by
+  taking the `headers(...)` block out: exactly the two configured headers went red and the two
+  defaults stayed green, which is what the test's own javadoc says should happen.
+- What this does not prove: that a browser renders Swagger UI under the policy. No test in this
+  repository can, so that is checked in a real browser against the deployment and written into the
+  progress notes rather than claimed here.
+
+## D80: The actuator surface is pinned by what Actuator reports, not by the YAML (2026-12-14, task H-021)
+
+- Context: `application.yml` has exposed `health, info` with `show-details: never` since H-002, and
+  H-021 asked for a test that fails if somebody adds to that list.
+- Decision: assert the **discovery page**, `GET /actuator`, rather than the property. It links every
+  endpoint Actuator actually exposes over HTTP, so an addition shows up whichever way it arrived -
+  `application.yml`, a profile, an environment variable, or a dependency that brings its own
+  endpoint. Asserting the property would only catch somebody editing that one line.
+  - `containsOnlyKeys("self", "health", "health-path", "info")`: `health-path` is health's own
+    templated `/actuator/health/{*path}` entry and `self` is the page doing the linking.
+  - Proved it fails by adding `beans` to the list: the test went red and named `beans`.
+- And what health tells an anonymous caller is now asserted as the **whole body**, not as the absence
+  of the fields I thought to check. Reading the answer was worth it: it is
+  `{"groups":["liveness","readiness"],"status":"UP"}` rather than just the status. Those two words
+  are Spring Boot's availability probe groups and say nothing about the machine, so they are fine -
+  but they were not what I expected, and the test now fails if anything else joins them.

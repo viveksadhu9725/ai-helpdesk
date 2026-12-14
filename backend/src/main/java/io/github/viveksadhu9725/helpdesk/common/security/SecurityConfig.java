@@ -13,6 +13,7 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtGra
 import org.springframework.security.oauth2.server.resource.web.BearerTokenResolver;
 import org.springframework.security.oauth2.server.resource.web.DefaultBearerTokenResolver;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter.ReferrerPolicy;
 import org.springframework.security.web.servlet.util.matcher.PathPatternRequestMatcher;
 import org.springframework.security.web.util.matcher.OrRequestMatcher;
 import org.springframework.security.web.util.matcher.RequestMatcher;
@@ -46,6 +47,25 @@ public class SecurityConfig {
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/refresh"),
 			PathPatternRequestMatcher.withDefaults().matcher(HttpMethod.POST, "/api/v1/auth/logout"));
 
+	/**
+	 * What a browser is allowed to load for a page this API serves. {@code frame-ancestors 'none'}
+	 * is the modern half of "no framing" and {@code X-Frame-Options: DENY}, which Spring Security
+	 * sends by default, is the half older browsers read; keeping both costs nothing.
+	 *
+	 * <p>{@code style-src} has to allow inline styles for Swagger UI to render. Everything else is
+	 * {@code 'self'} or closed, and {@code SecurityHeadersTest} fails if a directive is dropped.
+	 */
+	static final String CONTENT_SECURITY_POLICY = "default-src 'self'; "
+			+ "script-src 'self'; "
+			+ "style-src 'self' 'unsafe-inline'; "
+			+ "img-src 'self' data:; "
+			+ "font-src 'self'; "
+			+ "connect-src 'self'; "
+			+ "object-src 'none'; "
+			+ "base-uri 'self'; "
+			+ "form-action 'self'; "
+			+ "frame-ancestors 'none'";
+
 	/** Readable by every signed-in user with GET; any other method needs the admin role. */
 	private static final String[] CONFIGURATION_READS = { "/api/v1/categories", "/api/v1/categories/**",
 			"/api/v1/sla-policies", "/api/v1/sla-policies/**" };
@@ -64,6 +84,21 @@ public class SecurityConfig {
 			.httpBasic(basic -> basic.disable())
 			// No server-side session to end; logging out is an API endpoint of its own.
 			.logout(logout -> logout.disable())
+			.headers(headers -> headers
+				// Spring Security already sends X-Content-Type-Options: nosniff, X-Frame-Options:
+				// DENY and, over https, Strict-Transport-Security. Two are missing from its servlet
+				// defaults and are added here.
+				//
+				// The policy has to let Swagger UI run, which is the one page this API serves and
+				// the only thing a visitor is asked to click. Checked against the webjar it serves
+				// rather than guessed: its index.html carries no inline <script> (the initialiser is
+				// a separate file), so scripts stay 'self' with no 'unsafe-inline'. Styles cannot:
+				// Swagger UI is React and sets style attributes on elements, which CSP counts as
+				// inline style. data: is in img-src because its icons are data URIs.
+				.contentSecurityPolicy(policy -> policy.policyDirectives(CONTENT_SECURITY_POLICY))
+				// Not a default of the servlet stack, unlike the reactive one. An API has no use for
+				// sending its own addresses to anywhere else, so nothing is sent.
+				.referrerPolicy(referrer -> referrer.policy(ReferrerPolicy.NO_REFERRER)))
 			.authorizeHttpRequests(auth -> auth
 				.requestMatchers(PUBLIC_AUTH_ENDPOINTS).permitAll()
 				.requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/health/**", "/actuator/info").permitAll()

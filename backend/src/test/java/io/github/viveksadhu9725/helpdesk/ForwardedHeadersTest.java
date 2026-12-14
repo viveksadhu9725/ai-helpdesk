@@ -35,8 +35,10 @@ import org.springframework.test.context.ActiveProfiles;
  * addresses. So the limit counted something that did not hold still, and a client's own forged entry
  * sat further left and was never reached either. The production profile therefore asks the valve for
  * {@code CF-Connecting-IP}, which the CDN sets to the real visitor and refuses to accept from a
- * client, and leaves {@code internal-proxies} at Tomcat's default so the only trusted peer is
- * loopback. See D78 for the full measurement.
+ * client, and narrows {@code internal-proxies} to loopback. Narrowing is part of the fix, not
+ * tidying: Tomcat's default trusts nine ranges including the Docker bridge's, and a peer inside a
+ * trusted range gets to name its own address. See D78 for the full measurement, and
+ * {@link ForwardedHeadersFromAnUntrustedPeerTest} for what an untrusted peer gets instead.
  *
  * <p>These tests need a real Tomcat: the valve is part of the server, and MockMvc does not run it.
  * They read the resolved address back through the rate limiter itself, because that is the only
@@ -78,10 +80,15 @@ class ForwardedHeadersTest {
 	}
 
 	/**
-	 * The point of reading the CDN's header instead of {@code X-Forwarded-For}: that one is
+	 * Half of the point of reading the CDN's header instead of {@code X-Forwarded-For}: that one is
 	 * whatever the client wrote plus whatever the proxies added, and now nothing reads it. Six
 	 * attempts under six different forged entries still share one allowance, because the entries
 	 * decide nothing.
+	 *
+	 * <p>Only half, deliberately: this one also passes if the valve is not installed at all, since
+	 * everything then collapses onto one peer address. What it pins is that
+	 * {@code X-Forwarded-For} is not read. That the CDN's header <em>is</em> read is pinned by the
+	 * test above it.
 	 */
 	@Test
 	void anXForwardedForTheClientWritesDecidesNothing() throws Exception {
@@ -96,25 +103,13 @@ class ForwardedHeadersTest {
 	}
 
 	/**
-	 * Without the CDN's header the valve has nothing to read and the address stays the peer, which
-	 * here is loopback. That is the behaviour on any machine the CDN is not in front of, and it must
-	 * stay a working limit rather than becoming no limit.
-	 */
-	@Test
-	void withoutTheHeaderTheAddressIsStillTheOneTheServerSees() throws Exception {
-		String email = unknownEmail();
-
-		for (int attempt = 0; attempt < ALLOWED_ATTEMPTS; attempt++) {
-			assertThat(failedLoginWithoutClientIp(email)).isEqualTo(UNAUTHORIZED);
-		}
-
-		assertThat(failedLoginWithoutClientIp(email)).isEqualTo(RATE_LIMITED);
-	}
-
-	/**
 	 * The other half of what the valve does, and the half that broke the demo for two hours in
 	 * H-020d: it reads {@code X-Forwarded-Proto}, and from then on the application itself believes
 	 * the request was secure. Asking for the CDN's header must not cost that.
+	 *
+	 * <p>What this guards is Spring's and Tomcat's behaviour under the properties this class sets
+	 * itself, not the production profile - no edit to {@code application-prod.yml} can turn it red.
+	 * Only {@code theProductionProfileAsksForTheValveAndTheCdnHeader} is coupled to that file.
 	 *
 	 * <p>The signal is {@code Strict-Transport-Security}. Spring Security writes it only on a request
 	 * it considers secure, so a plain-HTTP request to a local port gets the header if, and only if,
@@ -163,11 +158,14 @@ class ForwardedHeadersTest {
 	void theProductionProfileAsksForTheValveAndTheCdnHeader() throws IOException {
 		assertThat(productionSetting("server.request.header.forwarded.strategy")).isEqualTo("web-server");
 		assertThat(productionSetting("server.tomcat.remoteip.remote-ip-header")).isEqualTo("CF-Connecting-IP");
-		// Nothing may widen the trusted peers: the default covers loopback and the private ranges.
-		assertThat(productionSetting("server.tomcat.remoteip.internal-proxies")).isNull();
+		// The trusted peers are written out and are loopback only. Leaving this absent is NOT
+		// equivalent: Tomcat's default trusts nine ranges, the Docker bridge's 172.16.0.0/12 among
+		// them, and this profile is what the image and `docker compose --profile full` run. A peer
+		// inside a trusted range gets to name its own address, which is the bug this file is about.
+		assertThat(productionSetting("server.tomcat.remoteip.internal-proxies")).isEqualTo("127.0.0.1/32, ::1/128");
 		assertThat(productionSetting("server.tomcat.remoteip.trusted-proxies")).isNull();
-		// The deprecated spelling would be read instead of the one above, and the two together are
-		// a startup failure.
+		// Setting the deprecated spelling as well is a startup failure
+		// (MutuallyExclusiveConfigurationPropertiesException), so it stays absent.
 		assertThat(productionSetting("server.forward-headers-strategy")).isNull();
 	}
 
@@ -183,10 +181,6 @@ class ForwardedHeadersTest {
 
 	private int failedLogin(String email, String clientIp, String extraName, String extraValue) throws Exception {
 		return send(loginRequest(email).header(CLIENT_IP_HEADER, clientIp).header(extraName, extraValue).build());
-	}
-
-	private int failedLoginWithoutClientIp(String email) throws Exception {
-		return send(loginRequest(email).build());
 	}
 
 	/** One login that cannot succeed, so only the rate limit decides the answer. */

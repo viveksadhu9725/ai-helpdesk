@@ -1227,7 +1227,7 @@ Template:
   *become the remote address*. That is precisely what `RemoteIpValve` does: walk the header right to
   left, stop at the first entry that is not an internal proxy, make it the remote address, and
   rewrite the header to what it did not consume. So the immediate peer is trusted - it is loopback,
-  which `::1/128` and `127.0.0.0/8` in Tomcat's default `internal-proxies` already cover, and which
+  which Tomcat's default `internal-proxies` covers along with eight other ranges, and which
   `getLocalAddr() = ::1` says independently.
 - This confirms D76's leading hypothesis and **kills the alternative I had been entertaining**, that
   `ForwardedHeaderFilter` was installed instead: the filter reads the *leftmost* entry, so
@@ -1242,8 +1242,17 @@ Template:
 
 - Decision: **read the client address from `CF-Connecting-IP`**, with
   `server.tomcat.remoteip.remote-ip-header: CF-Connecting-IP` in the prod profile.
-  - `internal-proxies` is **not** widened. The only peer ever trusted stays loopback, which is
-    Tomcat's own default and cannot be reached from outside the container.
+  - `internal-proxies` is **narrowed**, to `127.0.0.1/32, ::1/128`, and that is half the decision
+    rather than tidying. Tomcat's default trusts nine ranges - `10.0.0.0/8`, `192.168.0.0/16`,
+    `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`, `127.0.0.0/8`,
+    `fe80::/10` - and a peer inside any of them is trusted to speak for the client, after which the
+    valve takes `CF-Connecting-IP` verbatim with no validation of any kind. This profile is what
+    the published image runs (`backend/Dockerfile`) and what `docker compose --profile full up`
+    runs, where there is no CDN in front and the peer is a Docker bridge address inside
+    `172.16.0.0/12`. At the default, this decision would have handed every self-hosted deployment
+    the exact bug it fixes for the hosted one: a different `CF-Connecting-IP` per attempt evades
+    the limit completely, and somebody else's address spends their allowance. Loopback is what the
+    measurement supports - `getLocalAddr()` came back `::1` - and nothing more.
   - `X-Forwarded-For` stops being read, so a visitor's own entry in it stops mattering altogether.
   - The scheme keeps working, because the valve goes on reading `X-Forwarded-Proto` - that is the
     thing H-020d broke, so a test pins it instead of a hope.
@@ -1281,13 +1290,29 @@ Template:
   establishes that: the platform documents neither the address its proxy connects from nor whether
   the container is reachable any other way. `CF-Connecting-IP` needs none of it, which is why it wins
   even though both would fix the symptom.
+- **What this nearly shipped, recorded because the measurement did not protect me from it.** I read
+  Tomcat's nine-range default out of the bytecode myself, and then wrote "the only peer ever trusted
+  stays loopback" into five files, including two that a reader is meant to trust. The reasoning that
+  refused the CDN-ranges option - that it needs a premise nothing establishes - applied word for word
+  to what I had actually configured, with nine ranges instead of one. A review of the diff caught it.
+  `ForwardedHeadersFromAnUntrustedPeerTest` now reproduces it: with loopback inside the trusted set,
+  six attempts under six forged addresses get six allowances and the test fails with `401` where it
+  requires `429`.
 - Why not a per-account limit (D14's alternative): it is not needed any more. It was the answer if
   the address turned out to be unreadable, and it is readable. It also carries the cost D14 named,
   that somebody can lock another person out of their own account.
 - Why not `none` plus a pinned OpenAPI server URL (D76's fallback): it stabilises on the proxy's
   address, which is one allowance shared by the entire internet - five wrong guesses from anybody
   locks out everybody for the rest of the minute. Strictly worse, and now unnecessary.
+- Two things the limit still does not do, neither of them new: the key is the exact address string,
+  so an IPv6 visitor - who controls at least a `/64` - can rotate the low bits for a fresh allowance
+  each time, which keying the `/64` would close; and the address logged at WARN for a blocked window
+  (D14) used to be the CDN's edge and is now an identifiable visitor, which is a change in what that
+  line means even though the line did not change.
 - What this costs: the application is tied to this CDN's header. Moving to a platform without it
-  leaves `remote-ip-header` naming a header nobody sends, and the valve then falls back to the peer -
-  which is the behaviour of today, not a failure. The test would go red, which is the point of having
-  it.
+  leaves `remote-ip-header` naming a header nobody sends. For a client that sends nothing the
+  address falls back to the peer, which is where this started; for a client that sends the header
+  itself, the answer depends entirely on `internal-proxies` still being loopback-only, which is why
+  that line is now written out and asserted. No test can go red for a platform move, since the tests
+  synthesise the header themselves and the profile test reads the file - what goes red is removing a
+  line from the file. Step 10 of the deployment smoke test is what catches the platform.

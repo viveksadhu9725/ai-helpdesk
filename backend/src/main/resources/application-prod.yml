@@ -79,17 +79,26 @@ spring:
 #  * THE VALVE IS ALREADY RUNNING. Sending X-Forwarded-For: 203.0.113.99 ourselves, the application
 #    then sees "203.0.113.99,103.85.10.75" and getRemoteAddr() = 162.158.162.113. The platform's own
 #    entry is gone from the header and has become the remote address - which is exactly what
-#    RemoteIpValve does, and it only does it when the immediate peer is trusted. The peer is
-#    loopback, already covered by Tomcat's default internal-proxies (::1/128, 127.0.0.0/8).
+#    RemoteIpValve does, and it only does it when the immediate peer is trusted. getLocalAddr() is
+#    ::1, so the request arrives over loopback and the trusted peer is loopback.
 #  * The CDN's own header cannot be forged. Sent one at a time: a forged True-Client-IP and a forged
 #    CF-IPCountry both reach the application OVERWRITTEN with the real values, and a forged
 #    CF-Connecting-IP is REFUSED AT THE EDGE with 403 "error code: 1000" - it never arrives at all.
 #
-# So: ask the valve for CF-Connecting-IP. The bucket becomes one per visitor, a forged
-# X-Forwarded-For stops mattering because nothing reads it any more, and internal-proxies is NOT
-# widened - the only peer ever trusted stays loopback, which nothing outside the container can be.
-# Trusting the CDN's ranges instead would also work and is refused: it would be safe only if nothing
-# except that CDN could open a connection here, which is not established. See DECISIONS D78.
+# So: ask the valve for CF-Connecting-IP, and NARROW internal-proxies to loopback while doing it.
+# Narrowing is not tidying, it is half the fix. Tomcat's default trusts nine ranges -
+# 10.0.0.0/8, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, fc00::/7, 172.16.0.0/12, ::1/128,
+# 127.0.0.0/8, fe80::/10 - and this profile is what the image runs by default (Dockerfile) and what
+# `docker compose --profile full up` runs. On a deployment with no CDN in front, the peer is then a
+# Docker bridge address inside 172.16.0.0/12, which the default trusts, and the valve takes
+# CF-Connecting-IP from the client VERBATIM: a different one per attempt evades the limit
+# completely, and somebody else's address spends their allowance. Left at the default this change
+# would have handed every self-hosted deployment the bug it fixes here.
+#
+# Loopback is what the measurement supports and nothing more: getLocalAddr() came back as ::1, so
+# the connection arrives on the loopback interface and the peer is the other end of it. Trusting the
+# CDN's ranges instead would also work for the hosted demo and is refused: it would be safe only if
+# nothing except that CDN could open a connection here, which is not established. See DECISIONS D78.
 #
 # Which of the two settings below actually switches the valve on: the remote-ip-header one, on its
 # own. TomcatWebServerFactoryCustomizer.asRemoteIp (checked in the bytecode of spring-boot-tomcat
@@ -129,8 +138,14 @@ server:
   tomcat:
     remoteip:
       # The CDN in front sets this to the address it accepted the request from, and refuses a
-      # request that carries one already. internal-proxies stays at Tomcat's default on purpose.
+      # request that carries one already - at the edge, which is a property of the edge and not of
+      # this application. Everything below the edge depends on the next line.
       remote-ip-header: CF-Connecting-IP
+      # Written out, NOT left at Tomcat's default. The default trusts nine ranges and this profile
+      # also runs with no CDN in front (the image, and docker compose --profile full), where any
+      # client would then get to name its own address. Only the two loopback addresses are trusted,
+      # which is what the live measurement showed the request actually arrives on.
+      internal-proxies: 127.0.0.1/32, ::1/128
 
 
 helpdesk:

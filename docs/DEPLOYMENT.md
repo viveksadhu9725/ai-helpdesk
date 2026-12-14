@@ -359,23 +359,27 @@ $web = New-Object Microsoft.PowerShell.Commands.WebRequestSession
 Invoke-WebRequest -Method Post "$base/api/v1/auth/login" -ContentType "application/json" -Body $body -WebSession $web | Out-Null
 $web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select-Object Name, Secure, HttpOnly, Path, Expires
 
-# 10. Has the login rate limit started working?  -> expect six 401s, three times over
-# This is a check in REVERSE, and the only step whose "pass" is the disappointing answer. The limit
-# counts failed attempts per client address, and on this platform the proxy reaches the service from
-# a pool of addresses, so every attempt opens a counting window of its own and the sixth is refused
-# no more than the first. Turning on the server's forwarded-header support was tried on the live
-# service and measured: it changed nothing, because the component that reads X-Forwarded-For only
-# acts when the immediate peer is one it trusts, and this platform's is not. See DECISIONS D76.
+# 10. Does the login rate limit work?  -> expect "401 401 401 401 401 429", three times over
+# The limit counts failed attempts per client address and email. The address comes from
+# CF-Connecting-IP, which the CDN in front sets itself and refuses to accept from a client, so it is
+# the visitor's own address and holds still across a burst (DECISIONS D78). Each burst uses a
+# different email, so each gets its own window of five.
 #
-# So six 401s is the expected result of all three bursts. A 429 anywhere means one of two things,
-# both worth knowing: the platform has changed underneath that decision, or somebody has set
-# server.request.header.forwarded.strategy to `none` - which does make the limit work, by giving
-# every visitor one shared allowance, and takes the https out of /v3/api-docs with it. Check step 2
-# before celebrating.
+# A sixth 401 instead of the 429 means the address stopped resolving - the header is gone, the
+# profile changed, or the service moved to a platform that does not send it. That is the failure
+# this step exists to catch, and it is the state the demo was in before H-021.
 #
-# The third burst is the one worth keeping: if the header were being believed, those six identical
-# forged addresses would share one window and the sixth would be refused. None of the three
-# addresses belongs to an account, so only the password can fail and nothing real is ever locked.
+# The second and third bursts are the ones worth keeping: X-Forwarded-For is not read at all any
+# more, so forging it - varying or fixed - must change nothing. If the fixed-forgery burst ever
+# differs from the other two, something has started believing a client-written header. None of the
+# three addresses belongs to an account, so only the password can fail and nothing real is ever
+# locked.
+#
+# The fourth line checks the premise the whole arrangement rests on, which no test in the repository
+# can reach: that the CDN refuses to pass a CF-Connecting-IP a client wrote. Expect 403 - and the
+# body "error code: 1000" if you look - rather than any answer from the application. A 401 here means
+# the request reached the application carrying a client's own address, which is the one result that
+# makes the three bursts above meaningless.
 $probe1 = @{ email = "rate-check@northbridge.example";   password = "not-the-password-9" } | ConvertTo-Json
 $probe2 = @{ email = "rate-check-2@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
 $probe3 = @{ email = "rate-check-3@northbridge.example"; password = "not-the-password-9" } | ConvertTo-Json
@@ -386,6 +390,7 @@ function Try-Login($body, $headers) {
 "no header      : " + ((1..6 | ForEach-Object { Try-Login $probe1 @{} }) -join " ")
 "forgery varies : " + ((1..6 | ForEach-Object { Try-Login $probe2 @{ "X-Forwarded-For" = "203.0.113.$_" } }) -join " ")
 "forgery fixed  : " + ((1..6 | ForEach-Object { Try-Login $probe3 @{ "X-Forwarded-For" = "203.0.113.99" } }) -join " ")
+"client-ip forged: " + (Try-Login $probe1 @{ "CF-Connecting-IP" = "203.0.113.99" })   # -> 403 from the edge
 
 # 11. Sign-up, and the two ways it should refuse.  -> 400, 400, 201, 409
 # Last on purpose: this is the only step that leaves something behind. The address is on
@@ -516,38 +521,48 @@ Two ways, and only the first is a setting:
 Two of these were open questions until the service was live. The live site settled both, and one of
 them came back as a no.
 
-- **The login rate limit does not work on this platform, and could not be made to.** The limit
-  counts failed attempts per client address and email. The platform's proxy reaches the container
-  from a pool of addresses, so every attempt opens a counting window of its own: **twenty failed
-  logins for one email produced no `429` at all.** That is worse than the shared-allowance problem
-  this was expected to be - nothing is slowing password guessing down on the hosted demo.
+- **The login rate limit leans on one header this platform happens to send.** The limit counts
+  failed attempts per client address and email, and the address a request arrives from here is the
+  CDN's edge, out of a pool - six requests from one client resolved to four different addresses, so
+  for a while every attempt opened a counting window of its own and **twenty failed logins for one
+  email produced no `429` at all.**
 
-  The obvious fix was deployed and measured, and it changed nothing.
-  `server.request.header.forwarded.strategy: web-server` hands the job to a Tomcat component that
-  only rewrites the address when the **immediate peer** is inside the private ranges it trusts, and
-  this platform's proxy is not. Three bursts of six failed logins - with no header, with a different
-  forged `X-Forwarded-For` each time, and with the same one six times - all came back as six `401`s.
-  The third proves the point: had the header been read, those six would have shared a window. The
-  setting is back to `none`, written out explicitly with the reasoning beside it.
+  It works now: the production profile asks Tomcat for `CF-Connecting-IP`, which the CDN sets itself
+  and **refuses to accept from a client** - a request carrying one is turned away at the edge with
+  `403` and `error code: 1000`. That last part is a property of the edge and not of this
+  application: a request that never passes the edge carries whatever header its sender typed.
 
-  Making it work means either telling Tomcat to believe `X-Forwarded-For` from any peer, which is
-  only safe if nothing but the platform's edge can reach the container and that is not established,
-  or limiting per account instead of per address, which lets somebody lock another person out. Both
-  need evidence first: what the platform actually sends can only be seen by logging a request's
-  headers from inside the deployment. The burst in [Part D](#part-d--smoke-test-after-a-deploy) is
-  kept as a check in reverse - six `401`s is expected, and a `429` would mean the platform changed.
-  [DECISIONS D76](DECISIONS.md) has the measurements and what is still unknown.
+  So `internal-proxies` is written out as `127.0.0.1/32, ::1/128` rather than left at Tomcat's
+  default, which trusts nine ranges including the `172.16.0.0/12` that a Docker bridge sits in. This
+  profile is also what the published image and `docker compose --profile full up` run, with no CDN
+  in front - at the default, a client of such a deployment could name its own address and skip the
+  limit entirely. Only the loopback peer is trusted now, which is what the measurement showed the
+  request arrives on. Telling Tomcat to believe `X-Forwarded-For` from the CDN's ranges instead
+  would also have worked for the hosted demo and was refused: it is only safe if nothing but the CDN
+  can open a connection to the container, and nothing establishes that.
 
-  What still applies meanwhile: BCrypt's cost is deliberately paid even for an email nobody has
+  The limit therefore travels with this CDN and not with the application. On a platform that sends
+  no such header, `remote-ip-header` names a header nobody sends; a client that sends nothing falls
+  back to the peer, which is where this started, and a client that sends the header itself is
+  refused only for as long as the trusted-peer list stays loopback-only.
+
+  Step 10 of [Part D](#part-d--smoke-test-after-a-deploy) is what catches a move: five `401`s and a
+  `429` means it works, six `401`s means the address has stopped resolving, and the forged
+  `CF-Connecting-IP` on the last line must come back `403` from the edge rather than anything at all
+  from the application. [DECISIONS D78](DECISIONS.md) has the full measurement, D76 the dead ends.
+
+  What applies regardless: BCrypt's cost is deliberately paid even for an email nobody has
   registered, so attempts cannot be told apart by timing, and passwords must be 8 to 72 characters
-  with a letter and a digit. On a demo whose two visitor accounts are published on purpose, the
-  limit was never what was protecting anything.
+  with a letter and a digit. The limit is also per instance and in memory, so a second instance
+  would double it.
 
-- **The `servers` entry in `/v3/api-docs` — never actually broken.** Earlier versions of this guide
-  warned it might say `http://` behind the proxy. It does not and never did: springdoc builds that
-  URL from the forwarded headers itself, independently of the server's own forwarded-header
-  support. The platform also replaces `X-Forwarded-Proto` with its own value, so a client cannot
-  talk it into `http://` either.
+- **The `servers` entry in `/v3/api-docs` — says `https://` today, and is not a measuring
+  instrument.** Earlier versions of this guide warned it might say `http://` behind the proxy, and
+  for two hours during H-020d it did. What it reports is springdoc's own reading of a request rather
+  than the server's, so it cannot be used to find out what the application received - it has been
+  seen echoing an `X-Forwarded-Host` in a configuration where the server was given no host header to
+  apply at all. The scheme itself is rewritten by Tomcat's valve from `X-Forwarded-Proto`, and
+  `ForwardedHeadersTest` pins that the application still reads a forwarded request as secure.
 
 One limit is real and left alone on purpose:
 

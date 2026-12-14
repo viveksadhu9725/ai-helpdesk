@@ -97,10 +97,10 @@ public class AuthController {
 			content = @Content(mediaType = PROBLEM_JSON, schema = @Schema(implementation = ProblemDetail.class)))
 	public ResponseEntity<AuthResponse> login(@Valid @RequestBody LoginRequest request,
 			HttpServletRequest httpRequest) {
-		// The visitor's address, not the proxy's: behind a reverse proxy the prod profile turns on
-		// forwarded-header support, so the server has already taken it from X-Forwarded-For, read
-		// from the right so a client cannot choose its own (application-prod.yml,
-		// ForwardedHeadersTest). Without that support this is the peer, which is the proxy.
+		// The visitor's address, not the proxy's: the prod profile has the server take it from the
+		// CDN's own CF-Connecting-IP header, and trust that header only from a loopback peer, so a
+		// client cannot choose its own (application-prod.yml, ForwardedHeadersTest). X-Forwarded-For
+		// is not read at all. Without that configuration this is the peer, which is the proxy.
 		return withRefreshCookie(ResponseEntity.ok(), authService.login(request, httpRequest.getRemoteAddr()));
 	}
 

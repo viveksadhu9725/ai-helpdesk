@@ -58,32 +58,94 @@ spring:
       # characters like [32m instead of colours.
       enabled: never
 
-# No server.request.header.forwarded.strategy here, and that is deliberate - leaving it out is NOT
-# the same as setting `none`, which is the mistake this comment exists to stop.
+# Where the visitor's address comes from, which is what the login rate limit counts on.
 #
-# Spring Boot 4.2 resolves the setting in ForwardedHeaderStrategy.get(): the new property, else the
-# deprecated server.forward-headers-strategy, and adaptDeprecated(null) returns null. So "absent" is
-# a third state, not a synonym for NONE, and Boot decides what to do with it. On this platform that
-# decision turns forwarded-header support ON.
+# MEASURED on the live service, by reading one real request's own headers back from inside it.
+# Until that reading existed, four rounds of this were reasoning backwards from the rate limiter's
+# behaviour to what the proxy must be sending, and every one of those inferences had an explanation
+# that had not been listed. What arrives:
 #
-# Measured, by setting it to `none` on the live service and watching what broke:
-#   * /v3/api-docs `servers` changed from https://... to http://..., because nothing was reading
-#     X-Forwarded-Proto any more. Swagger UI is served over https, so "Try it out" then fires a
-#     cross-scheme request that the browser blocks outright - confirmed in a browser, not inferred:
-#     fetch("http://<host>/actuator/health") from the https page failed with "Failed to fetch".
-#     That is the one thing the README asks a visitor to click.
-#   * A forged X-Forwarded-Host stopped being echoed back, which is the same cause.
-#   * The login rate limit started working: getRemoteAddr() became the proxy's own address, which
-#     holds still, so eight bursts of six failed logins all gave five 401s then a 429.
+#   getRemoteAddr()          172.69.94.19   a CDN address, NOT a private one
+#   getLocalAddr()           ::1            the connection itself arrives on loopback
+#   X-Forwarded-For          one entry, the real client address
+#   CF-Connecting-IP         the real client address
+#   True-Client-IP           the real client address
 #
-# So the two things trade off against each other here, and the demo needs the scheme more than it
-# needs a shared allowance. Leaving the setting out keeps the behaviour the service shipped with.
-# D76 has the measurements and what H-021 has to weigh, which is `none` together with an explicit
-# OpenAPI server URL so the scheme does not depend on this at all.
+#  * The resolved address DOES NOT HOLD STILL. Six requests from one client, seconds apart, gave
+#    162.158.162.113 five times and 172.71.198.70 once; other batches gave 172.70.219.81 and
+#    172.69.94.19. All of them are the CDN's ranges, so the limiter was counting the CDN's edge out
+#    of a pool - mostly the same one, sometimes not, which is why some earlier bursts of six reached
+#    a 429 and others did not.
+#  * THE VALVE IS ALREADY RUNNING. Sending X-Forwarded-For: 203.0.113.99 ourselves, the application
+#    then sees "203.0.113.99,103.85.10.75" and getRemoteAddr() = 162.158.162.113. The platform's own
+#    entry is gone from the header and has become the remote address - which is exactly what
+#    RemoteIpValve does, and it only does it when the immediate peer is trusted. getLocalAddr() is
+#    ::1, so the request arrives over loopback and the trusted peer is loopback.
+#  * The CDN's own header cannot be forged. Sent one at a time: a forged True-Client-IP and a forged
+#    CF-IPCountry both reach the application OVERWRITTEN with the real values, and a forged
+#    CF-Connecting-IP is REFUSED AT THE EDGE with 403 "error code: 1000" - it never arrives at all.
 #
-# `framework` is not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides getRemoteAddr
-# as well as getScheme (checked in spring-web-7.0.11), and the filter has no trusted-peer concept,
-# so the rate-limit bucket would become whatever a client puts in the header.
+# So: ask the valve for CF-Connecting-IP, and NARROW internal-proxies to loopback while doing it.
+# Narrowing is not tidying, it is half the fix. Tomcat's default trusts nine ranges -
+# 10.0.0.0/8, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, fc00::/7, 172.16.0.0/12, ::1/128,
+# 127.0.0.0/8, fe80::/10 - and this profile is what the image runs by default (Dockerfile) and what
+# `docker compose --profile full up` runs. On a deployment with no CDN in front, the peer is then a
+# Docker bridge address inside 172.16.0.0/12, which the default trusts, and the valve takes
+# CF-Connecting-IP from the client VERBATIM: a different one per attempt evades the limit
+# completely, and somebody else's address spends their allowance. Left at the default this change
+# would have handed every self-hosted deployment the bug it fixes here.
+#
+# Loopback is what the measurement supports and nothing more: getLocalAddr() came back as ::1, so
+# the connection arrives on the loopback interface and the peer is the other end of it. Trusting the
+# CDN's ranges instead would also work for the hosted demo and is refused: it would be safe only if
+# nothing except that CDN could open a connection here, which is not established. See DECISIONS D78.
+#
+# Which of the two settings below actually switches the valve on: the remote-ip-header one, on its
+# own. TomcatWebServerFactoryCustomizer.asRemoteIp (checked in the bytecode of spring-boot-tomcat
+# 4.2.0) starts from Usage.FOR_FORWARDED_REQUEST_HEADERS and moves to Usage.ALWAYS as soon as
+# protocol-header or remote-ip-header has text, and ALWAYS means installed whatever the strategy
+# says. Tried and confirmed: with remote-ip-header set, strategy=none behaves exactly like
+# strategy=web-server.
+#
+# The strategy is written out anyway, because leaving it absent is a THIRD STATE and not a synonym
+# for `none`: ForwardedRequestHeadersAdapter asks ForwardedHeaderStrategy.get() first and, when that
+# is null, falls back to CloudPlatform.getActive(environment) - web-server if a platform is detected,
+# none if not. That deduction is how this service got a valve in the first place, and it would
+# disappear the day the detection stops. It also does one thing of its own:
+# addRemoteIpValveIfNecessary hands the valve X-Forwarded-Host and X-Forwarded-Port only when the
+# strategy asked for it. And it keeps the valve there if the CDN header line is ever changed or
+# removed, reading the default X-Forwarded-For again. The scheme comes from Tomcat's own default
+# protocolHeader, X-Forwarded-Proto (tomcat-embed-core 11.0.27), so it survives either way.
+#
+# What `none` cost when the header line was not there either, measured the hard way in H-020d:
+# /v3/api-docs `servers` dropped from https:// to http://, Swagger UI (served over https) then fired
+# cross-scheme requests the browser refuses, and fetch("http://<host>/actuator/health") from that
+# page failed with "Failed to fetch" - the one thing the README asks a visitor to click.
+# ForwardedHeadersTest pins that the application still reads the request as secure, by way of the
+# Strict-Transport-Security header, which Spring Security writes only on a secure request. It does
+# NOT pin it by reading /v3/api-docs back: that URL is springdoc's own reading of the request and
+# not the server's, which is visible in the fact that it echoes an X-Forwarded-Host even when Boot
+# has not given the valve a host header to apply.
+#
+# `framework` is still not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides
+# getRemoteAddr as well as getScheme (checked in spring-web-7.0.11) and the filter has no
+# trusted-peer concept, so the bucket would become whatever a client puts in the header.
+server:
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+  tomcat:
+    remoteip:
+      # The CDN in front sets this to the address it accepted the request from, and refuses a
+      # request that carries one already - at the edge, which is a property of the edge and not of
+      # this application. Everything below the edge depends on the next line.
+      remote-ip-header: CF-Connecting-IP
+      # Written out, NOT left at Tomcat's default. The default trusts nine ranges and this profile
+      # also runs with no CDN in front (the image, and docker compose --profile full), where any
+      # client would then get to name its own address. Only the two loopback addresses are trusted,
+      # which is what the live measurement showed the request actually arrives on.
+      internal-proxies: 127.0.0.1/32, ::1/128
 
 
 helpdesk:

@@ -100,9 +100,9 @@ Template:
 
 ## D14: A small in-memory login rate limiter (2026-12-01, task H-006)
 - Context: without a limit, an attacker can guess passwords as fast as BCrypt allows.
-- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()`, which behind a reverse proxy is the proxy rather than the visitor. On the deployment it could not be made to resolve to the visitor at all, so the limit counts nothing useful there - measured, and written up with what would have to change, in D76.
+- Decision: my own `LoginRateLimiter`, no extra library: at most 5 attempts per minute for each pair of client address and normalized email, in a fixed one-minute window that starts with the first attempt. Every attempt counts, successful or not. Blocked attempts get `429 RATE_LIMITED` with `Retry-After` in seconds, and never reach the database or BCrypt. Time comes from the injected `Clock`. Windows live in a `ConcurrentHashMap` (updated atomically with `compute`), and expired ones are removed at most once a minute. A warning is logged once per blocked window, with the address but not the email. The client address is `HttpServletRequest.getRemoteAddr()`, which behind a reverse proxy is the proxy rather than the visitor. On the deployment it resolves to the visitor: the prod profile asks Tomcat's valve for `CF-Connecting-IP`, which the CDN in front sets itself and refuses to accept from a client (D78). Getting there took the measurement written up in D76.
 - Why: about 60 lines that I can test completely with a movable clock, against a dependency (Bucket4j) for one counter. Keying on address and email together means people behind one shared address (a college network) don't lock each other out, and one attacker can't lock a real user out from elsewhere. Memory stays bounded: only pairs seen in the last minute are kept, and creating a new pair costs one BCrypt check, which caps how fast pairs can grow.
-- Trade-offs / alternatives: the state is per instance and lost on restart, fine for one instance; several instances would need a shared store such as Redis. An attacker with many addresses can still try one account slowly from each; a per-account limit would cover that, at the cost of letting attackers lock accounts. Behind a reverse proxy `getRemoteAddr()` is the proxy's address. That turned out to be the optimistic case: on the deployed service the proxy answers from a pool, so instead of one shared counter there was no working counter at all, and the forwarded-header settings could not recover the visitor's address either (D76). A per-account limit would not care about the address, and is the alternative to weigh if that stays true.
+- Trade-offs / alternatives: the state is per instance and lost on restart, fine for one instance; several instances would need a shared store such as Redis. An attacker with many addresses can still try one account slowly from each; a per-account limit would cover that, at the cost of letting attackers lock accounts. Behind a reverse proxy `getRemoteAddr()` is the proxy's address. That turned out to be the optimistic case: on the deployed service the proxy answers from a pool, so for a while there was no working counter at all rather than one shared counter (D76). It is fixed - the address now comes from the CDN's own header (D78) - but it is fixed per platform, and a move to one that sends no such header brings the problem back. A per-account limit would not care about the address, and is the alternative to weigh if that happens.
 
 ## D15: CSRF protection stays off for the bearer-token API (2026-12-01, task H-006)
 - Context: Spring Security enables CSRF protection by default, which makes every POST without a CSRF token fail.
@@ -965,6 +965,13 @@ Template:
 
 ## D76: The proxy's header cannot be read on this platform, so the login limit does not work there (2026-12-14, task H-020b)
 
+- **Superseded by D78 (2026-12-14, task H-021).** The address *can* be read: `CF-Connecting-IP`
+  carries it, the CDN refuses a forged one at the edge, and the limit works on the deployment now.
+  This entry is kept because the reasoning in it still holds and because it set the condition that
+  finally settled it - read one real request from inside the deployment before changing anything.
+  Two things in it are wrong and are marked below: the measurements that read `/v3/api-docs` back
+  (springdoc derives that URL itself, so they measured springdoc and not the request), and the
+  conclusion that writing out the strategy is half of any fix.
 - Context: the login rate limit counts failed attempts per client address and email, and takes that
   address from `getRemoteAddr()`. When I first wrote this decision the service was not deployed yet,
   so it said to change nothing and settle it with the live site in front of me. It is deployed now,
@@ -979,7 +986,13 @@ Template:
   expected one allowance shared by every visitor, which is merely annoying - and it means nothing is
   slowing password guessing down on the live site today.
 - What the platform does with each forwarded header, measured by sending one and reading the
-  `servers` entry of `/v3/api-docs` back:
+  `servers` entry of `/v3/api-docs` back. **The instrument is not sound** (D78): that URL is
+  springdoc's reading of the request and not the server's, which shows up in its echoing an
+  `X-Forwarded-Host` in a configuration where Boot gives the valve no host header to apply. What
+  came back therefore describes springdoc's view, not what the application received. D78 read the
+  request object directly instead; where the two disagree, D78 is the one to believe. Why the live
+  run here went to `http://` when a local one in the same state does not is **not explained** - I
+  have no mechanism that fits both, and did not go looking once the request itself could be read.
   - It **replaces** `X-Forwarded-Proto`: a request sent with `X-Forwarded-Proto: http` still came
     back as `https://`.
   - It **passes `X-Forwarded-Host` and `X-Forwarded-Port` through** from the client untouched: a
@@ -1182,3 +1195,124 @@ Template:
     a feature that is worth trying, and the message says so.
   - After a demo reset the accounts come back with the passwords from the environment, so rotating
     one still means changing it on the service *and* in the README (D64). That has not changed.
+
+## D78: The visitor's address comes from `CF-Connecting-IP`, and only loopback is ever trusted (2026-12-14, task H-021)
+
+- Context: D76 left the login rate limit not working on the deployment and said plainly that
+  everything about the fix was a guess until one real request's headers had been read from inside it.
+  That reading now exists. A temporary, agent-only endpoint returned what the application receives,
+  and it settles the question - including two of my own earlier conclusions.
+- **What actually arrives.** One request, nothing forged:
+
+  | What | Value |
+  |---|---|
+  | `getRemoteAddr()` | `172.69.94.19` - a CDN address, not a private one |
+  | `getLocalAddr()` | `::1` - the connection arrived on loopback |
+  | `getScheme()` / `isSecure()` | `https` / `true` |
+  | `X-Forwarded-For` | one entry, the real client address |
+  | `X-Forwarded-Proto` | `https` |
+  | `CF-Connecting-IP`, `True-Client-IP` | the real client address |
+  | also present | `CF-IPCountry`, `CF-RAY`, `CF-Visitor`, `cdn-loop`, `render-proxy-ttl`, `rndr-id`, `X-Request-Start` |
+  | not present | `X-Forwarded-Host`, `X-Forwarded-Port`, `Forwarded`, `Via` |
+
+- **The resolved address does not hold still.** Six requests from one client, seconds apart, resolved
+  to `162.158.162.113` five times and `172.71.198.70` once; later batches gave `172.70.219.81` and
+  `172.69.94.19`. All four are in the CDN's ranges. So the address the limiter counts on is the CDN's
+  edge, out of a pool - mostly the same one, sometimes not. That is why some earlier bursts of six
+  reached a `429` and others did not, which had looked like two contradictory measurements and was
+  really one flaky one.
+- **The valve is running, and it eats the header.** Sending `X-Forwarded-For: 203.0.113.99` myself,
+  the application then sees `X-Forwarded-For: 203.0.113.99,103.85.10.75` and
+  `getRemoteAddr() = 162.158.162.113`. The platform's own entry is *gone from the header* and has
+  *become the remote address*. That is precisely what `RemoteIpValve` does: walk the header right to
+  left, stop at the first entry that is not an internal proxy, make it the remote address, and
+  rewrite the header to what it did not consume. So the immediate peer is trusted - it is loopback,
+  which Tomcat's default `internal-proxies` covers along with eight other ranges, and which
+  `getLocalAddr() = ::1` says independently.
+- This confirms D76's leading hypothesis and **kills the alternative I had been entertaining**, that
+  `ForwardedHeaderFilter` was installed instead: the filter reads the *leftmost* entry, so
+  `getRemoteAddr()` would have come back as my forged `203.0.113.99`. It did not.
+- **The CDN's own header cannot be forged.** Tested one header at a time:
+
+  | Forged | Result |
+  |---|---|
+  | `True-Client-IP` | reaches the application, **overwritten** with the real client address |
+  | `CF-IPCountry` | reaches the application, **overwritten** |
+  | `CF-Connecting-IP` | **refused at the edge**, `403` with the body `error code: 1000`. It never reaches the application at all |
+
+- Decision: **read the client address from `CF-Connecting-IP`**, with
+  `server.tomcat.remoteip.remote-ip-header: CF-Connecting-IP` in the prod profile.
+  - `internal-proxies` is **narrowed**, to `127.0.0.1/32, ::1/128`, and that is half the decision
+    rather than tidying. Tomcat's default trusts nine ranges - `10.0.0.0/8`, `192.168.0.0/16`,
+    `169.254.0.0/16`, `100.64.0.0/10`, `fc00::/7`, `172.16.0.0/12`, `::1/128`, `127.0.0.0/8`,
+    `fe80::/10` - and a peer inside any of them is trusted to speak for the client, after which the
+    valve takes `CF-Connecting-IP` verbatim with no validation of any kind. This profile is what
+    the published image runs (`backend/Dockerfile`) and what `docker compose --profile full up`
+    runs, where there is no CDN in front and the peer is a Docker bridge address inside
+    `172.16.0.0/12`. At the default, this decision would have handed every self-hosted deployment
+    the exact bug it fixes for the hosted one: a different `CF-Connecting-IP` per attempt evades
+    the limit completely, and somebody else's address spends their allowance. Loopback is what the
+    measurement supports - `getLocalAddr()` came back `::1` - and nothing more.
+  - `X-Forwarded-For` stops being read, so a visitor's own entry in it stops mattering altogether.
+  - The scheme keeps working, because the valve goes on reading `X-Forwarded-Proto` - that is the
+    thing H-020d broke, so a test pins it instead of a hope.
+- **Which setting does the work, and a correction to D76 while I am at it.** D76 said absent is a
+  third state, which is true, and I had concluded from it that writing `web-server` is half the fix.
+  It is not: `server.tomcat.remoteip.remote-ip-header` switches the valve on by itself.
+  `TomcatWebServerFactoryCustomizer.asRemoteIp` (read in the bytecode of `spring-boot-tomcat` 4.2.0)
+  starts from `Usage.FOR_FORWARDED_REQUEST_HEADERS` and moves to `Usage.ALWAYS` the moment
+  `protocol-header` or `remote-ip-header` has text, and `ALWAYS` means installed whatever the
+  strategy says. I tried it: with the header set, `strategy=none` behaves the same as
+  `strategy=web-server` for everything this change is about. The strategy is written out anyway, and
+  it is not decoration: `TomcatWebServerFactory.addRemoteIpValveIfNecessary` hands the valve
+  `X-Forwarded-Host` and `X-Forwarded-Port` *only* when the strategy asked for it, so without it the
+  valve rewrites the address and the scheme but not the host. It also keeps the valve there for the
+  day somebody removes the header line - reading the default `X-Forwarded-For` - instead of going
+  back to being deduced from `CloudPlatform.getActive(environment)`. The scheme itself comes from
+  Tomcat's own default `protocolHeader`, `X-Forwarded-Proto` (read in `tomcat-embed-core` 11.0.27),
+  which is why it keeps working either way.
+- **What pins it, and what cannot.** `ForwardedHeadersTest` boots a real server on a random port and
+  checks that two addresses in `CF-Connecting-IP` get an allowance each (this fails if the header
+  setting is removed - verified by removing it), that an `X-Forwarded-For` the client writes decides
+  nothing, and that the application still reads a forwarded request as secure. That last one is
+  measured through `Strict-Transport-Security`, which Spring Security writes only on a secure
+  request, with a companion test that sends no header and requires the header to be absent. Reading
+  `/v3/api-docs` back was the obvious check and is not a sound instrument: that URL is springdoc's
+  own reading of the request rather than the server's. With `strategy=none`, where Boot gives the
+  valve no host header at all, the document still came back carrying the `X-Forwarded-Host` of the
+  request - so it reports something above the request object and cannot say what the application
+  received.
+- **"Trust any peer" was the other option and is still refused.** Widening `internal-proxies` to
+  cover the CDN's ranges would make the valve walk past the edge address to the client's own entry,
+  and would also work. What would have to be true first is that *nothing except that CDN can open a
+  connection to this container* - because the moment something can, it writes its own
+  `X-Forwarded-For` and picks its own allowance, or pushes somebody else into a used-up one. Nothing
+  establishes that: the platform documents neither the address its proxy connects from nor whether
+  the container is reachable any other way. `CF-Connecting-IP` needs none of it, which is why it wins
+  even though both would fix the symptom.
+- **What this nearly shipped, recorded because the measurement did not protect me from it.** I read
+  Tomcat's nine-range default out of the bytecode myself, and then wrote "the only peer ever trusted
+  stays loopback" into five files, including two that a reader is meant to trust. The reasoning that
+  refused the CDN-ranges option - that it needs a premise nothing establishes - applied word for word
+  to what I had actually configured, with nine ranges instead of one. A review of the diff caught it.
+  `ForwardedHeadersFromAnUntrustedPeerTest` now reproduces it: with loopback inside the trusted set,
+  six attempts under six forged addresses get six allowances and the test fails with `401` where it
+  requires `429`.
+- Why not a per-account limit (D14's alternative): it is not needed any more. It was the answer if
+  the address turned out to be unreadable, and it is readable. It also carries the cost D14 named,
+  that somebody can lock another person out of their own account.
+- Why not `none` plus a pinned OpenAPI server URL (D76's fallback): it stabilises on the proxy's
+  address, which is one allowance shared by the entire internet - five wrong guesses from anybody
+  locks out everybody for the rest of the minute. Strictly worse, and now unnecessary.
+- Two things the limit still does not do, neither of them new: the key is the exact address string,
+  so an IPv6 visitor - who controls at least a `/64` - can rotate the low bits for a fresh allowance
+  each time, which keying the `/64` would close; and the address logged at WARN for a blocked window
+  (D14) used to be the CDN's edge and is now an identifiable visitor, which is a change in what that
+  line means even though the line did not change.
+- What this costs: the application is tied to this CDN's header. Moving to a platform without it
+  leaves `remote-ip-header` naming a header nobody sends. For a client that sends nothing the
+  address falls back to the peer, which is where this started; for a client that sends the header
+  itself, the answer depends entirely on `internal-proxies` still being loopback-only, which is why
+  that line is now written out and asserted. No test can go red for a platform move, since the tests
+  synthesise the header themselves and the profile test reads the file - what goes red is removing a
+  line from the file. Step 10 of the deployment smoke test is what catches the platform.

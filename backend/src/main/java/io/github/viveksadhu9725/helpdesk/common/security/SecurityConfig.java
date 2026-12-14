@@ -73,6 +73,12 @@ public class SecurityConfig {
 				// User admin. Checked here, before the body is read, so other roles get a 403 and
 				// never a validation error. The controller's @PreAuthorize checks again.
 				.requestMatchers("/api/v1/users", "/api/v1/users/**").hasRole("ADMIN")
+				// Temporary, and goes away with RequestOriginController. Sign-up is public and has
+				// no rate limit of its own, so "authenticated" on the public demo means "anyone who
+				// can send one POST". This does not make the probe secret - the demo agent's
+				// password is published in the README - it only keeps it off accounts a stranger
+				// created for themselves, and would mean something if those passwords were rotated.
+				.requestMatchers("/api/v1/diagnostics/**").hasAnyRole("AGENT", "ADMIN")
 				// Configuration: everyone signed in reads categories and SLA policies; only admins
 				// change them. Settings are admin-only, reads included.
 				.requestMatchers(HttpMethod.GET, CONFIGURATION_READS).authenticated()

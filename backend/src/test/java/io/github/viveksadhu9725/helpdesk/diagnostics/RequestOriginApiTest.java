@@ -37,11 +37,22 @@ class RequestOriginApiTest {
 		assertThat(mvc.get().uri(PATH)).hasStatus(HttpStatus.UNAUTHORIZED);
 	}
 
+	/**
+	 * Sign-up is public and has no rate limit, so a token by itself is not much of a gate on the
+	 * public demo. Customers are refused as well, which leaves accounts a stranger created for
+	 * themselves outside.
+	 */
+	@Test
+	void customersAreRefused() {
+		assertThat(mvc.get().uri(PATH).header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.CUSTOMER)))
+			.hasStatus(HttpStatus.FORBIDDEN);
+	}
+
 	@Test
 	void itReportsTheAddressTheServerSeesAndTheForwardingHeadersThatArrived() {
 		MvcTestResult result = mvc.get()
 			.uri(PATH)
-			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.CUSTOMER))
+			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.AGENT))
 			.header("X-Forwarded-For", "203.0.113.5, 10.0.0.9")
 			.header("CF-Connecting-IP", "203.0.113.5")
 			.exchange();
@@ -67,7 +78,7 @@ class RequestOriginApiTest {
 	void twoHeadersOfTheSameNameAreReportedSeparatelyAndInOrder() {
 		MvcTestResult result = mvc.get()
 			.uri(PATH)
-			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.CUSTOMER))
+			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.AGENT))
 			.header("X-Forwarded-For", "203.0.113.5")
 			.header("X-Forwarded-For", "10.0.0.9")
 			.exchange();
@@ -82,7 +93,7 @@ class RequestOriginApiTest {
 	void aForwardingHeaderThatDidNotArriveIsNotReportedAsEmpty() {
 		MvcTestResult result = mvc.get()
 			.uri(PATH)
-			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.CUSTOMER))
+			.header(HttpHeaders.AUTHORIZATION, testUsers.bearer(Role.AGENT))
 			.exchange();
 
 		assertThat(result).hasStatusOk();
@@ -93,24 +104,43 @@ class RequestOriginApiTest {
 	 * The header names are listed so that a header nobody thought of can still be spotted, but a
 	 * value is only returned for the forwarding headers. Otherwise the probe would hand a caller
 	 * their own access token back, along with anything else a proxy had added.
+	 *
+	 * <p>The request carries one forwarding header and one that is not, so the key set is checked
+	 * against something rather than against an empty map: it has to be exactly the forwarding one.
+	 * Widening the list to echo arbitrary headers fails this.
 	 */
 	@Test
 	void itNamesEveryHeaderButOnlyReturnsTheValuesOfForwardingHeaders() throws Exception {
-		String bearer = testUsers.bearer(Role.CUSTOMER);
+		String bearer = testUsers.bearer(Role.AGENT);
 
-		MvcTestResult result = mvc.get().uri(PATH).header(HttpHeaders.AUTHORIZATION, bearer).exchange();
+		MvcTestResult result = mvc.get()
+			.uri(PATH)
+			.header(HttpHeaders.AUTHORIZATION, bearer)
+			.header("X-Forwarded-For", "203.0.113.5")
+			.exchange();
 
 		assertThat(result).hasStatusOk();
-		assertThat(result).bodyJson().extractingPath("$.headerNames").asArray().contains("authorization");
-		assertThat(result).bodyJson().extractingPath("$.forwardingHeaders").asMap().doesNotContainKey("authorization");
+		assertThat(result).bodyJson()
+			.extractingPath("$.headerNames")
+			.asArray()
+			.contains("authorization", "x-forwarded-for");
+		assertThat(result).bodyJson()
+			.extractingPath("$.forwardingHeaders")
+			.asMap()
+			.containsOnlyKeys("X-Forwarded-For");
 		assertThat(result.getResponse().getContentAsString()).doesNotContain(bearer.substring("Bearer ".length()));
 	}
 
+	/**
+	 * The second assertion is a positive control: without it this test would also pass if the
+	 * document stopped being generated, or if the path expression were malformed.
+	 */
 	@Test
 	void itIsNotInThePublicApiDocument() {
 		assertThat(mvc.get().uri("/v3/api-docs")).hasStatusOk()
 			.bodyJson()
 			.doesNotHavePath("$.paths['" + PATH + "']");
+		assertThat(mvc.get().uri("/v3/api-docs")).bodyJson().hasPath("$.paths['/api/v1/auth/login']");
 	}
 
 }

@@ -28,10 +28,13 @@ import jakarta.servlet.http.HttpServletRequest;
  * received, so the contents of {@code X-Forwarded-For} on the deployment have never once been read.
  * This endpoint reads them.
  *
- * <p>Why it is safe to run on a public demo, and the two tests that hold it to that:
+ * <p>Why it is safe to run on a public demo, and the tests that hold it to that:
  * <ul>
- * <li>It needs a valid access token. The security rules end in {@code anyRequest().authenticated()},
- * so no separate rule is needed, and an anonymous caller gets a 401.</li>
+ * <li>It needs an agent's or admin's access token ({@code SecurityConfig}); anonymous callers get a
+ * 401 and customers a 403. A token on its own would not be much of a gate here, because sign-up is
+ * public and has no rate limit of its own, so anyone can hold a customer token a second later. The
+ * role rule does not make the endpoint secret either - the demo agent's password is published in
+ * the README - it keeps it off accounts a stranger created for themselves.</li>
  * <li>It answers only about the request that asked. There is no way to ask it about anybody else,
  * so a caller learns nothing they could not have learnt by looking at their own network traffic -
  * except what the proxy in front adds, which is the point.</li>

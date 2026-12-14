@@ -1328,10 +1328,14 @@ Template:
   `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;
   font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self';
   frame-ancestors 'none'`, plus `Referrer-Policy: no-referrer`.
-- **`'unsafe-inline'` is in `style-src` and nowhere else, and that is the whole compromise.** Swagger
-  UI is a React application that sets style attributes on elements, which CSP counts as inline style
-  and refuses without it. There is no version of this that keeps the page working and the directive
-  out, short of serving a patched build. Scripts are the ones that matter for script injection and
+- **`'unsafe-inline'` is in `style-src` and nowhere else, and it is the cautious choice rather than
+  a proven requirement.** What is established: the page renders with it, checked in a browser. What
+  is not: whether it renders without it. I first wrote that React's inline styles force the
+  directive; a review pointed out that React applies them through the CSSOM, which CSP does not
+  govern, and it is right - so the reason I gave was wrong even though the setting may still be
+  needed. Swagger UI 5.35.1's `index.html` carries no inline `<style>` either. Worth revisiting with
+  `Content-Security-Policy-Report-Only` and a browser console, which costs one deploy and would let
+  the directive go. Scripts are the ones that matter for script injection and
   they stay `'self'`: I checked the webjar this build serves rather than assuming, and its
   `index.html` carries no inline `<script>` at all - the initialiser is a separate file - so nothing
   needed relaxing there. `'unsafe-eval'` is absent and a test asserts it stays absent.

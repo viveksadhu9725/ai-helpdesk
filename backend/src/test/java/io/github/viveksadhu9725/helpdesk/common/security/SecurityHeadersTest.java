@@ -55,30 +55,37 @@ class SecurityHeadersTest {
 	}
 
 	/**
-	 * Spelled out directive by directive, so the constant cannot quietly lose one. Asserting it
-	 * against itself, as the test above does, only proves the header arrives; this says what it has
-	 * to contain. {@code 'unsafe-inline'} appears once and only for styles - if it ever turns up in
-	 * {@code script-src}, the policy has stopped being worth having.
+	 * Every directive compared whole, so the policy cannot be widened without this going red.
+	 * Written this way on purpose: asserting that the policy {@code contains} each directive lets
+	 * {@code img-src 'self' data:} quietly become {@code img-src 'self' data: *} and still pass,
+	 * because the old value is a prefix of the new one. Splitting on the separator and comparing
+	 * the whole set closes that.
+	 *
+	 * <p>Asserting the header against the constant, as the test above does, only proves it arrives.
+	 * This is what says the constant is worth sending. It needs no server, but it lives here beside
+	 * the tests that do, because it is the same subject.
 	 */
 	@Test
 	void theContentSecurityPolicyClosesWhatItShould() {
-		assertThat(SecurityConfig.CONTENT_SECURITY_POLICY)
-			.contains("default-src 'self'")
-			.contains("script-src 'self';")
-			.contains("style-src 'self' 'unsafe-inline'")
-			.contains("img-src 'self' data:")
-			.contains("object-src 'none'")
-			.contains("base-uri 'self'")
-			.contains("form-action 'self'")
-			.contains("frame-ancestors 'none'")
-			.doesNotContain("script-src 'self' 'unsafe-inline'")
-			.doesNotContain("unsafe-eval");
+		assertThat(SecurityConfig.CONTENT_SECURITY_POLICY.split("; "))
+			.containsExactly("default-src 'self'",
+					"script-src 'self'",
+					"style-src 'self' 'unsafe-inline'",
+					"img-src 'self' data:",
+					"font-src 'self'",
+					"connect-src 'self'",
+					"object-src 'none'",
+					"base-uri 'self'",
+					"form-action 'self'",
+					"frame-ancestors 'none'");
 	}
 
 	/**
-	 * Swagger UI has to keep working under that policy. This cannot prove a browser renders it - only
-	 * a browser can - but it does prove the page and the files it pulls are same-origin, which is
-	 * what {@code 'self'} allows. A webjar that started serving from a CDN would fail here.
+	 * Swagger UI has to keep working under that policy, and this test does <em>not</em> prove that.
+	 * It proves four URLs answer from this origin, which is the floor rather than the check: it
+	 * never reads {@code index.html}, so it cannot speak for what the page actually pulls, and a
+	 * webjar rewritten to load from a CDN would leave these four answering and this test green.
+	 * Whether the page renders is checked in a browser and recorded in D79.
 	 */
 	@Test
 	void swaggerUiAndItsFilesAreServedFromThisOrigin() {

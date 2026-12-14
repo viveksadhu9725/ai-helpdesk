@@ -92,9 +92,18 @@ public class SecurityConfig {
 				// The policy has to let Swagger UI run, which is the one page this API serves and
 				// the only thing a visitor is asked to click. Checked against the webjar it serves
 				// rather than guessed: its index.html carries no inline <script> (the initialiser is
-				// a separate file), so scripts stay 'self' with no 'unsafe-inline'. Styles cannot:
-				// Swagger UI is React and sets style attributes on elements, which CSP counts as
-				// inline style. data: is in img-src because its icons are data URIs.
+				// a separate file), so scripts stay 'self' with no 'unsafe-inline'.
+				//
+				// style-src keeps 'unsafe-inline' as the cautious choice rather than a proven
+				// requirement: the page renders with it (checked in a browser) and I have not
+				// checked whether it renders without. Written down honestly in D79 rather than
+				// justified by a mechanism I had not verified.
+				//
+				// data: IS needed in img-src, which is worth stating because it looks like a
+				// gratuitous relaxation: swagger-ui.css carries twenty data:image/svg URIs on
+				// live controls - .checkbox, .copy-to-clipboard, .dialog-ux and .model-toggle.
+				// (Its favicons are ordinary files, and the four data: PNGs belong to debug-grid
+				// rules nothing ever applies, so neither of those is the reason.)
 				.contentSecurityPolicy(policy -> policy.policyDirectives(CONTENT_SECURITY_POLICY))
 				// Not a default of the servlet stack, unlike the reactive one. An API has no use for
 				// sending its own addresses to anywhere else, so nothing is sent.

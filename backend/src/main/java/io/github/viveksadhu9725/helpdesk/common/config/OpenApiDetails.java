@@ -51,6 +51,12 @@ class OpenApiDetails implements OpenApiCustomizer {
 	/**
 	 * By operation ({@code POST /api/v1/tickets}), then by {@code request} or the status of the response. A
 	 * request has several examples with a name each.
+	 *
+	 * <p>These are served by every Swagger UI alike, on a laptop and on the public address, so a value that
+	 * suits only one environment does not belong here. The login examples carry the demo agent's and
+	 * customer's passwords, which are published on purpose (D64) and must stay equal to the defaults in
+	 * {@code application-dev.yml} and {@code .env.example}; {@code DemoPropertiesTest} holds all three
+	 * together, because they drifted apart once and a visitor's first click answered {@code 401}.
 	 */
 	private final Map<String, Map<String, Map<String, Object>>> examples;
 

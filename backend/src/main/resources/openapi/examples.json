@@ -3,11 +3,11 @@
     "request": {
       "Customer of the demo data": {
         "email": "aarav.mehta@northbridge.example",
-        "password": "Demo-customer-2026"
+        "password": "customer-2026"
       },
       "Agent of the demo data": {
         "email": "kavita.iyer@northbridge.example",
-        "password": "Demo-agent-2026"
+        "password": "agent-2026"
       }
     },
     "200": {

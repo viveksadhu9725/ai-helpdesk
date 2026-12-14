@@ -268,9 +268,20 @@ cd backend
 
 | Role | Email | Password |
 |---|---|---|
-| Customer | `aarav.mehta@northbridge.example`, `sneha.patil@...`, `vikram.chauhan@...` and 12 more | `Demo-customer-2026` |
-| Agent | `kavita.iyer@northbridge.example`, `imran.qureshi@...`, `sandeep.kulkarni@...` | `Demo-agent-2026` |
+| Customer | `aarav.mehta@northbridge.example`, `sneha.patil@...`, `vikram.chauhan@...` and 12 more | `customer-2026` |
+| Agent | `kavita.iyer@northbridge.example`, `imran.qureshi@...`, `sandeep.kulkarni@...` | `agent-2026` |
 | Admin | `meenakshi.raghavan@northbridge.example` | `DEMO_ADMIN_PASSWORD`, see `.env.example` |
+
+The agent's and customer's passwords above are the same two the hosted demo publishes, and that is
+deliberate. **`backend/src/main/resources/openapi/examples.json` is written once and served by every
+Swagger UI there is** — the one on your own machine and the one on the public address — so it cannot
+hold a value that is right in one place and wrong in another. It held `Demo-customer-2026` once,
+which was the local default while the hosted service used something else, and a visitor pressing
+**Execute** on `POST /api/v1/auth/login` got a `401` on the first thing the README asked them to do.
+Three files now have to agree and two tests say so: `openapi/examples.json`, the defaults in
+`application-dev.yml`, and the commented-out ones in `.env.example`. Change one and the build tells
+you which of the others you forgot. The admin's password is not in that set — it is a real secret
+([DECISIONS D64](DECISIONS.md)) and only the dev profile has a default for it.
 
 What happens on every start with the `demo` profile:
 

@@ -195,7 +195,7 @@ class DemoDataSeederTest {
 		clear();
 
 		assertThatIllegalStateException()
-			.isThrownBy(() -> runWith(new DemoProperties("Local-admin-2026", "Demo-agent-2026", "Demo-customer-2026")))
+			.isThrownBy(() -> runWith(new DemoProperties("Local-admin-2026", "agent-2026", "customer-2026")))
 			.withMessageContaining("only works with the dev profile");
 
 		assertThat(count("users")).isZero();

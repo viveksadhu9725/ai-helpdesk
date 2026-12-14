@@ -302,10 +302,13 @@ service page; everything below calls it `$base`.
    `accessToken` back, not a 401. (Every demo address ends in `.example`, a domain nobody can
    own, so no email can ever reach a real person.)
 4. Check the address that Swagger UI itself calls: `<address>/v3/api-docs` and look at its
-   `servers` entry. It says `https://` — and it said so even before the forwarded-header setting
-   existed, because springdoc reads those headers itself rather than through the server. So this
-   step tells you the docs are usable; it is **not** a test of the proxy settings. The rate-limit
-   check below is.
+   `servers` entry. It must say `https://`. This is not cosmetic and it is not a test of the proxy
+   settings either — it is the step that tells you **"Try it out" above can work at all.** Swagger UI
+   is served over `https`, so if this entry says `http://` the browser refuses every request it
+   makes, with nothing in the page to explain why. It said `http://` once, for twenty minutes, after
+   `server.request.header.forwarded.strategy` was set to `none` in the belief that `none` was the
+   same as leaving it out. It is not; see [DECISIONS D76](DECISIONS.md). If this says `http://`, that
+   setting is the first place to look.
 
 ### In PowerShell
 
@@ -364,8 +367,11 @@ $web.Cookies.GetAllCookies() | Where-Object Name -eq "helpdesk_refresh" | Select
 # service and measured: it changed nothing, because the component that reads X-Forwarded-For only
 # acts when the immediate peer is one it trusts, and this platform's is not. See DECISIONS D76.
 #
-# So six 401s is the expected result of all three bursts. A 429 anywhere means the platform has
-# changed underneath that decision, which is good news and a reason to go and revisit it.
+# So six 401s is the expected result of all three bursts. A 429 anywhere means one of two things,
+# both worth knowing: the platform has changed underneath that decision, or somebody has set
+# server.request.header.forwarded.strategy to `none` - which does make the limit work, by giving
+# every visitor one shared allowance, and takes the https out of /v3/api-docs with it. Check step 2
+# before celebrating.
 #
 # The third burst is the one worth keeping: if the header were being believed, those six identical
 # forged addresses would share one window and the sixth would be refused. None of the three
@@ -549,7 +555,9 @@ One limit is real and left alone on purpose:
   request sent with `X-Forwarded-Host: forged.example` gets `https://forged.example` back in the
   `servers` entry of its own `/v3/api-docs` response. It is cosmetic: it changes only that caller's
   own response, and nothing in the application builds a link from it — emails use `APP_BASE_URL`.
-  Pinning the address would mean one more setting per environment for no gain today.
+  Pinning the address would mean one more setting per environment, and it is worth knowing that it
+  would also decouple step 4 from forwarded headers entirely — which is half of what
+  [DECISIONS D76](DECISIONS.md) leaves for the hardening task.
 
 ---
 

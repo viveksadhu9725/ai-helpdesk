@@ -32,11 +32,11 @@ import org.springframework.test.context.ActiveProfiles;
  * because that is the only thing the API exposes it through: two requests that share an allowance
  * were seen as the same client, and two that do not were seen as different ones.
  *
- * <p><strong>The deployment does not use this.</strong> Here the peer is loopback, which Tomcat
+ * <p><strong>The deployment does not set this.</strong> Here the peer is loopback, which Tomcat
  * trusts by default, so the valve runs and these tests pass. On the live platform the proxy reaches
- * the container from outside every range Tomcat trusts, so the valve never runs and the setting
- * changes nothing - measured, see D76. The production profile therefore asks for {@code none}, and
- * the last test pins that.
+ * the container from outside every range Tomcat trusts, so the valve never runs and asking for
+ * {@code web-server} changes nothing - measured, see D76. The production profile leaves the setting
+ * out altogether, which is deliberately different from {@code none}, and the last test pins that.
  *
  * <p>Keeping the three behavioural tests is the point rather than an oversight: they are the control
  * that makes the live result a statement about the platform instead of a guess. The mechanism does
@@ -96,12 +96,17 @@ class ForwardedHeadersTest {
 	}
 
 	/**
-	 * What the deployment runs with. Deliberately NOT the strategy the tests above use: on the live
-	 * platform the valve's peer check never passes, so it would buy nothing. See D76.
+	 * The production profile must not set this at all, which is a third state and not a synonym for
+	 * {@code none}: {@code ForwardedHeaderStrategy.get} falls back to {@code adaptDeprecated(null)},
+	 * which returns {@code null}, and Boot then decides - on the deployment that turns forwarded-header
+	 * support on. Setting {@code none} explicitly switched it off and took the scheme with it, so
+	 * {@code /v3/api-docs} advertised {@code http://} while Swagger UI was served over {@code https},
+	 * and the browser blocked every "Try it out". See D76.
 	 */
 	@Test
-	void theProductionProfileAsksForNoForwardedHeaderSupport() throws IOException {
-		assertThat(productionSetting("server.request.header.forwarded.strategy")).isEqualTo("none");
+	void theProductionProfileLeavesTheForwardedStrategyUnset() throws IOException {
+		assertThat(productionSetting("server.request.header.forwarded.strategy")).isNull();
+		assertThat(productionSetting("server.forward-headers-strategy")).isNull();
 	}
 
 	private void useUpTheAllowance(String email, String forwardedFor) throws Exception {

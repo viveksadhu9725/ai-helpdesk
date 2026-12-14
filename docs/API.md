@@ -23,8 +23,8 @@ login() {
 }
 
 # 1. Log in as a customer and as an agent
-CUSTOMER=$(login aarav.mehta@northbridge.example Demo-customer-2026)
-AGENT=$(login kavita.iyer@northbridge.example Demo-agent-2026)
+CUSTOMER=$(login aarav.mehta@northbridge.example customer-2026)
+AGENT=$(login kavita.iyer@northbridge.example agent-2026)
 
 # 2. The customer creates a ticket. Keep its id
 ID=$(curl -s $API/tickets -H "Authorization: Bearer $CUSTOMER" -H 'Content-Type: application/json' \
@@ -60,8 +60,8 @@ function Send-Json($path, $token, $data) {
 }
 
 # 1. Log in as a customer and as an agent
-$customer = Get-Token "aarav.mehta@northbridge.example" "Demo-customer-2026"
-$agent = Get-Token "kavita.iyer@northbridge.example" "Demo-agent-2026"
+$customer = Get-Token "aarav.mehta@northbridge.example" "customer-2026"
+$agent = Get-Token "kavita.iyer@northbridge.example" "agent-2026"
 
 # 2. The customer creates a ticket
 $ticket = Send-Json "tickets" $customer @{ title = "Fee receipt not received"; description = "I paid on Monday, but no receipt has come."; categoryId = 2 }

@@ -23,8 +23,8 @@ helpdesk:
     # For the database on your own computer (profiles dev,demo). Everybody can read these here, so anywhere
     # else the one of the admin is refused.
     admin-password: ${DEMO_ADMIN_PASSWORD:Local-admin-2026}
-    agent-password: ${DEMO_AGENT_PASSWORD:Demo-agent-2026}
-    customer-password: ${DEMO_CUSTOMER_PASSWORD:Demo-customer-2026}
+    agent-password: ${DEMO_AGENT_PASSWORD:agent-2026}
+    customer-password: ${DEMO_CUSTOMER_PASSWORD:customer-2026}
 
 logging:
   level:

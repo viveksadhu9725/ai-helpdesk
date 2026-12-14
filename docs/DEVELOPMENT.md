@@ -268,8 +268,8 @@ cd backend
 
 | Role | Email | Password |
 |---|---|---|
-| Customer | `aarav.mehta@northbridge.example`, `sneha.patil@...`, `vikram.chauhan@...` and 12 more | `Demo-customer-2026` |
-| Agent | `kavita.iyer@northbridge.example`, `imran.qureshi@...`, `sandeep.kulkarni@...` | `Demo-agent-2026` |
+| Customer | `aarav.mehta@northbridge.example`, `sneha.patil@...`, `vikram.chauhan@...` and 12 more | `customer-2026` |
+| Agent | `kavita.iyer@northbridge.example`, `imran.qureshi@...`, `sandeep.kulkarni@...` | `agent-2026` |
 | Admin | `meenakshi.raghavan@northbridge.example` | `DEMO_ADMIN_PASSWORD`, see `.env.example` |
 
 What happens on every start with the `demo` profile:

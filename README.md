@@ -76,7 +76,7 @@ The backend also runs as a container, so one command brings up the database, the
 ```powershell
 Copy-Item .env.example .env
 $b = New-Object byte[] 64; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); $env:JWT_SECRET = [Convert]::ToBase64String($b)
-$env:BACKEND_PROFILES = "prod,demo"; $env:DEMO_AGENT_PASSWORD = "Demo-agent-2026"; $env:DEMO_CUSTOMER_PASSWORD = "Demo-customer-2026"
+$env:BACKEND_PROFILES = "prod,demo"; $env:DEMO_AGENT_PASSWORD = "agent-2026"; $env:DEMO_CUSTOMER_PASSWORD = "customer-2026"
 $env:DEMO_ADMIN_PASSWORD = "demo-admin-9" + [guid]::NewGuid().ToString("N").Substring(0, 12)
 docker compose --profile full up --build
 ```
@@ -86,7 +86,7 @@ docker compose --profile full up --build
 ```bash
 cp .env.example .env
 export JWT_SECRET=$(openssl rand -base64 64 | tr -d '\r\n')
-export BACKEND_PROFILES="prod,demo" DEMO_AGENT_PASSWORD="Demo-agent-2026" DEMO_CUSTOMER_PASSWORD="Demo-customer-2026"
+export BACKEND_PROFILES="prod,demo" DEMO_AGENT_PASSWORD="agent-2026" DEMO_CUSTOMER_PASSWORD="customer-2026"
 export DEMO_ADMIN_PASSWORD="demo-admin-9$(openssl rand -hex 8)"
 docker compose --profile full up --build
 ```
@@ -103,8 +103,8 @@ The `demo` profile fills an empty database with two months in the life of the fi
 
 | Sign in as | Email | Password |
 |---|---|---|
-| Customer | `aarav.mehta@northbridge.example` | `Demo-customer-2026` |
-| Agent | `kavita.iyer@northbridge.example` | `Demo-agent-2026` |
+| Customer | `aarav.mehta@northbridge.example` | `customer-2026` |
+| Agent | `kavita.iyer@northbridge.example` | `agent-2026` |
 
 1. In Swagger UI, open `POST /api/v1/auth/login`, click **Try it out** and **Execute**. Both accounts are already filled in as examples.
 2. Copy the `accessToken`, click **Authorize** at the top and paste it.

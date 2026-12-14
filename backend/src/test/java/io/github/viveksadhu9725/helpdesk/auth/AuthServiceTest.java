@@ -97,8 +97,10 @@ class AuthServiceTest {
 
 	@BeforeEach
 	void setUp() {
+		// Nothing is shared here, which is what a normal installation looks like. The demo's own
+		// accounts are covered by SharedDemoAccountsTest, against the real seeded database.
 		service = new AuthService(users, encoder, new PasswordPolicy(), jwtService, new LoginRateLimiter(clock), clock,
-				transactions, refreshTokens);
+				transactions, refreshTokens, email -> false);
 		when(refreshTokens.issue(any(User.class))).thenReturn(REFRESH_TOKEN);
 		when(users.saveAndFlush(any(User.class))).thenAnswer(invocation -> withId(invocation.getArgument(0), 7L));
 	}

@@ -29,6 +29,7 @@ import io.github.viveksadhu9725.helpdesk.common.persistence.ConstraintViolations
 import io.github.viveksadhu9725.helpdesk.user.EmailNormalizer;
 import io.github.viveksadhu9725.helpdesk.user.PasswordPolicy;
 import io.github.viveksadhu9725.helpdesk.user.Role;
+import io.github.viveksadhu9725.helpdesk.user.SharedAccounts;
 import io.github.viveksadhu9725.helpdesk.user.User;
 import io.github.viveksadhu9725.helpdesk.user.UserMapper;
 import io.github.viveksadhu9725.helpdesk.user.UserRepository;
@@ -52,6 +53,9 @@ public class AuthService {
 
 	static final String SAME_PASSWORD = "New password must be different from the current password.";
 
+	static final String SHARED_ACCOUNT = "This is a shared demo account, so its password is fixed and stays "
+			+ "the same for everyone who tries the demo. Sign up for an account of your own to change a password.";
+
 	/** Name of the unique constraint on {@code users.email} (migration V2). */
 	private static final String EMAIL_UNIQUE_CONSTRAINT = "users_email_key";
 
@@ -73,6 +77,8 @@ public class AuthService {
 
 	private final RefreshTokenService refreshTokens;
 
+	private final SharedAccounts sharedAccounts;
+
 	/**
 	 * A real BCrypt hash of a random value, made with the same encoder and strength as user
 	 * passwords. Logins for unknown emails are checked against it, so they take as long as logins
@@ -82,7 +88,7 @@ public class AuthService {
 
 	public AuthService(UserRepository users, PasswordEncoder passwordEncoder, PasswordPolicy passwordPolicy,
 			JwtService jwtService, LoginRateLimiter rateLimiter, Clock clock, TransactionOperations transactions,
-			RefreshTokenService refreshTokens) {
+			RefreshTokenService refreshTokens, SharedAccounts sharedAccounts) {
 		this.users = users;
 		this.passwordEncoder = passwordEncoder;
 		this.passwordPolicy = passwordPolicy;
@@ -91,6 +97,7 @@ public class AuthService {
 		this.clock = clock;
 		this.transactions = transactions;
 		this.refreshTokens = refreshTokens;
+		this.sharedAccounts = sharedAccounts;
 		this.dummyHash = passwordEncoder.encode(UUID.randomUUID().toString());
 	}
 
@@ -220,6 +227,8 @@ public class AuthService {
 	 * <li>the new password breaks the {@link PasswordPolicy} or equals the current one: 400 with a
 	 * {@code newPassword} field error. Checked first because it costs nothing and reveals nothing;</li>
 	 * <li>the account no longer exists or is disabled: 401, like {@link #currentUser};</li>
+	 * <li>the account is a shared one ({@link SharedAccounts}): 403. Its password is published, so
+	 * changing it would take the demo away from every other visitor;</li>
 	 * <li>more than {@value LoginRateLimiter#MAX_ATTEMPTS} attempts in a minute: 429. It shares the
 	 * login limiter, because someone holding a stolen access token could otherwise use this
 	 * endpoint to guess the password;</li>
@@ -251,6 +260,12 @@ public class AuthService {
 		User user = users.findById(userId)
 			.filter(User::isActive)
 			.orElseThrow(() -> new UnauthorizedException(SESSION_INVALID));
+		if (sharedAccounts.isShared(user.getEmail())) {
+			// Before the rate limiter and before any BCrypt work: the answer does not depend on the
+			// passwords sent, and it tells the caller nothing they could not read in the README.
+			log.info("Password change refused for user {}: the account is shared", userId);
+			throw new ForbiddenException(SHARED_ACCOUNT);
+		}
 		LoginRateLimiter.Decision decision = rateLimiter.tryAcquire(clientIp, user.getEmail());
 		if (!decision.allowed()) {
 			if (decision.firstRejection()) {

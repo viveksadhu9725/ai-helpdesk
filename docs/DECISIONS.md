@@ -986,10 +986,13 @@ Template:
   expected one allowance shared by every visitor, which is merely annoying - and it means nothing is
   slowing password guessing down on the live site today.
 - What the platform does with each forwarded header, measured by sending one and reading the
-  `servers` entry of `/v3/api-docs` back. **The method is unsound** (D78): springdoc applies the
-  forwarded headers itself, so what came back describes springdoc's view and not what the
-  application received. D78 measured the request object directly instead; where the two disagree,
-  D78 is the one to believe.
+  `servers` entry of `/v3/api-docs` back. **The instrument is not sound** (D78): that URL is
+  springdoc's reading of the request and not the server's, which shows up in its echoing an
+  `X-Forwarded-Host` in a configuration where Boot gives the valve no host header to apply. What
+  came back therefore describes springdoc's view, not what the application received. D78 read the
+  request object directly instead; where the two disagree, D78 is the one to believe. Why the live
+  run here went to `http://` when a local one in the same state does not is **not explained** - I
+  have no mechanism that fits both, and did not go looking once the request itself could be read.
   - It **replaces** `X-Forwarded-Proto`: a request sent with `X-Forwarded-Proto: http` still came
     back as `https://`.
   - It **passes `X-Forwarded-Host` and `X-Forwarded-Port` through** from the client untouched: a
@@ -1250,18 +1253,26 @@ Template:
   `TomcatWebServerFactoryCustomizer.asRemoteIp` (read in the bytecode of `spring-boot-tomcat` 4.2.0)
   starts from `Usage.FOR_FORWARDED_REQUEST_HEADERS` and moves to `Usage.ALWAYS` the moment
   `protocol-header` or `remote-ip-header` has text, and `ALWAYS` means installed whatever the
-  strategy says. I tried it: with the header set, `strategy=none` behaves exactly like
-  `strategy=web-server`. The strategy is still written out, for the day somebody removes the header
-  line - the valve then stays, reading the default `X-Forwarded-For`, instead of going back to being
-  deduced from `CloudPlatform.getActive(environment)`.
+  strategy says. I tried it: with the header set, `strategy=none` behaves the same as
+  `strategy=web-server` for everything this change is about. The strategy is written out anyway, and
+  it is not decoration: `TomcatWebServerFactory.addRemoteIpValveIfNecessary` hands the valve
+  `X-Forwarded-Host` and `X-Forwarded-Port` *only* when the strategy asked for it, so without it the
+  valve rewrites the address and the scheme but not the host. It also keeps the valve there for the
+  day somebody removes the header line - reading the default `X-Forwarded-For` - instead of going
+  back to being deduced from `CloudPlatform.getActive(environment)`. The scheme itself comes from
+  Tomcat's own default `protocolHeader`, `X-Forwarded-Proto` (read in `tomcat-embed-core` 11.0.27),
+  which is why it keeps working either way.
 - **What pins it, and what cannot.** `ForwardedHeadersTest` boots a real server on a random port and
   checks that two addresses in `CF-Connecting-IP` get an allowance each (this fails if the header
   setting is removed - verified by removing it), that an `X-Forwarded-For` the client writes decides
   nothing, and that the application still reads a forwarded request as secure. That last one is
   measured through `Strict-Transport-Security`, which Spring Security writes only on a secure
   request, with a companion test that sends no header and requires the header to be absent. Reading
-  `/v3/api-docs` back was the obvious check and is worthless: springdoc builds its `servers` entry
-  from the forwarded headers itself and answers `https://` even with the valve off.
+  `/v3/api-docs` back was the obvious check and is not a sound instrument: that URL is springdoc's
+  own reading of the request rather than the server's. With `strategy=none`, where Boot gives the
+  valve no host header at all, the document still came back carrying the `X-Forwarded-Host` of the
+  request - so it reports something above the request object and cannot say what the application
+  received.
 - **"Trust any peer" was the other option and is still refused.** Widening `internal-proxies` to
   cover the CDN's ranges would make the valve walk past the edge address to the client's own entry,
   and would also work. What would have to be true first is that *nothing except that CDN can open a

@@ -102,15 +102,21 @@ spring:
 # for `none`: ForwardedRequestHeadersAdapter asks ForwardedHeaderStrategy.get() first and, when that
 # is null, falls back to CloudPlatform.getActive(environment) - web-server if a platform is detected,
 # none if not. That deduction is how this service got a valve in the first place, and it would
-# disappear the day the detection stops. Written out, the valve survives the CDN header line being
-# changed or removed; it then simply reads the default X-Forwarded-For again.
+# disappear the day the detection stops. It also does one thing of its own:
+# addRemoteIpValveIfNecessary hands the valve X-Forwarded-Host and X-Forwarded-Port only when the
+# strategy asked for it. And it keeps the valve there if the CDN header line is ever changed or
+# removed, reading the default X-Forwarded-For again. The scheme comes from Tomcat's own default
+# protocolHeader, X-Forwarded-Proto (tomcat-embed-core 11.0.27), so it survives either way.
 #
-# What `none` would cost if the header line went with it, measured the hard way in H-020d:
-# /v3/api-docs `servers` drops from https:// to http://, Swagger UI (served over https) then fires
+# What `none` cost when the header line was not there either, measured the hard way in H-020d:
+# /v3/api-docs `servers` dropped from https:// to http://, Swagger UI (served over https) then fired
 # cross-scheme requests the browser refuses, and fetch("http://<host>/actuator/health") from that
-# page fails with "Failed to fetch" - the one thing the README asks a visitor to click.
+# page failed with "Failed to fetch" - the one thing the README asks a visitor to click.
 # ForwardedHeadersTest pins that the application still reads the request as secure, by way of the
-# Strict-Transport-Security header, which Spring Security writes only on a secure request.
+# Strict-Transport-Security header, which Spring Security writes only on a secure request. It does
+# NOT pin it by reading /v3/api-docs back: that URL is springdoc's own reading of the request and
+# not the server's, which is visible in the fact that it echoes an X-Forwarded-Host even when Boot
+# has not given the valve a host header to apply.
 #
 # `framework` is still not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides
 # getRemoteAddr as well as getScheme (checked in spring-web-7.0.11) and the filter has no

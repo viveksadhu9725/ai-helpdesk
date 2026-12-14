@@ -121,9 +121,12 @@ class ForwardedHeadersTest {
 	 * something applied {@code X-Forwarded-Proto}; the test below it sends no header and requires the
 	 * opposite, which is what keeps this one from passing for free.
 	 *
-	 * <p>Reading {@code /v3/api-docs} back was tried first and is worthless here: springdoc builds
-	 * its {@code servers} entry from the forwarded headers itself and answers {@code https://} even
-	 * with the valve switched off.
+	 * <p>Reading {@code /v3/api-docs} back was tried first and is not a sound instrument for this:
+	 * that {@code servers} URL is springdoc's own reading of the request, not the server's. Sent with
+	 * the strategy set to {@code none}, where Boot does not give the valve a host header at all, the
+	 * document still came back carrying the {@code X-Forwarded-Host} of the request - so something
+	 * above the request object is applying those headers and the document cannot report what the
+	 * application actually received.
 	 */
 	@Test
 	void theApplicationStillSeesAForwardedRequestAsSecure() throws Exception {

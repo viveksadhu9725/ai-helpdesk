@@ -58,32 +58,73 @@ spring:
       # characters like [32m instead of colours.
       enabled: never
 
-# No server.request.header.forwarded.strategy here, and that is deliberate - leaving it out is NOT
-# the same as setting `none`, which is the mistake this comment exists to stop.
+# Where the visitor's address comes from, which is what the login rate limit counts on.
 #
-# Spring Boot 4.2 resolves the setting in ForwardedHeaderStrategy.get(): the new property, else the
-# deprecated server.forward-headers-strategy, and adaptDeprecated(null) returns null. So "absent" is
-# a third state, not a synonym for NONE, and Boot decides what to do with it. On this platform that
-# decision turns forwarded-header support ON.
+# MEASURED on the live service, by reading one real request's own headers back from inside it.
+# Until that reading existed, four rounds of this were reasoning backwards from the rate limiter's
+# behaviour to what the proxy must be sending, and every one of those inferences had an explanation
+# that had not been listed. What arrives:
 #
-# Measured, by setting it to `none` on the live service and watching what broke:
-#   * /v3/api-docs `servers` changed from https://... to http://..., because nothing was reading
-#     X-Forwarded-Proto any more. Swagger UI is served over https, so "Try it out" then fires a
-#     cross-scheme request that the browser blocks outright - confirmed in a browser, not inferred:
-#     fetch("http://<host>/actuator/health") from the https page failed with "Failed to fetch".
-#     That is the one thing the README asks a visitor to click.
-#   * A forged X-Forwarded-Host stopped being echoed back, which is the same cause.
-#   * The login rate limit started working: getRemoteAddr() became the proxy's own address, which
-#     holds still, so eight bursts of six failed logins all gave five 401s then a 429.
+#   getRemoteAddr()          172.69.94.19   a CDN address, NOT a private one
+#   getLocalAddr()           ::1            the connection itself arrives on loopback
+#   X-Forwarded-For          one entry, the real client address
+#   CF-Connecting-IP         the real client address
+#   True-Client-IP           the real client address
 #
-# So the two things trade off against each other here, and the demo needs the scheme more than it
-# needs a shared allowance. Leaving the setting out keeps the behaviour the service shipped with.
-# D76 has the measurements and what H-021 has to weigh, which is `none` together with an explicit
-# OpenAPI server URL so the scheme does not depend on this at all.
+#  * The resolved address DOES NOT HOLD STILL. Six requests from one client, seconds apart, gave
+#    162.158.162.113 five times and 172.71.198.70 once; other batches gave 172.70.219.81 and
+#    172.69.94.19. All of them are the CDN's ranges, so the limiter was counting the CDN's edge out
+#    of a pool - mostly the same one, sometimes not, which is why some earlier bursts of six reached
+#    a 429 and others did not.
+#  * THE VALVE IS ALREADY RUNNING. Sending X-Forwarded-For: 203.0.113.99 ourselves, the application
+#    then sees "203.0.113.99,103.85.10.75" and getRemoteAddr() = 162.158.162.113. The platform's own
+#    entry is gone from the header and has become the remote address - which is exactly what
+#    RemoteIpValve does, and it only does it when the immediate peer is trusted. The peer is
+#    loopback, already covered by Tomcat's default internal-proxies (::1/128, 127.0.0.0/8).
+#  * The CDN's own header cannot be forged. Sent one at a time: a forged True-Client-IP and a forged
+#    CF-IPCountry both reach the application OVERWRITTEN with the real values, and a forged
+#    CF-Connecting-IP is REFUSED AT THE EDGE with 403 "error code: 1000" - it never arrives at all.
 #
-# `framework` is not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides getRemoteAddr
-# as well as getScheme (checked in spring-web-7.0.11), and the filter has no trusted-peer concept,
-# so the rate-limit bucket would become whatever a client puts in the header.
+# So: ask the valve for CF-Connecting-IP. The bucket becomes one per visitor, a forged
+# X-Forwarded-For stops mattering because nothing reads it any more, and internal-proxies is NOT
+# widened - the only peer ever trusted stays loopback, which nothing outside the container can be.
+# Trusting the CDN's ranges instead would also work and is refused: it would be safe only if nothing
+# except that CDN could open a connection here, which is not established. See DECISIONS D78.
+#
+# Which of the two settings below actually switches the valve on: the remote-ip-header one, on its
+# own. TomcatWebServerFactoryCustomizer.asRemoteIp (checked in the bytecode of spring-boot-tomcat
+# 4.2.0) starts from Usage.FOR_FORWARDED_REQUEST_HEADERS and moves to Usage.ALWAYS as soon as
+# protocol-header or remote-ip-header has text, and ALWAYS means installed whatever the strategy
+# says. Tried and confirmed: with remote-ip-header set, strategy=none behaves exactly like
+# strategy=web-server.
+#
+# The strategy is written out anyway, because leaving it absent is a THIRD STATE and not a synonym
+# for `none`: ForwardedRequestHeadersAdapter asks ForwardedHeaderStrategy.get() first and, when that
+# is null, falls back to CloudPlatform.getActive(environment) - web-server if a platform is detected,
+# none if not. That deduction is how this service got a valve in the first place, and it would
+# disappear the day the detection stops. Written out, the valve survives the CDN header line being
+# changed or removed; it then simply reads the default X-Forwarded-For again.
+#
+# What `none` would cost if the header line went with it, measured the hard way in H-020d:
+# /v3/api-docs `servers` drops from https:// to http://, Swagger UI (served over https) then fires
+# cross-scheme requests the browser refuses, and fetch("http://<host>/actuator/health") from that
+# page fails with "Failed to fetch" - the one thing the README asks a visitor to click.
+# ForwardedHeadersTest pins that the application still reads the request as secure, by way of the
+# Strict-Transport-Security header, which Spring Security writes only on a secure request.
+#
+# `framework` is still not the escape: in Spring 7 ForwardedHeaderFilter's wrapper overrides
+# getRemoteAddr as well as getScheme (checked in spring-web-7.0.11) and the filter has no
+# trusted-peer concept, so the bucket would become whatever a client puts in the header.
+server:
+  request:
+    header:
+      forwarded:
+        strategy: web-server
+  tomcat:
+    remoteip:
+      # The CDN in front sets this to the address it accepted the request from, and refuses a
+      # request that carries one already. internal-proxies stays at Tomcat's default on purpose.
+      remote-ip-header: CF-Connecting-IP
 
 
 helpdesk:

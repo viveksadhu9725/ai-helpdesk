@@ -42,13 +42,17 @@ jobs:
               - 'backend/**'
               - 'docker-compose.yml'
               - '.github/workflows/**'
-              # Backend tests read these two, so a change to either has to run them:
-              # DemoResetScriptTest runs scripts/reset-demo-data.sql against a real database,
-              # and DatabasePoolTest checks render.yaml does not ask for a bigger pool than the
-              # default. Without these lines a pull request that touches only the reset script -
-              # the one place where a mistake wipes the demo - would skip the whole backend job.
+              # Backend tests read three files from above backend/, so a change to any of them
+              # has to run them: DemoResetScriptTest runs scripts/reset-demo-data.sql against a
+              # real database, DatabasePoolTest checks render.yaml does not ask for a bigger pool
+              # than the default, and DemoPropertiesTest keeps .env.example's commented-out DEMO_*
+              # defaults the same pair as the dev profile's, so the repository and Swagger cannot
+              # tell a reader two different passwords. Without these lines a pull request that
+              # touches only the reset script - the one place where a mistake wipes the demo -
+              # would skip the whole backend job.
               - 'scripts/**'
               - 'render.yaml'
+              - '.env.example'
             ai_service:
               - 'ai-service/**'
               - '.github/workflows/**'

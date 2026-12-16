@@ -24,9 +24,12 @@ jobs:
     timeout-minutes: 5
     permissions:
       pull-requests: read # paths-filter lists the PR's files through the REST API
+    # A hyphen inside an expression reads as subtraction, so these names, and the filter
+    # names they come from, use underscores. Job ids keep their hyphens and are read with
+    # brackets where ci-ok needs them.
     outputs:
       backend: ${{ github.event_name == 'push' || steps.filter.outputs.backend == 'true' }}
-      # ai-service: (added with the ai-service job, H-022)
+      ai_service: ${{ github.event_name == 'push' || steps.filter.outputs.ai_service == 'true' }}
       # frontend: (added with the frontend job, H-032)
     steps:
       - name: Filter changed paths
@@ -46,12 +49,27 @@ jobs:
               # the one place where a mistake wipes the demo - would skip the whole backend job.
               - 'scripts/**'
               - 'render.yaml'
-            # ai-service (H-022):
-            #   - 'ai-service/**'
-            #   - '.github/workflows/**'
+            ai_service:
+              - 'ai-service/**'
+              - '.github/workflows/**'
+              # The AI service's tests read docker-compose.yml: the database image they
+              # start with Testcontainers is taken from that file rather than written down
+              # a second time, so a version bumped there has to run them.
+              - 'docker-compose.yml'
             # frontend (H-032):
             #   - 'frontend/**'
             #   - '.github/workflows/**'
+
+      # Printed so that a run says in one place what it decided and why a job is missing.
+      # Reading it off the filter is also the only way to see the decision for a pull
+      # request that changed nothing a job cares about.
+      - name: Say which jobs this run will start
+        env:
+          BACKEND: ${{ github.event_name == 'push' || steps.filter.outputs.backend == 'true' }}
+          AI_SERVICE: ${{ github.event_name == 'push' || steps.filter.outputs.ai_service == 'true' }}
+        run: |
+          echo "backend:    $BACKEND"
+          echo "ai-service: $AI_SERVICE"
 
   backend:
     name: Backend (Maven verify)
@@ -130,31 +148,108 @@ jobs:
             uid=0*) echo "::error::The process inside the container is root"; exit 1 ;;
           esac
 
-  # ai-service job (H-022): uv sync, ruff check, ruff format --check, pytest.
-  #   needs: changes, if: needs.changes.outputs.ai-service == 'true'; then add it to ci-ok's needs.
+  # Installs the exact versions from uv.lock, checks the code and its formatting, then runs
+  # the whole suite. The tests that need PostgreSQL start it themselves with Testcontainers
+  # on the runner's own Docker, the same way the backend's integration tests do.
+  ai-service:
+    name: AI service (ruff and pytest)
+    needs: changes
+    if: needs.changes.outputs.ai_service == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ai-service
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up uv with a cache
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          # The same uv the Dockerfile uses. A resolver that differs between the image and
+          # CI would make a green run say nothing about what gets built.
+          version: '0.11.28'
+          enable-cache: true
+          cache-dependency-glob: ai-service/uv.lock
+
+      # --locked fails rather than quietly resolving something newer, so CI runs exactly the
+      # versions that are committed. uv fetches the Python version from .python-version.
+      - name: Install Python and the dependencies
+        run: uv sync --locked
+
+      - name: Check the code
+        run: uv run ruff check .
+
+      - name: Check the formatting
+        run: uv run ruff format --check .
+
+      - name: Run the tests
+        run: uv run pytest
 
   # frontend job (H-032): npm ci, lint, vitest run, build.
   #   needs: changes, if: needs.changes.outputs.frontend == 'true'; then add it to ci-ok's needs.
 
-  # The single required status check for main. It passes when every job it needs
-  # either succeeded or was skipped by the path filter, and fails otherwise.
-  # New jobs only have to be added to `needs`; branch protection never changes.
+  # The single required status check for main. A job may be missing only because the path
+  # filter said the pull request does not touch it; it passes when every job that had to run
+  # succeeded. New jobs are added to `needs` and to the list of checks below; branch
+  # protection never changes.
+  #
+  # The comparison against the filter is the point. Accepting any skipped job, which is what
+  # this did until H-022, means a job that should have run and did not makes `ci-ok` green:
+  # H-020a found backend tests reading scripts/ and render.yaml with neither in the filter,
+  # so a pull request touching only the demo-reset script - the one place where a mistake
+  # wipes the demo - would have merged with nothing run and a green check beside it.
   ci-ok:
     name: ci-ok
     if: always()
-    needs: [changes, backend, backend-image]
+    needs: [changes, backend, backend-image, ai-service]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - name: Check job results
+      - name: Check job results against what the filter asked for
         env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
+          CHANGES_RESULT: ${{ needs.changes.result }}
+          BACKEND_NEEDED: ${{ needs.changes.outputs.backend }}
+          BACKEND_RESULT: ${{ needs.backend.result }}
+          BACKEND_IMAGE_RESULT: ${{ needs['backend-image'].result }}
+          AI_SERVICE_NEEDED: ${{ needs.changes.outputs.ai_service }}
+          AI_SERVICE_RESULT: ${{ needs['ai-service'].result }}
         run: |
-          echo "Job results: $RESULTS"
-          for result in $RESULTS; do
-            case "$result" in
-              success|skipped) ;;
-              *) echo "::error::A required job ended with '$result'"; exit 1 ;;
-            esac
-          done
-          echo "All required jobs passed or were skipped."
+          failures=0
+
+          # A job the filter asked for has to have succeeded. One it did not ask for may be
+          # skipped, and may also have run - but never ended any other way.
+          check() {
+            name=$1
+            needed=$2
+            result=$3
+            echo "$name: result '$result', filter said '$needed'"
+            if [ "$needed" = 'true' ] && [ "$result" != 'success' ]; then
+              echo "::error::$name had to run and ended with '$result'."
+              failures=$((failures + 1))
+            elif [ "$needed" != 'true' ] && [ "$result" != 'skipped' ] && [ "$result" != 'success' ]; then
+              echo "::error::$name ended with '$result'."
+              failures=$((failures + 1))
+            fi
+          }
+
+          # The filter job itself is never skipped, so it is checked on its own. Without
+          # this, a crash in it would empty every answer above and let everything through.
+          echo "Detect changes: result '$CHANGES_RESULT'"
+          if [ "$CHANGES_RESULT" != 'success' ]; then
+            echo "::error::Detect changes ended with '$CHANGES_RESULT', so nothing below can be trusted."
+            failures=$((failures + 1))
+          fi
+
+          check 'Backend (Maven verify)' "$BACKEND_NEEDED" "$BACKEND_RESULT"
+          check 'Backend (container image)' "$BACKEND_NEEDED" "$BACKEND_IMAGE_RESULT"
+          check 'AI service (ruff and pytest)' "$AI_SERVICE_NEEDED" "$AI_SERVICE_RESULT"
+
+          if [ "$failures" -ne 0 ]; then
+            echo "$failures required job(s) did not pass."
+            exit 1
+          fi
+          echo 'Every job the filter asked for passed.'

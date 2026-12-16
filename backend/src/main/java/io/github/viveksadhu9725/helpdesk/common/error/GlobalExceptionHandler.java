@@ -31,6 +31,8 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
+
 /**
  * Turns every exception thrown by a controller into an RFC 9457 {@code ProblemDetail}
  * with an extra {@code code} property (see {@link ErrorCode}).
@@ -213,8 +215,11 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			log.error("Server error while handling a request", ex);
 		}
 		ResponseEntity<Object> response = super.handleExceptionInternal(ex, body, headers, statusCode, request);
-		if (response != null && response.getBody() instanceof ProblemDetail problem && !hasCode(problem)) {
-			problem.setProperty("code", ErrorCode.fromStatus(statusCode).name());
+		if (response != null && response.getBody() instanceof ProblemDetail problem) {
+			if (!hasCode(problem)) {
+				problem.setProperty("code", ErrorCode.fromStatus(statusCode).name());
+			}
+			withCorrelationId(problem);
 		}
 		return response;
 	}
@@ -228,6 +233,19 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 	private static ProblemDetail problem(HttpStatusCode status, String detail, ErrorCode code) {
 		ProblemDetail body = ProblemDetail.forStatusAndDetail(status, detail);
 		body.setProperty("code", code.name());
+		return withCorrelationId(body);
+	}
+
+	/**
+	 * So that somebody reporting an error can quote one word that finds every log line behind it.
+	 * The same value is in the {@code X-Correlation-Id} response header; it is repeated in the body
+	 * because that is what gets pasted into a bug report or read out over the phone.
+	 */
+	private static ProblemDetail withCorrelationId(ProblemDetail body) {
+		String correlationId = CorrelationId.current();
+		if (correlationId != null) {
+			body.setProperty(CorrelationId.MDC_KEY, correlationId);
+		}
 		return body;
 	}
 

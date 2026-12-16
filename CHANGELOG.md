@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.0] - 2026-12-16
+
+The first release: the backend of a helpdesk, running on the internet with demo data anybody can sign into. Tickets with an SLA, roles that actually restrict what you can see, email notifications, reports, and an OpenAPI document you can drive the whole thing from.
+
 ### Added
 
 - Every request now has a correlation id. It is taken from an `X-Correlation-Id` request header when the caller sends one and generated otherwise, comes back on every response in the same header, appears in every log line the request produces, and is repeated as `correlationId` in every error the API itself produces, so that it can be quoted in a bug report. Work the request hands to a background thread, including the notification listeners, keeps the same id. An inbound id is only believed if it is at most 64 characters of letters, digits, dashes and underscores, since the value goes into log lines and back out in a header.

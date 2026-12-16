@@ -10,7 +10,7 @@
 	</parent>
 	<groupId>io.github.viveksadhu9725</groupId>
 	<artifactId>helpdesk-backend</artifactId>
-	<version>0.0.1-SNAPSHOT</version>
+	<version>0.1.0</version>
 	<name>helpdesk</name>
 	<description>AI Helpdesk backend</description>
 	<url>https://github.com/viveksadhu9725/ai-helpdesk</url>

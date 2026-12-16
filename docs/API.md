@@ -95,7 +95,7 @@ Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem det
 }
 ```
 
-Every error body carries `correlationId`. The other examples in this document leave it out, because it is a different value every time and would only be noise.
+Every error the API itself produces carries `correlationId`. The other examples in this document leave it out, because it is a different value every time and would only be noise. The `X-Correlation-Id` header is the one that is genuinely on every response.
 
 ### Correlation ids
 

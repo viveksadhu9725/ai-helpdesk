@@ -8,9 +8,10 @@ import org.slf4j.MDC;
 import org.springframework.mock.web.MockFilterChain;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
+import org.springframework.web.util.WebUtils;
 
+import jakarta.servlet.DispatcherType;
 import jakarta.servlet.FilterChain;
-import jakarta.servlet.http.HttpServletRequest;
 
 /**
  * The filter on its own, where the things worth checking can be seen directly: what is in the MDC
@@ -52,7 +53,7 @@ class CorrelationIdFilterTest {
 	 */
 	@Test
 	void anIdWithAnythingButLettersDigitsDashesAndUnderscoresIsReplaced() throws Exception {
-		for (String hostile : new String[] { "abc\ndef", "abc def", "a:b", "x".repeat(65), "" }) {
+		for (String hostile : new String[] { "abc\ndef", "abc\n", "abc def", "a:b", "x".repeat(65), "" }) {
 			MockHttpServletRequest request = new MockHttpServletRequest();
 			request.addHeader(CorrelationId.HEADER, hostile);
 			MockHttpServletResponse response = new MockHttpServletResponse();
@@ -78,19 +79,39 @@ class CorrelationIdFilterTest {
 
 	/**
 	 * The container dispatches a second time to render an error, and this filter runs again on that
-	 * dispatch. A generated id must survive that: if the second run generated its own, the error body
-	 * would carry an id that appears in none of the log lines that led to it.
+	 * dispatch. A generated id must survive it: the second run calls {@code setHeader} again, so if it
+	 * minted a fresh id that id would overwrite the first, and the caller would be handed one that
+	 * appears in none of the log lines of the request that was actually handled.
+	 *
+	 * <p>The error attribute below is not decoration. {@code OncePerRequestFilter.skipDispatch} only
+	 * consults {@code shouldNotFilterErrorDispatch()} when {@code jakarta.servlet.error.request_uri}
+	 * is set, so without it this would be an ordinary second request and the override would go
+	 * untested - which is exactly what an earlier version of this test did.
 	 */
 	@Test
 	void theErrorDispatchKeepsTheIdTheFirstDispatchGenerated() throws Exception {
-		HttpServletRequest request = new MockHttpServletRequest();
+		MockHttpServletRequest request = new MockHttpServletRequest();
 		MockHttpServletResponse first = new MockHttpServletResponse();
 		MockHttpServletResponse second = new MockHttpServletResponse();
 
 		filter.doFilter(request, first, new MockFilterChain());
+		request.setDispatcherType(DispatcherType.ERROR);
+		request.setAttribute(WebUtils.ERROR_REQUEST_URI_ATTRIBUTE, "/error");
 		filter.doFilter(request, second, new MockFilterChain());
 
 		assertThat(second.getHeader(CorrelationId.HEADER)).isEqualTo(first.getHeader(CorrelationId.HEADER));
+	}
+
+	/** Exactly at the limit is still acceptable; one character past it is the case above. */
+	@Test
+	void anIdOfExactlySixtyFourCharactersIsAccepted() throws Exception {
+		MockHttpServletRequest request = new MockHttpServletRequest();
+		request.addHeader(CorrelationId.HEADER, "c".repeat(64));
+		MockHttpServletResponse response = new MockHttpServletResponse();
+
+		filter.doFilter(request, response, new MockFilterChain());
+
+		assertThat(response.getHeader(CorrelationId.HEADER)).isEqualTo("c".repeat(64));
 	}
 
 }

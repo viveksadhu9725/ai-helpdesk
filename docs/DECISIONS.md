@@ -1407,10 +1407,30 @@ Template:
     refused with `401` never reaches a controller, and it still has to be traceable.
   - **It also runs on the error dispatch**, which `OncePerRequestFilter` sits out by default, and it
     remembers its choice in a request attribute. The container dispatches a second time to render an
-    error, after the first dispatch has cleared the MDC; without the attribute, a *generated* id
-    would be generated again and the error body would quote an id that appears in none of the log
-    lines that produced it.
+    error, after the first dispatch has cleared the MDC, so without running there the error page
+    would be the one answer whose log lines carry no id. The attribute is what keeps the *response
+    header* honest: the second run sets the header again, and without it a generated id would be
+    minted afresh and overwrite the first, handing the caller an id that appears in none of the log
+    lines of the request that was actually handled.
+    - **Corrected after review.** The first version of this entry, and the commit message of
+      `f801a86`, said instead that the *error body* would quote an id found in none of its log lines.
+      That failure mode does not exist: the body of an error dispatch is written by Boot's
+      `BasicErrorController` as a plain attribute map, with no `correlationId` and no `code` in it at
+      all - which is a separate problem, and is being dealt with on its own. The mechanism is right and the reason
+      given for it was wrong, which is the second time in this task that a confident claim needed
+      checking against the code rather than being believed.
+    - The test for this was also wrong and could not fail: `OncePerRequestFilter.skipDispatch` only
+      consults `shouldNotFilterErrorDispatch()` when `jakarta.servlet.error.request_uri` is set, and
+      the test set neither that attribute nor the dispatcher type, so it was an ordinary second
+      request. Setting both makes it go red when the override is removed - checked.
 - The decorator copies the MDC **when the task is submitted**, not when it runs. By the time a queued
   notification starts, the request that asked for it has finished and cleared its own MDC.
-- Not done, and worth knowing: the scheduled jobs (SLA breach, auto-close) get no id, because nothing
-  requested them. If they ever need one, it is an id per run rather than per request.
+- Not done, and worth knowing:
+  - The scheduled jobs (SLA breach, auto-close) get no id, because nothing requested them. If they
+    ever need one, it is an id per run rather than per request.
+  - The filter sits out `DispatcherType.ASYNC`, which is `OncePerRequestFilter`'s default. Nothing in
+    the application streams a response today, so nothing is missing an id; if the assistant ever
+    answers over SSE, that dispatch will log without one.
+  - Browser JavaScript cannot read `X-Correlation-Id` across origins unless it is listed in the CORS
+    exposed headers. There is no CORS configuration yet; when the frontend gets one, the header has
+    to be named there.

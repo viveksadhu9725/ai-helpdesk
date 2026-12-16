@@ -28,10 +28,14 @@ import jakarta.servlet.http.HttpServletResponse;
 public class CorrelationIdFilter extends OncePerRequestFilter {
 
 	/**
-	 * Where the chosen id is kept for the rest of the request. The servlet container dispatches a
-	 * second time to render an error, and this filter runs again on that dispatch (see below); without
-	 * somewhere to remember the first answer, a generated id would be generated afresh and the error
-	 * body would disagree with the log lines that led to it.
+	 * Where the chosen id is kept for the rest of the request. The container dispatches a second time
+	 * to render an error, and this filter runs again on that dispatch (see below). That second run
+	 * calls {@code setHeader} again, so without somewhere to remember the first answer a generated id
+	 * would be minted afresh and would overwrite the one already on the response - handing the caller
+	 * an id that appears in none of the log lines of the request that was actually handled.
+	 *
+	 * <p>Not the body: the body of an error dispatch is written by Spring Boot's error controller as a
+	 * plain attribute map, and carries no correlation id either way.
 	 */
 	private static final String ATTRIBUTE = CorrelationIdFilter.class.getName();
 
@@ -44,8 +48,9 @@ public class CorrelationIdFilter extends OncePerRequestFilter {
 			request.setAttribute(ATTRIBUTE, correlationId);
 		}
 		MDC.put(CorrelationId.MDC_KEY, correlationId);
-		response.setHeader(CorrelationId.HEADER, correlationId);
 		try {
+			// Inside the try, so that the key cannot be left on a pooled thread if this throws.
+			response.setHeader(CorrelationId.HEADER, correlationId);
 			chain.doFilter(request, response);
 		}
 		finally {

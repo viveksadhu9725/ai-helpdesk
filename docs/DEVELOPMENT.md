@@ -536,6 +536,27 @@ The build context is `backend/` only, and `backend/.dockerignore` keeps it at ab
 
 Tests do **not** run during the image build. CI runs `./mvnw -B verify` on every pull request, and the integration tests need their own Docker, which is not available inside a Docker build. Run them yourself before building: see [Run the tests](#run-the-tests).
 
+## Checking dependencies for known vulnerabilities
+
+```powershell
+.\scripts\check-dependencies.ps1
+```
+
+It resolves the dependencies Maven actually puts on the runtime classpath, asks [osv.dev](https://osv.dev) which of them have known advisories, prints one line per finding and exits non-zero if there are any. OSV aggregates the GitHub Advisory Database among other sources - the same data behind Dependabot alerts - and needs no account or key. The only thing sent is the `group:artifact:version` of each dependency, all public packages.
+
+```powershell
+.\scripts\check-dependencies.ps1 -SelfTest
+```
+
+Adds two deliberately rotten packages, log4j-core 2.14.1 and jackson-databind 2.9.8, and **fails unless both are reported**. Run it when you have not run the check for a while: "no known vulnerabilities" from a check that has quietly stopped working is the most expensive answer there is.
+
+**Result on 16 December 2026: 121 runtime dependencies, no known vulnerabilities at any severity.** The self-test passed on the same day, so that clean result came from a check that can still see a vulnerability.
+
+Two things it does not cover:
+
+- **The base images.** The Dockerfile pins the JDK and JRE images by digest; nothing watches them for new CVEs yet.
+- **The frontend and the AI service.** `npm audit` and a Python equivalent are their own job.
+
 ## CI (GitHub Actions)
 
 Every pull request and every push to `main` runs the workflow in `.github/workflows/ci.yml`. Results show up on the PR page (the *Checks* section at the bottom) and under the repository's **Actions** tab. The README badge shows the latest result on `main`.

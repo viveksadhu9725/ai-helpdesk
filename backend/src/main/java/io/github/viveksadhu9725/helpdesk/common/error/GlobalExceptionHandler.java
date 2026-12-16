@@ -31,6 +31,8 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
+import org.springframework.web.servlet.resource.NoResourceFoundException;
+
 import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
 
 /**
@@ -205,6 +207,20 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			return ResolvableType.forMethodParameter(mismatch.getParameter()).asCollection().resolveGeneric(0);
 		}
 		return ex.getRequiredType();
+	}
+
+	/**
+	 * An unknown path under the API. Spring reaches this through its static-resource handling, so its
+	 * own message is "No static resource api/v1/nope." - which both describes machinery the caller has
+	 * no business knowing about and echoes the path back. The answer here says only that there is
+	 * nothing at that path.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleNoResourceFoundException(NoResourceFoundException ex, HttpHeaders headers,
+			HttpStatusCode status, WebRequest request) {
+		log.debug("No endpoint for {} {}", ex.getHttpMethod(), ex.getResourcePath());
+		return handleExceptionInternal(ex, problem(HttpStatus.NOT_FOUND, "There is nothing at this path.",
+				ErrorCode.NOT_FOUND), headers, HttpStatus.NOT_FOUND, request);
 	}
 
 	/** Every response built by the parent class passes through here, so all of them get a code. */

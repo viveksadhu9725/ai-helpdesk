@@ -1,6 +1,6 @@
 # Development guide
 
-This guide shows how to run the project on Windows: the local infrastructure (the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends) and the Spring Boot backend, either with the Maven wrapper or as a container. The AI service and frontend are added in later steps. Their instructions will be added here when they exist.
+This guide shows how to run the project on Windows: the local infrastructure (the PostgreSQL database and Mailpit, a fake mail server that catches every email the app sends), the Spring Boot backend, either with the Maven wrapper or as a container, and the Python AI service. The frontend is added in a later step; its instructions will be added here when it exists.
 
 All commands are for **PowerShell**, run from the repository root (the folder that contains `docker-compose.yml`) unless a step says otherwise.
 
@@ -12,12 +12,12 @@ All commands are for **PowerShell**, run from the repository root (the folder th
 | `mailpit` (SMTP) | Receives emails sent by the backend | 1025 | `localhost:1025` |
 | `mailpit` (web UI) | Shows the caught emails in a browser | 8025 | http://localhost:8025 |
 | Backend (Spring Boot) | The REST API. Run it with the Maven wrapper while you work on it, or [as a container](#the-whole-stack-in-docker) | 8080 | http://localhost:8080 |
+| AI service (FastAPI) | Classification, retrieval and the customer assistant. [Run it with uv](#run-the-ai-service) or as a container | 8000 | http://localhost:8000/docs |
 
 Later services and their ports:
 
 | Service | Port | URL |
 |---|---|---|
-| AI service | 8000 | http://localhost:8000/docs |
 | Frontend | 5173 | http://localhost:5173 |
 
 ## Prerequisites
@@ -25,13 +25,21 @@ Later services and their ports:
 1. **Git**: https://git-scm.com/download/win
 2. **Java 21** (for the backend), for example Eclipse Temurin 21: https://adoptium.net/temurin/releases/?version=21
    Maven itself is not needed: the backend comes with the Maven wrapper (`mvnw`), which downloads the right Maven version on first use.
-3. **Docker Desktop** with the WSL 2 backend: https://docs.docker.com/desktop/setup/install/windows-install/
+3. **uv** (for the AI service), which installs Python itself as well: https://docs.astral.sh/uv/getting-started/installation/
+
+   ```powershell
+   winget install --id=astral-sh.uv -e
+   ```
+
+   Python does not have to be installed separately: `uv` reads `ai-service/.python-version` and fetches the right version on first use.
+4. **Docker Desktop** with the WSL 2 backend: https://docs.docker.com/desktop/setup/install/windows-install/
    After installing, start Docker Desktop and wait until it says *Engine running*.
-4. Check that everything works:
+5. Check that everything works:
 
    ```powershell
    git --version
    java -version
+   uv --version
    docker --version
    docker compose version
    ```
@@ -436,17 +444,99 @@ cd backend
 
 In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.
 
+## Run the AI service
+
+The AI service is a FastAPI application in `ai-service/`. Today it answers two questions: whether it and its database are working, and whether the caller holds the secret it shares with the backend. The AI features themselves come in the next steps. It needs the database, so start the infrastructure first.
+
+```powershell
+docker compose up -d --wait
+cd ai-service
+uv sync
+uv run fastapi dev src/app/main.py --port 8000
+```
+
+`uv sync` creates `ai-service/.venv`, fetches Python 3.12 if it is not on the machine yet and installs the exact versions from `uv.lock`. The first run takes a minute, later ones are instant. Stop the service with **Ctrl+C**.
+
+### Useful URLs
+
+| URL | What it shows |
+|---|---|
+| http://localhost:8000/health | `{"status":"up","db":true}` when the service and its database are fine, and `503` with `"status":"down"` when the database does not answer |
+| http://localhost:8000/docs | Swagger UI: browse the routes and try them in the browser |
+| http://localhost:8000/openapi.json | the OpenAPI description as JSON |
+
+### Its settings
+
+The service reads `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL`, plus an optional `LOG_LEVEL`. It looks at real environment variables first and then at `ai-service/.env` and the repository's own `.env`, so the values in `.env.example` are picked up with no extra step. Variables meant for the backend are ignored rather than refused, because that file configures both.
+
+Without one of the first three it refuses to start and says which:
+
+```text
+The AI service cannot start.
+3 required settings are missing.
+    DATABASE_URL: the database this service shares with the backend, for example postgresql://helpdesk:helpdesk@localhost:5432/helpdesk
+    INTERNAL_TOKEN: the shared secret the backend sends in X-Internal-Token; it must be the backend's own AI_INTERNAL_TOKEN
+    BACKEND_URL: the backend's base address, for example http://localhost:8080
+```
+
+An empty value counts as missing, and the message never repeats a value: a rejected one may be a mistyped secret.
+
+### Calling a protected route
+
+Every route except `/health` needs the shared secret in an `X-Internal-Token` header. In Swagger UI, click **Authorize** and paste it. From PowerShell, taking it out of `.env`:
+
+```powershell
+$token = (Select-String -Path .env -Pattern '^AI_INTERNAL_TOKEN=').Line.Split('=', 2)[1]
+curl.exe -s -H "X-Internal-Token: $token" http://localhost:8000/v1/ping
+```
+
+That answers `{"status":"ok"}`. Without the header, or with the wrong value, every route answers the same thing:
+
+```json
+{ "code": "UNAUTHORIZED", "detail": "A valid X-Internal-Token header is required." }
+```
+
+The log says which of the two it was, because that is what you need when the two services disagree about the token.
+
+### Run the tests
+
+```powershell
+cd ai-service
+uv run pytest
+uv run ruff check .
+uv run ruff format --check .
+```
+
+**Docker Desktop must be running**: some tests start their own throw-away PostgreSQL with Testcontainers, the same `pgvector/pgvector` image as compose. The version is read out of `docker-compose.yml` rather than written down a second time, so the two cannot drift apart. `uv run ruff format .` without `--check` rewrites the files instead of only reporting them.
+
+To run one file, or everything except the tests that need a database:
+
+```powershell
+uv run pytest tests/test_health.py
+uv run pytest -m "not integration"
+```
+
+### One Windows catch: the event loop
+
+Psycopg's async mode cannot run on the event loop Windows picks by default (`ProactorEventLoop`); every connection fails with *Psycopg cannot use the 'ProactorEventLoop'* and `/health` reports the database as unreachable even though it is right there.
+
+`fastapi dev` reloads on every change, and a reloading uvicorn uses a selector loop, so the command above is fine. Running `uv run uvicorn app.main:app` **without** `--reload` is not: it starts, serves, and cannot reach the database. The tests ask pytest-asyncio for a selector loop for the same reason (`tests/conftest.py`). Linux is unaffected, so the container and the deployment never see this.
+
 ## The whole stack in Docker
 
-Everything above runs the backend with the Maven wrapper, which is what you want while writing code. The `full` compose profile instead builds the backend into a container image and runs that, next to the database and the mail server:
+Everything above runs the backend and the AI service from the command line, which is what you want while writing code. The `full` compose profile instead builds both into container images and runs those, next to the database and the mail server:
 
 ```powershell
 docker compose --profile full up --build -d
 ```
 
-The first build takes about three minutes (it downloads a Java image and all Maven dependencies); later builds after a code change take under a minute, because the dependencies stay in Docker's cache. `--build` rebuilds the image when the code changed; without it, Docker reuses the image it already has.
+The first build takes about three minutes for the backend (it downloads a Java image and all Maven dependencies) and well under one for the AI service; later builds after a code change are quick, because the dependencies stay in Docker's cache. `--build` rebuilds an image when its code changed; without it, Docker reuses the images it already has.
 
-Nothing else changes: the API is on http://localhost:8080 as before, Swagger UI on http://localhost:8080/swagger-ui.html, and the emails still land in Mailpit on http://localhost:8025.
+Nothing else changes: the API is on http://localhost:8080 as before, Swagger UI on http://localhost:8080/swagger-ui.html, the AI service on http://localhost:8000, and the emails still land in Mailpit on http://localhost:8025.
+
+To run only one of the two containers, name it: `docker compose --profile full up -d --build ai-service` starts the AI service and the database it waits for, and leaves the backend alone.
+
+On a database that has never been migrated, the AI service reports `"db": false` until the backend has started once: the `vector` type it teaches every connection is created by the backend's first migration. It then recovers by itself, without a restart, because it keeps no connection open while it is idle.
 
 ### When to use which
 
@@ -457,7 +547,7 @@ Nothing else changes: the API is on http://localhost:8080 as before, Swagger UI 
 | What it proves | the code works | the **deployment** works: the image, the `prod` profile, the health check |
 | Use it for | normal development | trying a change to `backend/Dockerfile`, to `application-prod.yml`, or before a deploy |
 
-Only one of the two at a time: both want port 8080, so `--profile full up` fails with `Bind for 0.0.0.0:8080 failed: port is already allocated` while a `spring-boot:run` is still going. Stop that one first.
+Only one of the two at a time: both want the same ports, so `--profile full up` fails with `Bind for 0.0.0.0:8080 failed: port is already allocated` while a `spring-boot:run` is still going, and the same happens on 8000 against a running `fastapi dev`. Stop that one first.
 
 
 Because the container runs the `prod` profile, it ignores `.env` as a file: `docker-compose.yml` reads `.env` itself and passes the values in as environment variables. Two of them are different on purpose, because inside the compose network the services have their own names: the container gets `DB_URL=jdbc:postgresql://postgres:5432/helpdesk` and `MAIL_HOST=mailpit`.
@@ -470,6 +560,7 @@ Because the container runs the `prod` profile, it ignores `.env` as a file: `doc
 | `ADMIN_EMAIL`, `ADMIN_PASSWORD` | to get an admin account on the first start |
 | `BACKEND_PROFILES` | optional: `prod` (default) or `prod,demo` |
 | `DEMO_ADMIN_PASSWORD`, `DEMO_AGENT_PASSWORD`, `DEMO_CUSTOMER_PASSWORD` | required with `prod,demo`. The admin one must not be the default from `.env.example` |
+| `AI_INTERNAL_TOKEN` | required by the AI service container: it is the secret it shares with the backend. Empty or missing, and that container stops and says so |
 
 A missing one is not a mystery: the container stops within a second and the log names it.
 
@@ -566,21 +657,34 @@ Every pull request and every push to `main` runs the workflow in `.github/workfl
 | Job | Runs when | What it does |
 |---|---|---|
 | `Detect changes` | always | Looks at which files the PR changed (with `dorny/paths-filter`) and tells the other jobs whether to run |
-| `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
-| `ci-ok` | always, after the other jobs | Passes when every job above succeeded or was skipped, fails if any failed or was cancelled |
+| `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml`, `scripts/**`, `render.yaml` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
+| `Backend (container image)` | the same paths as above | builds `backend/Dockerfile` and checks the image does not run as root |
+| `AI service (ruff and pytest)` | the PR changes `ai-service/**`, `docker-compose.yml` or `.github/workflows/**`, and on every push to `main` | `uv sync --locked`, then `ruff check`, `ruff format --check` and `pytest` in `ai-service/` |
+| `ci-ok` | always, after the other jobs | Passes when every job the filter asked for succeeded. A job may only be missing because the filter said this PR does not touch it |
+
+Each job's paths include more than its own folder, because its tests read more than its own folder: the backend's read `scripts/reset-demo-data.sql` and `render.yaml`, and the AI service's read the database image out of `docker-compose.yml`. A path missing from a filter is how a pull request merges with a green check and nothing run.
 
 The integration tests need no extra setup on GitHub. Ubuntu runners come with Docker, so Testcontainers starts the same `pgvector/pgvector:0.8.7-pg17` container it uses locally.
 
 A PR that only changes docs skips the backend job, and `ci-ok` still passes. On `main` every job always runs, so the badge reflects a full build of the merged code. When I push again to a PR, the older run for that PR is cancelled automatically.
 
-The AI service and frontend jobs are added when those folders exist (the comments in `ci.yml` mark where).
+The frontend job is added when that folder exists (the comment in `ci.yml` marks where).
 
 ### `ci-ok`: the one required check
 
 `main` is protected: changes only land through a pull request, and the PR can only be merged when the `ci-ok` check is green and the branch is up to date with `main`. Force-pushes and deleting `main` are blocked. Branch protection only knows about `ci-ok`, not the individual jobs. That has two benefits:
 
-- a job skipped by the path filter counts as "fine", so a docs-only PR is never stuck waiting for a check that never runs;
-- adding a new job only means adding it to `ci-ok`'s `needs` list; the branch protection settings never change.
+- a docs-only PR is never stuck waiting for a check that never runs;
+- adding a new job means adding it to `ci-ok`'s `needs` list and to the list it checks; the branch protection settings never change.
+
+`ci-ok` does not simply accept a job that was skipped. It compares every job's result with what the path filter decided, and a job that had to run and did not fails the check, exactly like one that failed. The difference matters: with "skipped is fine" alone, a path missing from a filter means a pull request merges with nothing run and a green check beside it, which is what nearly happened in H-020a when the backend's tests were reading `scripts/` and `render.yaml` with neither path in the filter. The `Detect changes` job is checked separately, because a crash in it would leave every answer empty and let everything through.
+
+The first lines of each run say what was decided, so a missing job is never a mystery:
+
+```text
+backend:    true
+ai-service: false
+```
 
 ### Artifacts
 

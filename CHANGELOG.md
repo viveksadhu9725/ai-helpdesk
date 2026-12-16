@@ -7,7 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Nothing yet.
+### Added
+
+- An AI service in `ai-service/`: a FastAPI application on Python 3.12 that will hold the classification, retrieval and assistant features. It runs, reports its health and guards its routes; the AI features themselves come next, and the backend does not call it yet.
+- `GET /health` on the AI service answers `{"status":"up","db":true}`, and `503` with `"status":"down"` while the database does not answer. It is public, because the container's own health check and the hosting platform both call it and neither has a token.
+- Every other route on the AI service requires the secret it shares with the backend in an `X-Internal-Token` header, compared in constant time, and answers `401` with `{"code":"UNAUTHORIZED"}` without it. The guard is set on the router, so a route added later is protected by being added at all.
+- The AI service refuses to start when `DATABASE_URL`, `INTERNAL_TOKEN` or `BACKEND_URL` is missing or empty, naming every one of them at once and what each is for, and never repeating a value. Its settings come from the environment and, while working locally, from `.env`.
+- The AI service shares the backend's database through a psycopg 3 pool that holds no connection while the service is idle, so a database that suspends itself leaves nothing behind to go stale. Every connection is taught the `vector` type, ready for the embeddings in the next steps.
+- The AI service ships as a container image: two stages, non-root, both base images pinned by version and digest, and a health check that reads `/health`'s body rather than trusting its status code. `docker compose --profile full up` now starts it beside the backend.
+- CI runs the AI service's checks on every pull request that touches it: the exact versions from `uv.lock`, then `ruff check`, `ruff format --check` and the whole test suite, including the tests that start PostgreSQL with Testcontainers.
+
+### Changed
+
+- `ci-ok`, the one required check, no longer treats a skipped job as fine on its own. It compares every job's result with what the path filter decided, so a job that had to run and did not fails the check instead of merging with a green tick beside it.
 
 ## [0.1.0] - 2026-12-16
 

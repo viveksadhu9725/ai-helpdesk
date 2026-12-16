@@ -11,7 +11,7 @@ flowchart LR
   mcp["MCP client<br/>desktop app or IDE"]:::planned -->|"/mcp + API token"| backend
   backend["Backend<br/>Spring Boot 4.2, Java 21"] -->|"JDBC"| db[("PostgreSQL 17<br/>+ pgvector")]
   backend -->|"SMTP"| mail["Mail server<br/>(Mailpit locally)"]
-  backend -->|"REST + internal token"| ai["AI service<br/>FastAPI"]:::planned
+  backend -->|"REST + internal token"| ai["AI service<br/>FastAPI, Python 3.12"]
   ai -->|"schema ai"| db
   ai -->|"tools, with the user's own token"| backend
   ai --> llm["Gemini or Ollama"]:::planned
@@ -21,7 +21,7 @@ flowchart LR
 Solid boxes exist today, dashed ones are the next steps.
 
 - **The backend owns all business rules and the whole database schema.** Every migration is a Flyway file in `backend/`, also for the tables the AI service will use.
-- **The AI service will be internal and replaceable.** The helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can.
+- **The AI service is internal and replaceable.** It answers only to a caller holding the secret it shares with the backend, and the helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can. It runs today, with no AI features in it yet: it reports its own health and guards its routes, and the backend does not call it until the next step.
 
 ## A request from start to end
 

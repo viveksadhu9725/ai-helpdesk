@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The backend's CI path filter now lists `.env.example`. `DemoPropertiesTest` reads that file, so a pull request touching only it used to skip the whole backend job while `ci-ok` went green - the same hole I closed earlier for `scripts/**` and `render.yaml`.
 - `AI_INTERNAL_TOKEN` and `INTERNAL_TOKEN` are empty in `.env.example` instead of carrying a placeholder that works. The value is the AI service's only authentication, and one published in the repository would let anybody who can reach the service call it; `.env.example` now says how to generate one, as it already did for the signing key.
 - `ci-ok`, the one required check, no longer treats a skipped job as fine on its own. It compares every job's result with what the path filter decided, so a job that had to run and did not fails the check instead of merging with a green tick beside it.
 

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+
+- Every request now has a correlation id. It is taken from an `X-Correlation-Id` request header when the caller sends one and generated otherwise, comes back on every response in the same header, appears in every log line the request produces, and is repeated as `correlationId` in every error body so that it can be quoted in a bug report. Work the request hands to a background thread, including the notification listeners, keeps the same id. An inbound id is only believed if it is at most 64 characters of letters, digits, dashes and underscores, since the value goes into log lines and back out in a header.
 - Local development infrastructure with docker compose: PostgreSQL 17 with pgvector and Mailpit for catching emails.
 - `.env.example` documenting every backend and AI service setting.
 - Development guide in `docs/DEVELOPMENT.md`.

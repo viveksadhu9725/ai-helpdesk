@@ -1380,3 +1380,37 @@ Template:
   `{"groups":["liveness","readiness"],"status":"UP"}` rather than just the status. Those two words
   are Spring Boot's availability probe groups and say nothing about the machine, so they are fine -
   but they were not what I expected, and the test now fails if anything else joins them.
+
+## D81: One correlation id per request, in the logs, the response and the error body (2026-12-14, task H-021)
+
+- Context: when somebody says "it failed a minute ago", the only way to find the log lines behind it
+  was to guess from timestamps. Nothing tied a request's lines together, and nothing tied the answer
+  the caller saw to the lines at all.
+- Decision: a filter gives every request an id, kept in SLF4J's MDC under `correlationId`.
+  - **Taken from `X-Correlation-Id` if the caller sent one**, so a client that already has an id for a
+    piece of work keeps using it, and generated as a UUID if not.
+  - **Returned on every response** in the same header, and **repeated in every `ProblemDetail`**,
+    because the body is what gets pasted into a bug report.
+  - **In every log line**, through `logging.pattern.correlation: "[%X{correlationId:-}] "`. Spring
+    Boot's default console pattern already has a slot for this and leaves it empty, so no custom
+    logback file is needed and no tracing dependency - the property works off any MDC key. Checked
+    against real output rather than assumed.
+  - **Carried into background work** by `MdcTaskDecorator` on the notification and mail executors, so
+    the `@Async` listeners write lines with the id of the request that caused them.
+- **An inbound id is checked before it is believed:** at most 64 characters of letters, digits,
+  dashes and underscores, otherwise it is thrown away and a fresh one generated. The value goes into
+  log lines and straight back out in a response header, so a caller who could put a newline in it
+  could forge log entries or split the response headers. Refusing the value rather than the request
+  costs the caller nothing but their own tracing.
+- Two things that look like detail and are not:
+  - **The filter runs at `HIGHEST_PRECEDENCE`**, before Spring Security's chain at `-100`. A request
+    refused with `401` never reaches a controller, and it still has to be traceable.
+  - **It also runs on the error dispatch**, which `OncePerRequestFilter` sits out by default, and it
+    remembers its choice in a request attribute. The container dispatches a second time to render an
+    error, after the first dispatch has cleared the MDC; without the attribute, a *generated* id
+    would be generated again and the error body would quote an id that appears in none of the log
+    lines that produced it.
+- The decorator copies the MDC **when the task is submitted**, not when it runs. By the time a queued
+  notification starts, the request that asked for it has finished and cleared its own MDC.
+- Not done, and worth knowing: the scheduled jobs (SLA breach, auto-close) get no id, because nothing
+  requested them. If they ever need one, it is an id per run rather than per request.

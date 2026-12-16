@@ -83,16 +83,25 @@ The same works in Swagger UI: run `POST /auth/login` (the accounts are filled in
 
 ## Errors
 
-Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail (`Content-Type: application/problem+json`) with an extra `code` that clients can rely on:
+Every error is an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem detail (`Content-Type: application/problem+json`) with an extra `code` that clients can rely on, and a `correlationId` that identifies the request that produced it:
 
 ```json
 {
   "status": 401,
   "title": "Unauthorized",
   "detail": "Invalid email or password",
-  "code": "UNAUTHORIZED"
+  "code": "UNAUTHORIZED",
+  "correlationId": "5f2b7c18-9d41-4c0e-9d2a-7c1a6e2b4f83"
 }
 ```
+
+Every error body carries `correlationId`. The other examples in this document leave it out, because it is a different value every time and would only be noise.
+
+### Correlation ids
+
+Every response, not only an error, carries an `X-Correlation-Id` header, and every log line the request produced carries the same value. Quote it when reporting a problem and the lines behind it can be found without guessing from timestamps.
+
+Send your own in the `X-Correlation-Id` request header to tie several calls together, and it is used as sent. It has to be at most 64 characters of letters, digits, dashes and underscores; anything else is replaced by a generated one, because the value ends up in log files and in a response header.
 
 Validation errors (`400 VALIDATION_FAILED`) also list each problem:
 

@@ -171,3 +171,11 @@ springdoc:
   swagger-ui:
     enabled: true
     path: /swagger-ui.html
+
+logging:
+  pattern:
+    # Puts the correlation id of the request into every log line it produces. Spring Boot's default
+    # console pattern already has a slot for this (LOG_CORRELATION_PATTERN) and leaves it empty, so
+    # naming the MDC key here is all it takes - no custom logback file, and no tracing dependency.
+    # The key has to stay the same as CorrelationId.MDC_KEY.
+    correlation: "[%X{correlationId:-}] "

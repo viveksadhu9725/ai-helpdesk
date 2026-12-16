@@ -6,6 +6,8 @@ import org.springframework.context.annotation.DependsOn;
 import org.springframework.scheduling.annotation.EnableAsync;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskExecutor;
 
+import io.github.viveksadhu9725.helpdesk.common.correlation.MdcTaskDecorator;
+
 /**
  * The threads that notify people, apart from those of requests and jobs. Notifications and emails have
  * one thread each, so a slow mail server never holds up what people see in the app.
@@ -42,6 +44,8 @@ public class NotificationConfig {
 	private static ThreadPoolTaskExecutor singleThread(String namePrefix) {
 		ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();
 		executor.setThreadNamePrefix(namePrefix);
+		// Work started because of a request keeps that request's correlation id.
+		executor.setTaskDecorator(new MdcTaskDecorator());
 		executor.setCorePoolSize(1);
 		executor.setMaxPoolSize(1);
 		executor.setQueueCapacity(QUEUE_CAPACITY);

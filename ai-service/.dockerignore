@@ -1,0 +1,67 @@
+# What Docker must NOT send to the build (the "build context"), because the image
+# builds everything it needs from pyproject.toml, uv.lock and src/.
+#
+# Two reasons to keep this list tight:
+#  1. speed: .venv alone is well over 100 MB, and none of it belongs in a context;
+#  2. safety: a file that never reaches the build can never end up inside the image.
+#
+# The build context is the ai-service/ folder (see docker-compose.yml), so the
+# repository's .git/ is outside it already. It is listed anyway, in case someone
+# builds with the repository root as context.
+
+# The local virtual environment and everything Python writes while working.
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# The test suite. CI runs it; the image does not contain it (see Dockerfile).
+tests/
+
+# Secrets and local settings. The container is configured entirely by environment
+# variables; no .env file and no key is ever copied into an image.
+#
+# Both forms of every pattern on purpose: unlike .gitignore, a .dockerignore pattern
+# is matched against the whole path from the context root, so `*.key` matches
+# ./server.key and NOT ./src/server.key.
+.env
+.env.*
+**/.env
+**/.env.*
+*.pem
+**/*.pem
+*.key
+**/*.key
+
+# Version control and CI metadata.
+.git/
+.gitignore
+.gitattributes
+.github/
+
+# Other parts of the repository, if the context is ever the repository root.
+backend/
+frontend/
+node_modules/
+**/node_modules/
+docs/
+samples/
+
+# IDE and editor files.
+.idea/
+.vscode/
+
+# Local notes, logs and OS clutter.
+*.log
+logs/
+.DS_Store
+Thumbs.db
+
+# Docker's own files: changing a comment here should not invalidate the build cache.
+Dockerfile
+.dockerignore

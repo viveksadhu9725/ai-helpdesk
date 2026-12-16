@@ -1525,3 +1525,242 @@ Template:
   holding it and succeeds, so the 409 is the lock and not the request.
 - Not changed: `statement_timeout`. A slow query is a different problem from a blocked one, and
   `socketTimeout` already bounds it; picking a statement limit needs numbers from real traffic.
+
+## D85: The AI service is a uv project with a src layout, and every version is locked (2026-12-17, task H-022)
+
+- Context: the second application in the repository, in a different language. It has to be installable
+  the same way on my machine, in CI and in an image, and it has to be obvious from the outside which
+  versions it actually runs.
+- Decision:
+  - **uv**, with `uv.lock` committed. `pyproject.toml` declares a lower bound for each dependency and
+    the lock file pins the exact version. CI and the image both install with `uv sync --locked`, which
+    fails rather than quietly resolving something newer.
+  - **Python 3.12**, written in `ai-service/.python-version`. uv fetches that version itself, so
+    Python does not have to be installed separately.
+  - A **src layout**: the code is in `ai-service/src/app/`, and the tests import `app` the way a
+    deployment does - out of the installed package - rather than because it happens to sit next to
+    them. The image installs it with `--no-editable`, so the final image carries a real package and
+    no link back to a source tree it does not contain.
+  - Runtime dependencies and development ones are separate groups. `uv sync --no-dev` in the image
+    leaves ruff, pytest and the FastAPI CLI out of every deployment.
+- Why a lower bound in `pyproject.toml` and the exact version in the lock, rather than `==` in both:
+  the lock is what gets installed, everywhere; writing the same number twice means two places to
+  change and a way for them to disagree. The lower bounds are the real claim - "this code needs at
+  least this" - and they are set to versions that exist, by pinning them to whatever uv resolved.
+- Dependencies beyond the ones first chosen for this service, and why each is here:
+  - `testcontainers[postgres]`, so the tests that need a database start the same pgvector image the
+    backend's integration tests use. The alternative was a hand-written `docker run` wrapper, which is
+    the same thing with more code and fewer eyes on it. Development group only.
+  - `httpx2`, because Starlette's test client now warns that `httpx` is deprecated for it. Development
+    group only. The service's own HTTP client comes with the task that first needs to call something.
+  - `uvicorn[standard]`, which is the server FastAPI runs on and which had not been named.
+- Trade-offs:
+  - A src layout means the package has to be installed before the tests can run, so `uv sync` is a
+    real step and not a convenience. In exchange, a test can never pass because of a file that would
+    not be in the image.
+  - The lock file is a merge conflict waiting to happen on a busy project. On this one it is one
+    person, and `uv lock` regenerates it.
+
+## D86: A missing setting stops the AI service too, and no value is ever printed (2026-12-17, task H-022)
+
+- Context: D70 settled this for the backend. The same reasoning applies to a second service in a
+  container, where nobody is watching the log either.
+- Decision:
+  - `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL` have no default. Missing, empty or blank, and
+    the service stops with one message naming every one of them at once and what each is for.
+    `LOG_LEVEL` defaults to `INFO` and is accepted in any case.
+  - The check runs where a real start runs it: importing `app.main` is what uvicorn and the FastAPI
+    CLI do, and that import is where the settings are read. The message goes to standard error and the
+    process exits 1, instead of a stack trace of frames from inside a settings library.
+  - **No value ever appears in the message.** Pydantic's own error text repeats the value it rejected,
+    so the new error is raised `from None` and built only from the variable names. The shared secret
+    is held as a secret value, so printing the settings object, or a traceback that carries it, shows
+    asterisks.
+  - An empty variable counts as not set, exactly as the backend treats a blank setting.
+  - Settings come from the environment first, then from `ai-service/.env` and the repository's `.env`.
+    Variables that file holds for the backend are ignored rather than refused.
+- Why: naming all of them at once means one restart instead of three, and on a hosting platform each
+  restart is minutes. A rejected value may be a mistyped secret, and the log is read by other people -
+  so the message says which variable, never what was in it.
+- Proved rather than asserted: the tests start the real thing in a separate process, in an empty
+  directory so that no `.env` can supply what the test took away, and read what it printed. There is a
+  test for every variable on its own, a mirror test that a complete environment starts cleanly - without
+  it the first ones would also pass if importing the application were broken for another reason - and
+  one that an unusable `LOG_LEVEL` is named without its value being echoed. The same thing was checked
+  on the built image: `docker run` with no environment exits 1 and prints the three lines.
+- Trade-offs:
+  - Reading `.env` is a convenience for a laptop and a surprise waiting to happen in a test, which is
+    why every test that checks the settings switches the file off explicitly.
+  - `BACKEND_URL` is required although the service does not call the backend yet. A default of
+    `localhost` would be wrong everywhere but a laptop, which is the start most in need of the check.
+
+## D87: `/health` is public, says 503 when the database is away, and the container reads its body (2026-12-17, task H-022)
+
+- Context: Docker and the hosting platform both need to ask "is this instance working?", and neither
+  has a token. D69 settled the same question for the backend.
+- Decision:
+  - `GET /health` needs no token and answers `{"status":"up","db":true}`, or **503** with
+    `{"status":"down","db":false}` while the database does not answer. A caller that reads only the
+    status code therefore still sees the trouble, and the body says which part is at fault.
+  - The health probe waits five seconds for a connection, not the thirty a request waits. A platform
+    gets a useful "cannot reach the database" instead of a long silence.
+  - The container's `HEALTHCHECK` reads the body and requires `"status":"up"`, over `127.0.0.1`, on
+    the port the service was told to serve.
+  - That check is a module in the image (`app/healthcheck.py`), run as `python -m app.healthcheck`,
+    not a line of Python inside the Dockerfile.
+- Why:
+  - There is nothing in the answer worth protecting: a status and a boolean. A token in a health check
+    would be a secret in an image, which is worse than a public status.
+  - Checking the body matters because a reverse proxy or a half-started server can answer 200 with
+    something else entirely.
+  - Python makes the request itself. Neither curl nor wget is in the `python:slim` image, and
+    installing one would add a package, and its CVEs, to every deployment in order to make one HTTP
+    call Python can already make.
+  - A module rather than a one-liner for two reasons: a failing check prints a sentence a dashboard can
+    show instead of a stack trace, and it can be tested. A health check that cannot fail is an outage
+    nobody is told about, so there are tests for "up", for 503, for a 200 that does not say up, for an
+    answer that is not JSON, and for nothing listening at all - each against a real HTTP server on the
+    loopback address.
+  - Five seconds is generous, not tight: on the backend's own deployment the first query after eight
+    idle minutes answered in 0.33 s (D73).
+- Measured on the built image: with PostgreSQL stopped, `/health` answers 503 within a second, the
+  container turns unhealthy after three failed checks, and `docker inspect` shows
+  `answered 503: {"status":"down","db":false}` rather than a traceback. Starting PostgreSQL again
+  brings it back to healthy **with no restart at all** (`RestartCount` stayed 0), because the pool
+  holds nothing while idle and the next check opens a fresh connection.
+- Trade-offs:
+  - A platform that restarts an unhealthy instance will restart this one when its database is away,
+    which fixes nothing. The alternative - reporting the service as up while it cannot do its work -
+    hides the fault instead, and the backend already made the same choice.
+  - `/health` is meant to name the LLM provider as well. There is no provider yet, so the field
+    arrives together with them, in the next task.
+
+## D88: Only the backend may call the AI service, with one secret compared in constant time (2026-12-17, task H-022)
+
+- Context: the AI service has no user accounts. It is called by the backend, and in the next tasks it
+  will act for a customer using that customer's own token, which it only ever passes back to the
+  backend.
+- Decision:
+  - Every route except `/health` requires the shared secret in an `X-Internal-Token` header. The
+    guard is a dependency on the **router**, not on each route, so a route added later is protected by
+    being added at all.
+  - `hmac.compare_digest`, on the values encoded as **bytes**.
+  - A refusal is `401` with `{"code": "UNAUTHORIZED", "detail": "A valid X-Internal-Token header is
+    required."}` whether the header was missing or wrong. Which of the two it was goes to the log.
+  - It is declared as a security scheme, so the OpenAPI description says how to call the service and
+    Swagger UI offers a field for the token.
+  - Every error this service answers with has the same shape, `{code, detail}`, including the
+    framework's own 404 and 405. The backend's clients already read a `code`, and two formats from one
+    API is a trap. The handler is registered for Starlette's own exception class and not FastAPI's
+    subclass of it, because the framework raises the base one - registering the subclass catches only
+    what this service raises itself, and a 404 would come back in a shape nothing else uses.
+- Why constant time: a plain `==` stops at the first character that differs, so how long it takes says
+  how much of a guess was right. That is enough to find a secret one character at a time. Comparing as
+  bytes and not as text is not a detail either: `compare_digest` raises on anything outside ASCII, and
+  header values are decoded as latin-1, so a header with an accent in it would have been a 500 instead
+  of a refusal. There is a test that sends exactly that.
+- How the guard is pinned: a test reads the service's **own OpenAPI document** and fails if anything
+  but `/health` is described without a security requirement, plus the mirror - that `/health` is the
+  only one that is. A route guarded in the code but described as open is still a lie to everyone
+  reading the description, and the description is what Swagger UI and future clients go by.
+- Trade-offs:
+  - The API description itself stays readable without a token, so anyone who can reach the service can
+    read the list of routes. The routes answer nothing, and the service is not meant to be reachable
+    from outside the deployment in the first place.
+  - One shared secret means rotating it is a restart of both services. For two services that is the
+    right trade; anything else here would be a key management system for one key.
+  - The 422 that a request body can produce is not shaped yet, because no route takes a body. It gets
+    the same treatment in the task that adds the first one.
+
+## D89: The AI service's pool holds nothing while idle, and teaches every connection the `vector` type (2026-12-17, task H-022)
+
+- Context: the same hosted database as the backend, which suspends itself after a few minutes without
+  a query and is billed by the hour it is awake. D73 settled the shape of the backend's pool for
+  exactly these reasons.
+- Decision: a psycopg 3 `AsyncConnectionPool` opened and closed by the application's lifespan, with
+  `min_size` **0**, `max_size` 5, an idle connection closed after 60 s, no connection older than
+  10 minutes, 30 s to get one from the pool, 20 s for the driver to open one, and **no keep-alive**.
+  Each new connection is checked before it is handed out, and is registered with the `vector` type
+  through pgvector's adapter.
+- Why:
+  - An idle connection to a database that has suspended itself is a dead connection. Holding none
+    means there is nothing to go stale, and the cost is one fresh connection on the first request
+    after a quiet spell - the same request that is waiting for the database to wake anyway.
+  - A keep-alive ping is psycopg's and Hikari's usual answer and is exactly wrong here: it would keep
+    the database awake, and billable, around the clock.
+  - Opening the pool does not connect, so a database that is away does not stop the service from
+    starting. It shows up in `/health` instead, which is where it belongs.
+  - Checking a connection before handing it out costs one round trip per request and saves the request
+    that would otherwise be given a connection the database closed while it sat in the pool. For a
+    service this quiet that is the right way round.
+- Why the `vector` type is registered on every connection, and what it costs: without it an embedding
+  has to be written and read back as text on every query. The type comes from the extension the
+  backend's **first migration** creates, so a database the backend has never started against cannot
+  serve this service at all: registering fails, the connection is not handed out, and `/health`
+  reports the database as down. That is the honest answer, since nothing could be stored there. It
+  also means the service recovers by itself once the backend has run - it keeps no connection, so the
+  next check opens a fresh one and finds the type. Measured: stopping and starting PostgreSQL under a
+  running container goes unhealthy and back to healthy with `RestartCount` still 0.
+- Trade-offs:
+  - Five connections is a low ceiling, as it is for the backend. One small instance against a database
+    that allows about a hundred is nowhere near it.
+  - In compose the service waits for the database but **not** for the backend, although the type it
+    needs comes from the backend's migration. Waiting would add minutes to every `up` for a case that
+    happens once, on a database nobody has migrated yet, and that fixes itself.
+
+## D90: `ci-ok` compares every job's result with what the path filter asked for (2026-12-17, task H-022)
+
+- Context: `main` is protected by one required check, `ci-ok`, which until now passed when every job
+  either succeeded **or was skipped**. Jobs are skipped by a path filter, and a filter is a list of
+  paths somebody wrote by hand.
+- The hole, which is not hypothetical: in H-020a the backend's tests were reading
+  `scripts/reset-demo-data.sql` and `render.yaml` with neither path in the filter. A pull request
+  touching only the reset script - the one place in this repository where a mistake wipes the demo -
+  would have skipped the whole backend job, and `ci-ok` would have gone green on a run that tested
+  nothing. It was caught in review, not by the check.
+- Decision: `ci-ok` reads the `changes` job's outputs as well as every job's result, and a job whose
+  filter said `true` has to have **succeeded**. Skipped is accepted only for a job the filter did not
+  ask for. The `changes` job itself is checked separately, since a crash in it would leave every other
+  answer empty and let everything through. Each run also prints what the filter decided, so a missing
+  job is never a mystery.
+- Why not simply require every job on every pull request: a docs-only change would then wait twenty
+  minutes for a backend build that cannot be affected, which is how people learn to stop reading CI.
+  The filter is worth having; it just has to be the thing that is checked, not the thing that is
+  trusted.
+- Checked by running the script with each combination rather than by reading it: both jobs skipped on
+  a docs-only change passes; a job skipped while its filter said `true` fails; so do a failure, a
+  cancellation and a crash in the filter job; and a job that ran although the filter said `false` is
+  accepted, because running more than asked is not a fault.
+- Trade-offs:
+  - Adding a job now means two edits instead of one: `needs`, and a line in the list `ci-ok` checks.
+    That is the cost of the check knowing what it is checking. Branch protection still never changes.
+  - A hyphen inside a GitHub expression reads as subtraction, so the filter outputs use underscores
+    and job ids are read with brackets. Ugly, and the alternative is an expression that silently
+    evaluates to something else.
+
+## D91: Psycopg's async mode cannot use the event loop Windows picks by default (2026-12-17, task H-022)
+
+- Context: development happens on Windows; the deployment is Linux. Found the hard way - every
+  database test failed with `PoolTimeout` after 30 seconds, and the log underneath said
+  *Psycopg cannot use the 'ProactorEventLoop' to run in async mode*.
+- What is actually true, read off uvicorn's own source rather than guessed
+  (`uvicorn/loops/asyncio.py`): on Windows it returns `ProactorEventLoop` **unless** it is running
+  with a subprocess, which is what `--reload` does, and then it returns `SelectorEventLoop`.
+- Decision:
+  - The tests ask pytest-asyncio for a selector loop on Windows, through the
+    `pytest_asyncio_loop_factories` hook. (Overriding the `event_loop_policy` fixture is the older way
+    and is deprecated in pytest-asyncio 1.5.)
+  - Locally the service is run with `uv run fastapi dev`, which reloads and therefore gets a selector
+    loop. `docs/DEVELOPMENT.md` says so, and says what happens without `--reload`: the service starts,
+    serves, and reports the database as unreachable although it is right there.
+  - Nothing is changed in the application itself. The loop is chosen by whatever starts it, before the
+    application is imported, so the application cannot fix this from inside.
+- Why not force a policy at import time: uvicorn hands `asyncio.run` a loop factory of its own, so a
+  policy set while importing the application would be ignored - and a service quietly rewriting the
+  event loop of whatever embeds it is worse than a documented command.
+- Trade-offs:
+  - A real `uvicorn` command on Windows without `--reload` is a trap, and the only protection is the
+    note in the guide. It costs nothing on Linux, where the selector loop is the default, so the
+    container and the deployment never meet it.
+  - `pytest -W error` is on, which is what made the deprecated fixture visible instead of a warning
+    nobody reads.

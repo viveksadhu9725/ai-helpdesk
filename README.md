@@ -123,14 +123,14 @@ flowchart LR
   mcp["MCP client<br/>desktop app or IDE"]:::planned -->|"/mcp + API token"| backend
   backend["Backend<br/>Spring Boot 4.2, Java 21"] -->|"JDBC"| db[("PostgreSQL 17<br/>+ pgvector")]
   backend -->|"SMTP"| mail["Mail server<br/>(Mailpit locally)"]
-  backend -->|"REST + internal token"| ai["AI service<br/>FastAPI"]:::planned
+  backend -->|"REST + internal token"| ai["AI service<br/>FastAPI, Python 3.12"]
   ai -->|"schema ai"| db
   ai -->|"tools, with the user's own token"| backend
   ai --> llm["Gemini or Ollama"]:::planned
   classDef planned stroke-dasharray: 5 5
 ```
 
-Dashed boxes are planned. The backend owns every business rule and the whole database schema.
+Dashed boxes are planned. The backend owns every business rule and the whole database schema. The AI service runs and shares that database, but has no AI features yet: the backend does not call it until the next step.
 
 ### The data
 
@@ -197,9 +197,9 @@ The main columns only. A ticket keeps its own deadlines rather than pointing at 
 |---|---|---|
 | Backend | Java 21, Spring Boot 4.2 (Web MVC, Security 7, Data JPA, Mail), Hibernate 7.4, Flyway, springdoc-openapi 3.2 | Spring AI 2.1 (MCP server) |
 | Database | PostgreSQL 17 | pgvector 0.8 (installed, not used yet) |
-| AI service | | Python 3.12, FastAPI, Pydantic 2, Gemini or Ollama |
+| AI service | Python 3.12, FastAPI, Pydantic 2, psycopg 3, uv | Gemini or Ollama |
 | Frontend | | React, TypeScript, Vite, Tailwind CSS, TanStack Query |
-| Tests | JUnit, Mockito, AssertJ, Testcontainers | pytest, Vitest, WireMock |
+| Tests | JUnit, Mockito, AssertJ, Testcontainers, pytest, ruff | Vitest, WireMock |
 | Delivery | Docker Compose, GitHub Actions | Render, Neon |
 
 ## Tests
@@ -209,6 +209,13 @@ The main columns only. A ticket keeps its own deadlines rather than pointing at 
 ```powershell
 cd backend
 .\mvnw.cmd -B verify   # needs Docker
+```
+
+The AI service has its own suite, run by the same pipeline:
+
+```powershell
+cd ai-service
+uv run pytest        # needs Docker for the tests that start PostgreSQL
 ```
 
 ## Roadmap

@@ -1,0 +1,151 @@
+"""Everything the service is told by its environment, read once at startup.
+
+A service that starts half-configured fails later and somewhere else: a missing
+``DATABASE_URL`` first shows up as a connection error on the first request, and a missing
+``INTERNAL_TOKEN`` only as a comparison against nothing. In a container nobody is watching
+the log, so the service refuses to start instead, with one message that names every
+variable that has to be set. The backend does the same thing (see ``RequiredSettings``).
+"""
+
+from collections.abc import Sequence
+from typing import Annotated, Literal
+
+from pydantic import BeforeValidator, Field, SecretStr, ValidationError
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+#: What each variable is for, shown when it is missing or unusable. Never a value: the text
+#: ends up in a log other people read, and a rejected value may be a mistyped secret.
+WHAT_EACH_SETTING_IS_FOR: dict[str, str] = {
+    "DATABASE_URL": (
+        "DATABASE_URL: the database this service shares with the backend, for example "
+        "postgresql://helpdesk:helpdesk@localhost:5432/helpdesk"
+    ),
+    "INTERNAL_TOKEN": (
+        "INTERNAL_TOKEN: the shared secret the backend sends in X-Internal-Token; it must be "
+        "the backend's own AI_INTERNAL_TOKEN"
+    ),
+    "BACKEND_URL": ("BACKEND_URL: the backend's base address, for example http://localhost:8080"),
+    "LOG_LEVEL": "LOG_LEVEL: one of DEBUG, INFO, WARNING or ERROR",
+}
+
+
+def _stripped(value: object) -> object:
+    return value.strip() if isinstance(value, str) else value
+
+
+def _stripped_upper(value: object) -> object:
+    return value.strip().upper() if isinstance(value, str) else value
+
+
+#: Text that has to be there. Surrounding spaces are removed first, so a variable holding
+#: only spaces is as missing as one that was never set.
+RequiredText = Annotated[str, BeforeValidator(_stripped), Field(min_length=1)]
+
+#: The same, for a value that must never be printed. A SecretStr shows as asterisks in a
+#: repr, so logging the settings object, or a traceback that holds it, cannot leak it.
+RequiredSecret = Annotated[SecretStr, BeforeValidator(_stripped), Field(min_length=1)]
+
+
+class Settings(BaseSettings):
+    """The settings of one running service. Read once and never changed afterwards."""
+
+    model_config = SettingsConfigDict(
+        # Real environment variables first; a .env file beside the service or in the
+        # repository root is a convenience for working on a laptop. A container has no such
+        # file and is configured entirely by its environment.
+        env_file=(".env", "../.env"),
+        env_file_encoding="utf-8",
+        # An empty value is no value, exactly as the backend treats a blank setting.
+        env_ignore_empty=True,
+        # The repository's .env configures the backend too, so most of what it holds means
+        # nothing here. Refusing to start over a variable meant for somebody else would be
+        # unhelpful and wrong.
+        extra="ignore",
+        frozen=True,
+    )
+
+    database_url: RequiredText
+    internal_token: RequiredSecret
+    backend_url: RequiredText
+    log_level: Annotated[LogLevel, BeforeValidator(_stripped_upper)] = "INFO"
+
+
+class SettingsError(RuntimeError):
+    """Raised when the service cannot be configured from its environment.
+
+    Carries the variable names rather than one block of text, so that a caller can report
+    them however it likes. The values themselves are deliberately not kept.
+    """
+
+    def __init__(self, missing: Sequence[str], unusable: Sequence[str]) -> None:
+        self.missing = list(missing)
+        self.unusable = list(unusable)
+        super().__init__(describe(self.missing, self.unusable))
+
+
+def describe(missing: Sequence[str], unusable: Sequence[str]) -> str:
+    """One message naming every variable that needs attention, and what each one is for."""
+    parts: list[str] = []
+    if missing:
+        parts.append(
+            _paragraph(
+                "A required setting is missing."
+                if len(missing) == 1
+                else f"{len(missing)} required settings are missing.",
+                missing,
+            )
+        )
+    if unusable:
+        parts.append(
+            _paragraph(
+                "A setting has a value this service cannot use."
+                if len(unusable) == 1
+                else f"{len(unusable)} settings have values this service cannot use.",
+                unusable,
+            )
+        )
+    return "\n".join(parts)
+
+
+def _paragraph(headline: str, names: Sequence[str]) -> str:
+    lines = [headline]
+    lines.extend(f"    {WHAT_EACH_SETTING_IS_FOR.get(name, name)}" for name in names)
+    return "\n".join(lines)
+
+
+def load_settings(**overrides: object) -> Settings:
+    """Read the settings, or raise :class:`SettingsError` naming what is wrong.
+
+    :param overrides: passed straight to :class:`Settings`, which is how a test supplies its
+        own values and switches the .env files off with ``_env_file=None``.
+    """
+    try:
+        return Settings(**overrides)  # type: ignore[arg-type]
+    except ValidationError as error:
+        # "from None" on purpose: pydantic's own message repeats the value it rejected, and
+        # that value may be a secret. Only the variable names survive into the new error.
+        raise _as_settings_error(error) from None
+
+
+def _as_settings_error(error: ValidationError) -> SettingsError:
+    missing: list[str] = []
+    unusable: list[str] = []
+    # include_input=False keeps the rejected values out of the details as well, not only out
+    # of the message built below.
+    for detail in error.errors(include_url=False, include_input=False):
+        # An error from a check on the whole model carries no field name. It is still a
+        # setting the service cannot use, and must not turn into an IndexError in the very
+        # code whose job is to explain what to set.
+        location = detail["loc"]
+        name = str(location[0]).upper() if location else "the settings as a whole"
+        # A blank value reaches validation as a value that is too short, which means the same
+        # thing to the person reading the message: the variable is not set. Both spellings are
+        # listed because the constraint reports "too_short" behind a BeforeValidator and
+        # "string_too_short" without one.
+        if detail["type"] in {"missing", "too_short", "string_too_short"}:
+            missing.append(name)
+        else:
+            unusable.append(name)
+    return SettingsError(missing, unusable)

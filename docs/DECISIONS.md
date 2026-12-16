@@ -1434,3 +1434,42 @@ Template:
   - Browser JavaScript cannot read `X-Correlation-Id` across origins unless it is listed in the CORS
     exposed headers. There is no CORS configuration yet; when the frontend gets one, the header has
     to be named there.
+
+## D82: The error path answers with a ProblemDetail, like everything else (2026-12-16, task H-021)
+
+- Context: reviewing every error answer before the release turned up two that were not like the
+  others, both found by sending real requests rather than by reading code.
+- **`/error` answered `{"timestamp":"...","status":999,"error":"None"}`** as plain
+  `application/json`. That is Spring Boot's own `BasicErrorController`: not a problem detail, no
+  `code` for a client to branch on, no correlation id, and a status of 999, which is not a status.
+  Almost nothing reaches that path - `GlobalExceptionHandler` turns practically every failure into a
+  problem detail first - but the few that do are exactly the awkward ones: a `sendError` from a
+  filter, or a failure raised before any controller was chosen.
+  - Decision: `ErrorPathController` implements `ErrorController`, which is how Boot is told to stand
+    down (its own controller is declared `@ConditionalOnMissingBean(ErrorController.class)`, checked
+    in the bytecode rather than assumed). It answers with a problem detail carrying the real status,
+    a `code` and the correlation id.
+  - **The body is built from the status alone.** None of the error attributes the container offers -
+    message, exception, stack trace - is read, so there is nothing to leak and nothing that a later
+    configuration change could start leaking.
+  - A request sent straight to `/error` has no status attribute and is answered `500`. The path is an
+    internal forward target, so arriving there without a failure is already not a normal thing;
+    whatever it answers, it should not be 999.
+  - It is `@Hidden`, so it stays out of the OpenAPI document. Adding the controller put an
+    `error-path-controller` tag into the published API description and turned the test that pins the
+    tag order red, which is how I noticed: `/error` is somewhere the container forwards to, not
+    somewhere a client calls, and documenting it would invite calls to it.
+- **An unknown path under the API answered "No static resource api/v1/nope."** Spring reaches that
+  case through its static-resource handling, and said so: it names machinery the caller has no
+  business knowing about, and hands the path back to them. Now it says only "There is nothing at this
+  path." (`handleNoResourceFoundException`).
+- Checked and deliberately **not** changed: a `405` carries `code: BAD_REQUEST`. That reads oddly,
+  but `ErrorCode.BAD_REQUEST` is documented as the catch-all for "any other client error that has no
+  specific code, for example an unsupported HTTP method" - it is the intended answer, and changing it
+  would break any client that already branches on it.
+- Known limit, left alone: a request Tomcat rejects before the filter chain runs - a malformed
+  percent-escape in the URL, say - is answered by the container itself with a small HTML page and
+  none of this applies, including the correlation id and the security headers. Checked what that page
+  actually says: `HTTP Status 400 - Bad Request` and nothing else, with no version, no class name and
+  no stack trace, so it discloses nothing. Changing it would mean replacing Tomcat's error valve,
+  which is not worth it for a malformed URL.

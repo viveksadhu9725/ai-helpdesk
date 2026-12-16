@@ -135,7 +135,11 @@ def _as_settings_error(error: ValidationError) -> SettingsError:
     # include_input=False keeps the rejected values out of the details as well, not only out
     # of the message built below.
     for detail in error.errors(include_url=False, include_input=False):
-        name = str(detail["loc"][0]).upper()
+        # An error from a check on the whole model carries no field name. It is still a
+        # setting the service cannot use, and must not turn into an IndexError in the very
+        # code whose job is to explain what to set.
+        location = detail["loc"]
+        name = str(location[0]).upper() if location else "the settings as a whole"
         # A blank value reaches validation as a value that is too short, which means the same
         # thing to the person reading the message: the variable is not set. Both spellings are
         # listed because the constraint reports "too_short" behind a BeforeValidator and

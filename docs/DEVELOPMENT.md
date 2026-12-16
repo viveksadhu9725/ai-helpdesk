@@ -467,7 +467,9 @@ uv run fastapi dev src/app/main.py --port 8000
 
 ### Its settings
 
-The service reads `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL`, plus an optional `LOG_LEVEL`. It looks at real environment variables first and then at `ai-service/.env` and the repository's own `.env`, so the values in `.env.example` are picked up with no extra step. Variables meant for the backend are ignored rather than refused, because that file configures both.
+The service reads `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL`, plus an optional `LOG_LEVEL`. It looks at real environment variables first and then at `ai-service/.env` and the repository's own `.env`, so a `.env` copied from `.env.example` is picked up with no extra step. Variables meant for the backend are ignored rather than refused, because that file configures both.
+
+One value in that file is deliberately empty: `AI_INTERNAL_TOKEN` and the `INTERNAL_TOKEN` beside it. A shared secret printed in the repository would let anybody who can reach the service call it, so generate one and put the same value on both lines - `.env.example` has the command for PowerShell and for bash.
 
 Without one of the first three it refuses to start and says which:
 
@@ -682,8 +684,8 @@ The frontend job is added when that folder exists (the comment in `ci.yml` marks
 The first lines of each run say what was decided, so a missing job is never a mystery:
 
 ```text
-backend:    true
-ai-service: false
+backend: true
+ai_service: false
 ```
 
 ### Artifacts

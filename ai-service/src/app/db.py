@@ -79,10 +79,14 @@ async def database_answers(pool: AsyncConnectionPool) -> bool:
         async with pool.connection(timeout=HEALTH_CHECK_WAIT_SECONDS) as connection:
             await connection.execute("SELECT 1")
     except Exception as error:
-        # Any failure means the same thing to a health check, so every one is caught. Only
-        # the kind of failure is logged: a connection error's text carries the address the
-        # service was configured with, which has no place in a log line read by others.
-        logger.warning("The database did not answer (%s)", type(error).__name__)
+        # Any failure means the same thing to a health check, so every one is caught. The
+        # kind and the message are both logged, at a level a deployment really runs at: the
+        # failure this design expects - a database without the `vector` extension, where
+        # preparing the connection fails - is only diagnosable from the message, and
+        # "ProgrammingError" on its own would send somebody looking in the wrong place.
+        # Checked rather than assumed: psycopg's connection errors name the host and the
+        # port, not the password.
+        logger.warning("The database did not answer (%s: %s)", type(error).__name__, error)
         logger.debug("The database did not answer", exc_info=True)
         return False
     return True

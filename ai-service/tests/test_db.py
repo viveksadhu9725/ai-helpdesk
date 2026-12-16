@@ -23,7 +23,9 @@ def pgvector_image() -> str:
     place and not the other is exactly the difference these tests exist to catch. The CI
     path filter lists docker-compose.yml for this reason.
     """
-    match = re.search(r"^\s+image:\s*(pgvector/pgvector:\S+)\s*$", COMPOSE_FILE.read_text(), re.M)
+    match = re.search(
+        r"^\s+image:\s*(pgvector/pgvector:\S+)\s*$", COMPOSE_FILE.read_text(encoding="utf-8"), re.M
+    )
     if match is None:
         raise AssertionError(f"No pgvector image found in {COMPOSE_FILE}")
     return match.group(1)

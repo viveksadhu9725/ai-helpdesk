@@ -15,12 +15,15 @@ import pytest
 
 IMPORT_THE_APPLICATION = [sys.executable, "-c", "import app.main"]
 REQUIRED = ("DATABASE_URL", "INTERNAL_TOKEN", "BACKEND_URL")
+#: Taken out of the environment the subprocess inherits. LOG_LEVEL is not required, but a
+#: value left in a developer's shell would fail a test that is about something else.
+CLEARED = (*REQUIRED, "LOG_LEVEL")
 A_VALUE_WORTH_HIDING = "postgresql://helpdesk:a-password-nobody-should-read@localhost:5432/x"
 
 
 def start(directory: Path, **environment: str) -> subprocess.CompletedProcess[str]:
     """Import the application in a process whose environment holds only what is given."""
-    clean = {name: value for name, value in os.environ.items() if name not in REQUIRED}
+    clean = {name: value for name, value in os.environ.items() if name not in CLEARED}
     clean.update(environment)
     return subprocess.run(
         IMPORT_THE_APPLICATION,

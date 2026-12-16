@@ -28,8 +28,8 @@ jobs:
     # names they come from, use underscores. Job ids keep their hyphens and are read with
     # brackets where ci-ok needs them.
     outputs:
-      backend: ${{ github.event_name == 'push' || steps.filter.outputs.backend == 'true' }}
-      ai_service: ${{ github.event_name == 'push' || steps.filter.outputs.ai_service == 'true' }}
+      backend: ${{ steps.decide.outputs.backend }}
+      ai_service: ${{ steps.decide.outputs.ai_service }}
       # frontend: (added with the frontend job, H-032)
     steps:
       - name: Filter changed paths
@@ -60,16 +60,31 @@ jobs:
             #   - 'frontend/**'
             #   - '.github/workflows/**'
 
-      # Printed so that a run says in one place what it decided and why a job is missing.
-      # Reading it off the filter is also the only way to see the decision for a pull
-      # request that changed nothing a job cares about.
-      - name: Say which jobs this run will start
+      # The one place the rule lives: on a push to main every job runs, so the badge always
+      # reflects a full build of the merged code; on a pull request the filter decides. The
+      # job's outputs come from here and the run prints the same values, so the line that
+      # explains a missing job cannot drift away from the decision that caused it.
+      - name: Decide which jobs to start
+        id: decide
         env:
-          BACKEND: ${{ github.event_name == 'push' || steps.filter.outputs.backend == 'true' }}
-          AI_SERVICE: ${{ github.event_name == 'push' || steps.filter.outputs.ai_service == 'true' }}
+          EVENT: ${{ github.event_name }}
+          BACKEND_FILTER: ${{ steps.filter.outputs.backend }}
+          AI_SERVICE_FILTER: ${{ steps.filter.outputs.ai_service }}
         run: |
-          echo "backend:    $BACKEND"
-          echo "ai-service: $AI_SERVICE"
+          decide() {
+            name=$1
+            matched=$2
+            if [ "$EVENT" = 'push' ] || [ "$matched" = 'true' ]; then
+              value=true
+            else
+              value=false
+            fi
+            echo "$name=$value" >> "$GITHUB_OUTPUT"
+            echo "$name: $value"
+          }
+
+          decide backend "$BACKEND_FILTER"
+          decide ai_service "$AI_SERVICE_FILTER"
 
   backend:
     name: Backend (Maven verify)

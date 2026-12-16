@@ -15,6 +15,19 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
 
+#: Which language model the service talks to. The same three names are a CHECK constraint on
+#: `ai.llm_calls.provider`, so a name added here needs a migration to match.
+ProviderName = Literal["gemini", "ollama", "fake"]
+
+#: What each provider cannot work without. Only the chosen one's settings are required: with
+#: Gemini configured, an empty OLLAMA_CHAT_MODEL in .env is not a problem, because nothing is
+#: going to read it.
+WHAT_EACH_PROVIDER_NEEDS: dict[ProviderName, tuple[str, ...]] = {
+    "gemini": ("GEMINI_API_KEY", "GEMINI_CHAT_MODEL", "GEMINI_EMBED_MODEL"),
+    "ollama": ("OLLAMA_BASE_URL", "OLLAMA_CHAT_MODEL", "OLLAMA_EMBED_MODEL"),
+    "fake": (),
+}
+
 #: What each variable is for, shown when it is missing or unusable. Never a value: the text
 #: ends up in a log other people read, and a rejected value may be a mistyped secret.
 WHAT_EACH_SETTING_IS_FOR: dict[str, str] = {
@@ -28,6 +41,30 @@ WHAT_EACH_SETTING_IS_FOR: dict[str, str] = {
     ),
     "BACKEND_URL": ("BACKEND_URL: the backend's base address, for example http://localhost:8080"),
     "LOG_LEVEL": "LOG_LEVEL: one of DEBUG, INFO, WARNING or ERROR",
+    "LLM_PROVIDER": (
+        "LLM_PROVIDER: which language model to use, one of gemini, ollama or fake "
+        "(fake answers from a script, needs nothing, and is what the tests use)"
+    ),
+    "GEMINI_API_KEY": (
+        "GEMINI_API_KEY: a key from Google AI Studio; required when LLM_PROVIDER=gemini"
+    ),
+    "GEMINI_CHAT_MODEL": (
+        "GEMINI_CHAT_MODEL: the Gemini model that writes, for example gemini-3.5-flash-lite; "
+        "check which models are free before choosing one"
+    ),
+    "GEMINI_EMBED_MODEL": (
+        "GEMINI_EMBED_MODEL: the Gemini model that turns text into numbers, for example "
+        "gemini-embedding-2"
+    ),
+    "OLLAMA_BASE_URL": (
+        "OLLAMA_BASE_URL: the Ollama server's address, for example http://localhost:11434"
+    ),
+    "OLLAMA_CHAT_MODEL": (
+        "OLLAMA_CHAT_MODEL: an installed Ollama model that writes, for example llama3.2:3b"
+    ),
+    "OLLAMA_EMBED_MODEL": (
+        "OLLAMA_EMBED_MODEL: an installed Ollama model that embeds, for example nomic-embed-text"
+    ),
 }
 
 
@@ -39,6 +76,10 @@ def _stripped_upper(value: object) -> object:
     return value.strip().upper() if isinstance(value, str) else value
 
 
+def _stripped_lower(value: object) -> object:
+    return value.strip().lower() if isinstance(value, str) else value
+
+
 #: Text that has to be there. Surrounding spaces are removed first, so a variable holding
 #: only spaces is as missing as one that was never set.
 RequiredText = Annotated[str, BeforeValidator(_stripped), Field(min_length=1)]
@@ -46,6 +87,13 @@ RequiredText = Annotated[str, BeforeValidator(_stripped), Field(min_length=1)]
 #: The same, for a value that must never be printed. A SecretStr shows as asterisks in a
 #: repr, so logging the settings object, or a traceback that holds it, cannot leak it.
 RequiredSecret = Annotated[SecretStr, BeforeValidator(_stripped), Field(min_length=1)]
+
+#: Text that is needed only by some providers. Blank counts as absent, so a variable left empty
+#: in .env for the provider that is not in use reads as "not set" rather than as a value.
+OptionalText = Annotated[str | None, BeforeValidator(_stripped)]
+
+#: The same, for a value that must never be printed.
+OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_stripped)]
 
 
 class Settings(BaseSettings):
@@ -70,6 +118,22 @@ class Settings(BaseSettings):
     internal_token: RequiredSecret
     backend_url: RequiredText
     log_level: Annotated[LogLevel, BeforeValidator(_stripped_upper)] = "INFO"
+
+    # The fake provider by default, so a service started with no AI configuration at all still
+    # comes up and answers. What it must never do is pretend to be talking to a model, which is
+    # why /health and /v1/meta both say which provider is in use.
+    llm_provider: Annotated[ProviderName, BeforeValidator(_stripped_lower)] = "fake"
+
+    # No model name has a default. Which Gemini models are free changes, and a name written into
+    # the code would make a change of model a release. Required only when that provider is
+    # chosen, which is checked in load_settings.
+    gemini_api_key: OptionalSecret = None
+    gemini_chat_model: OptionalText = None
+    gemini_embed_model: OptionalText = None
+
+    ollama_base_url: OptionalText = None
+    ollama_chat_model: OptionalText = None
+    ollama_embed_model: OptionalText = None
 
 
 class SettingsError(RuntimeError):
@@ -122,11 +186,28 @@ def load_settings(**overrides: object) -> Settings:
         own values and switches the .env files off with ``_env_file=None``.
     """
     try:
-        return Settings(**overrides)  # type: ignore[arg-type]
+        settings = Settings(**overrides)  # type: ignore[arg-type]
     except ValidationError as error:
         # "from None" on purpose: pydantic's own message repeats the value it rejected, and
         # that value may be a secret. Only the variable names survive into the new error.
         raise _as_settings_error(error) from None
+    missing = _what_the_chosen_provider_is_missing(settings)
+    if missing:
+        raise SettingsError(missing, [])
+    return settings
+
+
+def _what_the_chosen_provider_is_missing(settings: Settings) -> list[str]:
+    """The variables the chosen provider needs and does not have.
+
+    Checked here rather than inside the model because a check on the whole model carries no
+    field name, and this message is worth nothing unless it names the variable to set.
+    """
+    return [
+        name
+        for name in WHAT_EACH_PROVIDER_NEEDS[settings.llm_provider]
+        if getattr(settings, name.lower()) is None
+    ]
 
 
 def _as_settings_error(error: ValidationError) -> SettingsError:

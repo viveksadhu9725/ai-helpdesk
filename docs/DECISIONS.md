@@ -1490,8 +1490,8 @@ Template:
   working is worse than no check, because it is believed. The self-test passed the same day, finding
   seven advisories on log4j-core alone.
 - Why a script and not a Maven plugin: the OWASP dependency-check plugin needs an NVD API key and a
-  long first download, and PLAN.md's dependency list does not include it. This asks a public API and
-  is about twenty lines of work.
+  long first download, and it is not one of the dependencies this project pins. This asks a public
+  API and is about twenty lines of work.
 - Not covered, deliberately: the pinned base images (nothing watches them for new CVEs yet, and
   Dependabot for Docker images is out of scope for this task) and the frontend and AI service, which
   need `npm audit` and a Python equivalent of their own.

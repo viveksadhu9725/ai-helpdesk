@@ -22,6 +22,17 @@ spring:
         # connection-timeout still bounds the wait the request actually sees.
         connectTimeout: 20
         tcpKeepAlive: true
+        # Milliseconds a statement will wait for a row lock before giving up. PostgreSQL's own
+        # default is 0, which means wait for ever: a request that wanted a row another transaction
+        # was holding would sit there until socketTimeout above killed the connection five minutes
+        # later, and the caller would get a dead connection rather than an answer. There are real
+        # SELECT ... FOR UPDATE locks in this application - refresh tokens, categories, tickets - so
+        # this is not hypothetical. Ten seconds is far longer than any of those locks should be held
+        # and far shorter than five minutes; what the caller gets is a 409 saying to try again.
+        #
+        # It applies to the migration connection too, which is the point: a migration that cannot
+        # take its lock now fails quickly and visibly instead of holding up a deploy indefinitely.
+        options: -c lock_timeout=10000
 
   jpa:
     # Flyway owns the schema. Hibernate only checks that entities match the tables.

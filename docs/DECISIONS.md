@@ -1473,3 +1473,32 @@ Template:
   actually says: `HTTP Status 400 - Bad Request` and nothing else, with no version, no class name and
   no stack trace, so it discloses nothing. Changing it would mean replacing Tomcat's error valve,
   which is not worth it for a malformed URL.
+
+## D84: A wait for a row lock has a limit, and a clear answer at the end of it (2026-12-16, task H-021)
+
+- Context: PostgreSQL's `lock_timeout` default is `0`, which means wait for ever. Checked on the
+  running database rather than assumed: `SHOW lock_timeout` answered `0`. This application takes real
+  row locks - `select ... for update` on refresh tokens, categories and tickets - so a request that
+  wanted a row another transaction was holding would simply stop.
+- What that actually looked like, measured: with the lock held and no `lock_timeout`, the request sat
+  there until the connection's `socketTimeout` killed it and then answered **500, "An unexpected
+  error occurred."** In production `socketTimeout` is 300 seconds, so that is a five-minute wait
+  ending in a generic server error - the caller cannot tell a locked row from a broken application.
+- Decision: the connections set `options: -c lock_timeout=10000`, and
+  `PessimisticLockingFailureException` (which `CannotAcquireLockException` extends, so both arrive
+  there) is answered **409** with "Someone else is changing this right now. Please try again in a
+  moment."
+  - Ten seconds is far longer than any of these locks should be held and far shorter than five
+    minutes. A row somebody else is mid-change is the same situation to a caller as a row somebody
+    else has just changed, which already answers 409, so the two now agree.
+  - `options` is a PostgreSQL JDBC connection property; Hikari's `data-source-properties` become the
+    driver's `Properties`. Confirmed against the driver's own documentation, not from memory.
+- **It applies to the migration connection too, and that is deliberate.** Flyway takes its own lock
+  with `pg_try_advisory_lock`, which does not block, but a migration still takes table locks. One
+  that cannot get them now fails quickly and visibly instead of holding up a deploy indefinitely.
+- Proved both ways rather than asserted: with the row held, the request answers 409 in well under a
+  second; with `lock_timeout` set back to `0` and the socket bounded at five seconds instead, the
+  same request answers 500 after about six. The second test renames the same category with nobody
+  holding it and succeeds, so the 409 is the lock and not the request.
+- Not changed: `statement_timeout`. A slow query is a different problem from a blocked one, and
+  `socketTimeout` already bounds it; picking a statement limit needs numbers from real traffic.

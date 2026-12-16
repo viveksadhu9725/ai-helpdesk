@@ -11,6 +11,7 @@ import org.springframework.beans.TypeMismatchException;
 import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.ResolvableType;
 import org.springframework.dao.OptimisticLockingFailureException;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -55,6 +56,22 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		log.debug("Request failed with {}: {}", ex.getCode(), ex.getMessage());
 		ProblemDetail body = problem(ex.getStatus(), ex.getMessage(), ex.getCode());
 		return ResponseEntity.status(ex.getStatus()).body(body);
+	}
+
+	/**
+	 * Waiting for a row lock was given up on, because the connection sets {@code lock_timeout}.
+	 * PostgreSQL waits for ever by default, so without that setting this request would have sat there
+	 * until the socket timeout killed the connection minutes later and the caller got no answer at
+	 * all. A row somebody else is mid-change is the same situation as a row somebody else has just
+	 * changed, so it gets the same 409: try again.
+	 *
+	 * <p>{@code CannotAcquireLockException} is a subclass of this, so both arrive here.
+	 */
+	@ExceptionHandler(PessimisticLockingFailureException.class)
+	public ResponseEntity<ProblemDetail> handleLockWaitGivenUp(PessimisticLockingFailureException ex) {
+		log.warn("Gave up waiting for a database lock while handling a request");
+		log.debug("Where the lock wait was given up", ex);
+		return handleApiException(new ConflictException(ConflictException.STILL_BUSY));
 	}
 
 	/**

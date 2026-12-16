@@ -1,8 +1,8 @@
 # Local infrastructure: PostgreSQL (with pgvector) and Mailpit.
 #   docker compose up -d                      database and mail server only (daily development)
-#   docker compose --profile full up --build   the backend container as well
+#   docker compose --profile full up --build   the backend and the AI service as well
 # Services in the "full" profile are left out unless that profile is named, so the plain
-# command above never builds or starts the backend. See docs/DEVELOPMENT.md for the full guide.
+# command above never builds or starts them. See docs/DEVELOPMENT.md for the full guide.
 name: helpdesk
 
 services:
@@ -95,6 +95,43 @@ services:
     stop_grace_period: 40s
     # 512 MB is what the free hosting plan offers, so the container is held to the same limit
     # here. The JVM reads this limit and sizes its heap from it (see backend/Dockerfile).
+    mem_limit: 512m
+
+  # The AI service, built from ai-service/Dockerfile. Only in the "full" profile.
+  ai-service:
+    profiles: [full]
+    build:
+      # Only ai-service/ is sent to the build, and ai-service/.dockerignore trims it further.
+      context: ./ai-service
+    image: helpdesk-ai-service:local
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        # Waits for pg_isready, not just for a started container.
+        condition: service_healthy
+    environment:
+      # Inside the compose network the services reach each other by their service name, so
+      # this differs from the DATABASE_URL in .env, which is for a service running on the host.
+      DATABASE_URL: postgresql://${DB_USERNAME:-helpdesk}:${DB_PASSWORD:-helpdesk}@postgres:5432/${DB_NAME:-helpdesk}
+      BACKEND_URL: http://backend:8080
+
+      # Both services are fed from one variable on purpose. They have to hold the same
+      # secret, and two variables that must match is how values drift apart. No default:
+      # empty or missing, and the service stops at startup and says which one it needs.
+      INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
+
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ports:
+      - "8000:8000"
+    # The service does not wait for the backend, although the `vector` type it teaches every
+    # connection comes from the backend's first migration. On a brand-new database it simply
+    # reports the database as down until that migration has run, and then recovers by itself:
+    # it holds no connection while idle, so the next health check opens a fresh one and finds
+    # the type. Waiting for the backend instead would add minutes to every `up` for a case
+    # that only happens once.
+    #
+    # 512 MB is what the free hosting plan offers, so the container is held to the same limit
+    # here. This service keeps no model in memory; the work happens behind an API.
     mem_limit: 512m
 
 volumes:

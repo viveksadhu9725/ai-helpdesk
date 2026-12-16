@@ -1473,3 +1473,27 @@ Template:
   actually says: `HTTP Status 400 - Bad Request` and nothing else, with no version, no class name and
   no stack trace, so it discloses nothing. Changing it would mean replacing Tomcat's error valve,
   which is not worth it for a malformed URL.
+
+## D83: Dependencies checked against OSV, by a script that can prove itself (2026-12-16, task H-021)
+
+- Context: the release needed a dependency check with a written result, and the repository has
+  Dependabot *version updates* configured but **security alerts are switched off** - that is a
+  setting in the repository, not a file, so it cannot be turned on from here.
+- Decision: `scripts/check-dependencies.ps1` resolves the real runtime classpath with
+  `dependency:list -DincludeScope=runtime` and asks osv.dev's `querybatch` API about every package.
+  OSV aggregates the GitHub Advisory Database among others - the same data behind Dependabot alerts -
+  and needs no account or key. Only `group:artifact:version` of public packages leaves the machine.
+- **Result on 16 December 2026: 121 runtime dependencies, no known vulnerabilities at any severity**,
+  so there is nothing to excuse or explain away.
+- **The script can prove it still works.** `-SelfTest` plants log4j-core 2.14.1 and jackson-databind
+  2.9.8 and fails unless both are reported. A clean answer from a check that has quietly stopped
+  working is worse than no check, because it is believed. The self-test passed the same day, finding
+  seven advisories on log4j-core alone.
+- Why a script and not a Maven plugin: the OWASP dependency-check plugin needs an NVD API key and a
+  long first download, and PLAN.md's dependency list does not include it. This asks a public API and
+  is about twenty lines of work.
+- Not covered, deliberately: the pinned base images (nothing watches them for new CVEs yet, and
+  Dependabot for Docker images is out of scope for this task) and the frontend and AI service, which
+  need `npm audit` and a Python equivalent of their own.
+- Not in CI yet. It is a command to run, not a gate: making it a gate means deciding what happens
+  when a new advisory lands on a release day, and that decision has not been made.

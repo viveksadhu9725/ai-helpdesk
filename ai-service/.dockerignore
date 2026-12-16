@@ -23,6 +23,10 @@ htmlcov/
 # The test suite. CI runs it; the image does not contain it (see Dockerfile).
 tests/
 
+# The manual smoke script. It is run by hand on a developer's machine against a real
+# provider, and the image has no reason to carry a way to spend quota.
+scripts/
+
 # Secrets and local settings. The container is configured entirely by environment
 # variables; no .env file and no key is ever copied into an image.
 #

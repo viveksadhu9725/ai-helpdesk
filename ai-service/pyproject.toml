@@ -24,8 +24,9 @@ dev = [
     "ruff>=0.17.7",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
-    "httpx>=0.29.0",
     "fastapi-cli>=0.0.34",
+    "httpx2>=2.18.1",
+    "testcontainers[postgres]>=4.15.0",
 ]
 
 [build-system]
@@ -52,6 +53,9 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 addopts = "-q --strict-markers"
+# A warning is a finding, not noise: a deprecation in a dependency should fail a build
+# while there is time to deal with it, rather than turn into a broken upgrade later.
+filterwarnings = ["error"]
 markers = [
     "integration: needs a PostgreSQL database (started by the test itself with Docker)",
 ]

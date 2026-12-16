@@ -130,7 +130,66 @@ flowchart LR
   classDef planned stroke-dasharray: 5 5
 ```
 
-Dashed boxes are planned. The backend owns every business rule and the whole database schema. [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) follows a request through the code and shows the data model, the background jobs and the limits I accepted.
+Dashed boxes are planned. The backend owns every business rule and the whole database schema.
+
+### The data
+
+```mermaid
+erDiagram
+  users ||--o{ tickets : "raises"
+  users |o--o{ tickets : "works on"
+  categories |o--o{ tickets : "groups"
+  tickets ||--o{ ticket_comments : "has"
+  tickets ||--o{ ticket_events : "has history"
+  tickets |o--o{ tickets : "duplicate of"
+  users ||--o{ notifications : "gets"
+  tickets |o--o{ notifications : "is about"
+  users ||--o{ refresh_tokens : "is signed in with"
+
+  users {
+    bigint id PK
+    varchar email UK
+    varchar role "CUSTOMER, AGENT, ADMIN"
+    boolean active
+  }
+  tickets {
+    bigint id PK
+    varchar number UK "HD-1042"
+    varchar status "OPEN to CLOSED"
+    varchar priority "LOW to URGENT"
+    timestamptz resolution_due_at "from the SLA policy"
+    bigint version "optimistic locking"
+  }
+  ticket_comments {
+    bigint id PK
+    varchar body
+    boolean internal "hidden from customers"
+  }
+  ticket_events {
+    bigint id PK
+    varchar type
+    varchar old_value
+    varchar new_value
+  }
+  categories {
+    bigint id PK
+    varchar name UK
+  }
+  notifications {
+    bigint id PK
+    varchar type
+    timestamptz read_at
+  }
+  refresh_tokens {
+    bigint id PK
+    uuid family_id "one login"
+    timestamptz expires_at
+  }
+```
+
+The main columns only. A ticket keeps its own deadlines rather than pointing at an SLA policy, so changing a policy never moves the deadlines of tickets that already exist. Every change to a ticket writes a row in `ticket_events` in the same transaction as the change itself, so there is no change without its history.
+
+[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) follows a request through the code and shows the full data model, the background jobs and the limits I accepted.
 
 ## Tech stack
 

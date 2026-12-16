@@ -659,12 +659,12 @@ Every pull request and every push to `main` runs the workflow in `.github/workfl
 | Job | Runs when | What it does |
 |---|---|---|
 | `Detect changes` | always | Looks at which files the PR changed (with `dorny/paths-filter`) and tells the other jobs whether to run |
-| `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml`, `scripts/**`, `render.yaml` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
+| `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml`, `scripts/**`, `render.yaml`, `.env.example` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
 | `Backend (container image)` | the same paths as above | builds `backend/Dockerfile` and checks the image does not run as root |
 | `AI service (ruff and pytest)` | the PR changes `ai-service/**`, `docker-compose.yml` or `.github/workflows/**`, and on every push to `main` | `uv sync --locked`, then `ruff check`, `ruff format --check` and `pytest` in `ai-service/` |
 | `ci-ok` | always, after the other jobs | Passes when every job the filter asked for succeeded. A job may only be missing because the filter said this PR does not touch it |
 
-Each job's paths include more than its own folder, because its tests read more than its own folder: the backend's read `scripts/reset-demo-data.sql` and `render.yaml`, and the AI service's read the database image out of `docker-compose.yml`. A path missing from a filter is how a pull request merges with a green check and nothing run.
+Each job's paths include more than its own folder, because its tests read more than its own folder: the backend's read `scripts/reset-demo-data.sql`, `render.yaml` and `.env.example`, and the AI service's read the database image out of `docker-compose.yml`. A path missing from a filter is how a pull request merges with a green check and nothing run.
 
 The integration tests need no extra setup on GitHub. Ubuntu runners come with Docker, so Testcontainers starts the same `pgvector/pgvector:0.8.7-pg17` container it uses locally.
 
@@ -679,7 +679,7 @@ The frontend job is added when that folder exists (the comment in `ci.yml` marks
 - a docs-only PR is never stuck waiting for a check that never runs;
 - adding a new job means adding it to `ci-ok`'s `needs` list and to the list it checks; the branch protection settings never change.
 
-`ci-ok` does not simply accept a job that was skipped. It compares every job's result with what the path filter decided, and a job that had to run and did not fails the check, exactly like one that failed. The difference matters: with "skipped is fine" alone, a path missing from a filter means a pull request merges with nothing run and a green check beside it, which is what nearly happened in H-020a when the backend's tests were reading `scripts/` and `render.yaml` with neither path in the filter. The `Detect changes` job is checked separately, because a crash in it would leave every answer empty and let everything through.
+`ci-ok` does not simply accept a job that was skipped. It compares every job's result with what the path filter decided, and a job that had to run and did not fails the check, exactly like one that failed. The difference matters: with "skipped is fine" alone, a path missing from a filter means a pull request merges with nothing run and a green check beside it, which is what nearly happened when the backend's tests were reading `scripts/` and `render.yaml` with neither path in the filter, and what `.env.example` was still doing until I checked each path one file at a time. The `Detect changes` job is checked separately, because a crash in it would leave every answer empty and let everything through.
 
 The first lines of each run say what was decided, so a missing job is never a mystery:
 

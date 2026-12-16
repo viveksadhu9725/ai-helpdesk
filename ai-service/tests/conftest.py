@@ -18,6 +18,12 @@ TEST_TOKEN = "a-token-only-the-tests-know"
 
 
 @pytest.fixture
+def internal_token() -> str:
+    """The secret the test application is configured with."""
+    return TEST_TOKEN
+
+
+@pytest.fixture
 def settings() -> Settings:
     return Settings(
         _env_file=None,

@@ -10,7 +10,7 @@ variable that has to be set. The backend does the same thing (see ``RequiredSett
 from collections.abc import Sequence
 from typing import Annotated, Literal
 
-from pydantic import BeforeValidator, Field, ValidationError
+from pydantic import BeforeValidator, Field, SecretStr, ValidationError
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR"]
@@ -43,6 +43,10 @@ def _stripped_upper(value: object) -> object:
 #: only spaces is as missing as one that was never set.
 RequiredText = Annotated[str, BeforeValidator(_stripped), Field(min_length=1)]
 
+#: The same, for a value that must never be printed. A SecretStr shows as asterisks in a
+#: repr, so logging the settings object, or a traceback that holds it, cannot leak it.
+RequiredSecret = Annotated[SecretStr, BeforeValidator(_stripped), Field(min_length=1)]
+
 
 class Settings(BaseSettings):
     """The settings of one running service. Read once and never changed afterwards."""
@@ -63,7 +67,7 @@ class Settings(BaseSettings):
     )
 
     database_url: RequiredText
-    internal_token: RequiredText
+    internal_token: RequiredSecret
     backend_url: RequiredText
     log_level: Annotated[LogLevel, BeforeValidator(_stripped_upper)] = "INFO"
 

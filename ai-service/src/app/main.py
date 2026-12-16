@@ -9,8 +9,9 @@ from importlib.metadata import PackageNotFoundError, version
 from fastapi import FastAPI
 
 from app.db import create_pool
+from app.errors import register_error_handlers
 from app.logging_setup import configure_logging
-from app.routers import health
+from app.routers import health, internal
 from app.settings import Settings, SettingsError, load_settings
 
 logger = logging.getLogger(__name__)
@@ -59,7 +60,9 @@ def create_app(settings: Settings) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    register_error_handlers(app)
     app.include_router(health.router)
+    app.include_router(internal.router)
     return app
 
 

@@ -26,7 +26,7 @@ def test_every_setting_is_read_from_the_environment(monkeypatch: pytest.MonkeyPa
     settings = load_settings(_env_file=None)
 
     assert settings.database_url == REQUIRED["DATABASE_URL"]
-    assert settings.internal_token == REQUIRED["INTERNAL_TOKEN"]
+    assert settings.internal_token.get_secret_value() == REQUIRED["INTERNAL_TOKEN"]
     assert settings.backend_url == REQUIRED["BACKEND_URL"]
     assert settings.log_level == "DEBUG"
 
@@ -107,7 +107,10 @@ def test_variables_this_service_does_not_know_are_ignored(monkeypatch: pytest.Mo
     set_environment(monkeypatch, **REQUIRED)
     monkeypatch.setenv("JWT_SECRET", "a-backend-setting")
 
-    assert load_settings(_env_file=None).internal_token == REQUIRED["INTERNAL_TOKEN"]
+    assert (
+        load_settings(_env_file=None).internal_token.get_secret_value()
+        == REQUIRED["INTERNAL_TOKEN"]
+    )
 
 
 def test_the_settings_object_cannot_be_changed_after_it_is_read(
@@ -127,3 +130,17 @@ def test_settings_can_be_built_directly_in_a_test(monkeypatch: pytest.MonkeyPatc
     settings = Settings(_env_file=None, **{key.lower(): value for key, value in REQUIRED.items()})
 
     assert settings.backend_url == REQUIRED["BACKEND_URL"]
+
+
+def test_the_shared_secret_is_not_printed_with_the_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Anything that prints the settings - a debug log, a traceback, a test report - would
+    # otherwise carry the secret that the whole protection rests on.
+    set_environment(monkeypatch, **REQUIRED)
+
+    settings = load_settings(_env_file=None)
+
+    assert REQUIRED["INTERNAL_TOKEN"] not in repr(settings)
+    assert REQUIRED["INTERNAL_TOKEN"] not in str(settings.internal_token)
+    assert settings.internal_token.get_secret_value() == REQUIRED["INTERNAL_TOKEN"]

@@ -25,7 +25,23 @@ WORKDIR /build
 # therefore never re-downloads them.
 COPY .mvn/ .mvn/
 COPY mvnw pom.xml ./
-RUN ./mvnw -B -ntp dependency:go-offline
+
+# This first wrapper call is also the one that downloads Maven itself, and Maven Central
+# rate-limits CI runners: on 16 December it answered 404 once and 429 once, in two of the
+# three image builds that day, each time failing the whole build. The deploy builds this same Dockerfile, so a refused
+# download there fails a release, not just a pull request. Hence a few attempts with a
+# growing wait. It still fails if Central really cannot be reached - retrying is not the
+# same as ignoring, and a build that cannot fetch its dependencies must not continue.
+RUN set -e; \
+    for attempt in 1 2 3 4 5; do \
+      if ./mvnw -B -ntp dependency:go-offline; then break; fi; \
+      if [ "$attempt" = 5 ]; then \
+        echo "Maven Central could not be reached after 5 attempts; giving up."; \
+        exit 1; \
+      fi; \
+      echo "Maven download failed (attempt $attempt of 5); waiting $((attempt * 15))s."; \
+      sleep $((attempt * 15)); \
+    done
 
 # Now the source. A change below this line invalidates only the steps below it.
 COPY src/ src/

@@ -23,7 +23,7 @@
 
 	<properties>
 		<java.version>21</java.version>
-		<!-- Versions not managed by Spring Boot. springdoc 3.2.x is the line built for Boot 4.2. -->
+		<!-- Versions not managed by Spring Boot. springdoc 3.3.x is the line built for Boot 4.2. -->
 		<springdoc.version>3.3.0</springdoc.version>
 		<jacoco.version>0.8.16</jacoco.version>
 	</properties>

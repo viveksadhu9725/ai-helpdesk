@@ -101,6 +101,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A request that needs a row another request is in the middle of changing no longer waits indefinitely. Connections now set a ten-second `lock_timeout`, and giving up on the wait is answered `409` with "Someone else is changing this right now. Please try again in a moment." Previously the request waited up to five minutes for the socket timeout and then answered a generic `500`, which gave the caller no way to tell a busy row from a broken server.
+
 - Errors raised outside the API's own handlers are now answered like the rest of the API. The `/error` path used to answer `{"timestamp":"...","status":999,"error":"None"}` as plain JSON, with no error code and a status that is not a status; it now answers an RFC 9457 problem detail with the real status, a `code` and the correlation id, built from the status alone so that no message, exception or stack trace can leak through it. An unknown path under the API no longer answers "No static resource api/v1/nope.", which named internal machinery and echoed the path back, but simply says there is nothing at that path.
 
 ### Security

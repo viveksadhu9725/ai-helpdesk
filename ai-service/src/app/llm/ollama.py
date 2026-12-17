@@ -10,7 +10,6 @@ uses Gemini; what matters is that nothing above this module can tell the differe
 """
 
 import json
-import logging
 from collections.abc import Sequence
 from typing import Any
 
@@ -30,8 +29,6 @@ from app.llm.base import (
     Usage,
     fit_to_dimensions,
 )
-
-logger = logging.getLogger(__name__)
 
 CHAT_PATH = "/api/chat"
 EMBED_PATH = "/api/embed"

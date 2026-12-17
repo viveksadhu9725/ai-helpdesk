@@ -47,6 +47,11 @@ logger = logging.getLogger(__name__)
 #: problem from one that is slow because the model was.
 EMBEDDING_FEATURE: Feature = "embed"
 
+#: How long the row describing a call may take to write. One INSERT on a healthy database is a
+#: few milliseconds; this is the point at which waiting longer cannot help, because the answer
+#: being held up is worth more than the record of it.
+WRITE_A_ROW_TIMEOUT_SECONDS = 2.0
+
 
 class CallRecord(BaseModel):
     """One row of `ai.llm_calls`, before it is written.
@@ -272,9 +277,16 @@ class RecordedProvider:
 
         Every exception is caught on purpose, including the ones that are usually a mistake to
         catch: there is no failure here worth turning a working answer into a 500.
+
+        The write has a deadline of its own because the call's deadline is already spent by the
+        time we get here. Without one, a saturated connection pool would hold a good answer for
+        another :data:`app.db.WAIT_FOR_A_CONNECTION_SECONDS` - past the point where the backend
+        has given up listening. A failed write must not break the call, and neither must a slow
+        one.
         """
         try:
-            await self._call_log.write(record)
+            async with asyncio.timeout(WRITE_A_ROW_TIMEOUT_SECONDS):
+                await self._call_log.write(record)
         except Exception as error:
             logger.error(
                 "A %s call to %s was not recorded (%s: %s).",

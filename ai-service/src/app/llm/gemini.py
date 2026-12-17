@@ -17,7 +17,6 @@ Three things here are deliberate and were learnt from the SDK rather than from i
 """
 
 import json
-import logging
 from collections.abc import Sequence
 
 import httpx2
@@ -38,8 +37,6 @@ from app.llm.base import (
     Usage,
     fit_to_dimensions,
 )
-
-logger = logging.getLogger(__name__)
 
 #: Gemini's word for the assistant.
 MODEL_ROLE = "model"
@@ -272,6 +269,11 @@ def _as_llm_error(error: Exception) -> Exception:
     A timeout is its own kind because it is the one the deployment will actually meet. An error
     status is a transport failure and not a refusal: the model never saw the question, so there
     is nothing for a feature to cope with - the service is simply not working.
+
+    Anything else is returned unchanged, and so becomes a 500 rather than a 503. That is on
+    purpose: a failure this function does not recognise is not a provider being unavailable, it
+    is something I did not foresee, and 503 would tell the caller to try again for a bug that
+    retrying cannot fix.
     """
     if isinstance(error, httpx2.TimeoutException):
         return LLMTimeoutError(f"Gemini did not answer in time ({type(error).__name__}).")

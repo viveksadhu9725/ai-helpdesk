@@ -10,7 +10,10 @@ in its own way is not a promise:
 
 * an embedding is always :data:`EMBEDDING_DIMENSIONS` numbers long and of unit length, whichever
   provider produced it, because the database column holds exactly that;
-* a failure is always an :class:`LLMError`, so the edge of the service has one thing to catch.
+* every failure *of a provider* is an :class:`LLMError`, so the edge of the service has one
+  thing to catch and one answer to give. A bug in this service is deliberately not dressed up as
+  one: 503 says "the model is unavailable, try again", and saying that about a `TypeError` of
+  my own would hide it behind an excuse.
 """
 
 import math
@@ -24,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 #: size cannot be told to accept another by an environment variable.
 EMBEDDING_DIMENSIONS = 768
 
-#: How long a generation may take (PLAN section 10). The backend waits 25 s for this service, so
+#: How long a generation may take. The backend waits 25 s for this service, so
 #: everything here has to give up first - a caller that has stopped listening is worse than a
 #: refusal, because the work carries on and nothing reads the answer.
 GENERATION_TIMEOUT_SECONDS = 20.0
@@ -208,8 +211,19 @@ def fit_to_dimensions(vector: Sequence[float]) -> list[float]:
     The result is always of unit length, so that cosine distance in the database compares two
     embeddings on the same scale whichever provider made them.
 
-    :raises LLMError: the provider gave too few numbers, or nothing but zeros.
+    What is in the list is checked, not assumed. Ollama's answer is plain JSON, so a model or a
+    version that puts a string or a null among the numbers would otherwise reach the arithmetic
+    below and come out as a `TypeError` - a 500 with a stack trace, when every failure of a
+    provider is supposed to reach the caller as one `LLMError` and a 503.
+
+    :raises LLMError: the answer is not a list of numbers, is too short, or is nothing but zeros.
     """
+    if not isinstance(vector, Sequence) or isinstance(vector, str | bytes):
+        raise LLMTransportError(
+            f"the provider returned {type(vector).__name__} where an embedding was expected"
+        )
+    if not all(isinstance(value, int | float) and not isinstance(value, bool) for value in vector):
+        raise LLMTransportError("the provider returned an embedding holding something not a number")
     if len(vector) < EMBEDDING_DIMENSIONS:
         raise LLMTransportError(
             f"the provider returned an embedding of {len(vector)} numbers, "

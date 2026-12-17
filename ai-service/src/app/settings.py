@@ -72,6 +72,17 @@ def _stripped(value: object) -> object:
     return value.strip() if isinstance(value, str) else value
 
 
+def _stripped_or_absent(value: object) -> object:
+    """Turn text that is only whitespace into `None`, so it reads as unset rather than as "".
+
+    `env_ignore_empty` drops a variable that is exactly empty, but `FOO=<space>` survives it.
+    Without this a trailing space in .env becomes an empty model name, which starts the service,
+    reports it healthy, and then fails every call at the provider.
+    """
+    stripped = value.strip() if isinstance(value, str) else value
+    return None if stripped == "" else stripped
+
+
 def _stripped_upper(value: object) -> object:
     return value.strip().upper() if isinstance(value, str) else value
 
@@ -89,11 +100,12 @@ RequiredText = Annotated[str, BeforeValidator(_stripped), Field(min_length=1)]
 RequiredSecret = Annotated[SecretStr, BeforeValidator(_stripped), Field(min_length=1)]
 
 #: Text that is needed only by some providers. Blank counts as absent, so a variable left empty
-#: in .env for the provider that is not in use reads as "not set" rather than as a value.
-OptionalText = Annotated[str | None, BeforeValidator(_stripped)]
+#: in .env for the provider that is not in use reads as "not set" rather than as a value - and so
+#: does one holding nothing but spaces, which is a likelier typo than an empty one.
+OptionalText = Annotated[str | None, BeforeValidator(_stripped_or_absent)]
 
 #: The same, for a value that must never be printed.
-OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_stripped)]
+OptionalSecret = Annotated[SecretStr | None, BeforeValidator(_stripped_or_absent)]
 
 
 class Settings(BaseSettings):

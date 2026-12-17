@@ -1802,11 +1802,16 @@ Template:
 - Why a short vector is refused: padding produces a vector of the right length that means something
   else. The database would accept it and every similarity search afterwards would be quietly wrong,
   which is much worse than a failed call - a failed call is recorded in `ai.llm_calls` and shows up.
+- What is in the list is checked, not assumed. Ollama's answer is plain JSON rather than a typed
+  model, so a null or a string among the numbers would otherwise reach the arithmetic and come out
+  as a `TypeError` - a 500 with a stack trace, when every failure of a provider is meant to reach
+  the caller as a 503. The check belongs here rather than in Ollama's provider so that it covers
+  any provider added later.
 - Why unit length, always: pgvector's cosine distance works on any scale, but storing unit vectors
   keeps the comparison cheap and means two embeddings from two providers are on the same scale. It
   also matters that `gemini-embedding-001` does **not** renormalise after truncation while
   `gemini-embedding-2` does - doing it here means the service does not depend on which was used.
-- Why not `EMBEDDING_DIM` as an environment variable, which PLAN section 16 listed: a database
+- Why not an `EMBEDDING_DIM` environment variable, which I had on my own list of settings: a database
   holding 768-wide vectors cannot be told to accept another width by a variable. It would be a
   setting with exactly one correct value, which is a trap rather than a setting. It is reported by
   `GET /v1/meta` instead, so a caller can check rather than configure.
@@ -1822,11 +1827,11 @@ Template:
   times the call, writes exactly one row either way, and applies the deadline. A feature is handed
   one of these and holds nothing else, so a call it does not record is a call it cannot make, and
   it cannot record a call as a different feature.
-- Where the deadline lives, and why here: 20 s for a generation and 10 s for an embedding
-  (PLAN section 10), applied with `asyncio.timeout` in this one place rather than in three
-  providers. All three therefore give up at the same moment, and the row that records a timeout is
-  written by the code that caused it. Each provider *also* passes its own timeout to its client,
-  because that is what actually closes the socket - without it the work carries on unread.
+- Where the deadline lives, and why here: 20 s for a generation and 10 s for an embedding, applied
+  with `asyncio.timeout` in this one place rather than in three providers. All three therefore give
+  up at the same moment, and the row that records a timeout is written by the code that caused it.
+  Each provider *also* passes its own timeout to its client, because that is what actually closes
+  the socket - without it the work carries on unread.
 - `CancelledError` is deliberately **not** caught. `asyncio.timeout` raises `TimeoutError`; a client
   that hung up raises `CancelledError`. Catching the second would put a timeout in the table for
   every abandoned request, and the table's whole value is that a timeout in it means the model was
@@ -1836,6 +1841,13 @@ Template:
   service down is worse than no observability. There is a test with a call log that always fails,
   asserting both that the answer still comes back and that the log complains - swallowed silently
   it would be the same as not recording at all.
+- The write has a 2 s deadline of its own, which took a second look to find: catching every
+  exception stops a *failed* write from breaking the call, but not a *slow* one. The connection
+  pool waits 30 s for a connection, and by the time the row is written the call's own 20 s is
+  already spent - so a saturated pool would hold a good answer until well past the 25 s at which
+  the backend has stopped listening, and the answer would be thrown away because of the record of
+  it. Two seconds is far longer than one INSERT needs and short enough that it cannot cost the
+  caller their answer.
 - An embedding is recorded under the feature `embed` whatever asked for it, because an embedding
   costs and fails separately from the feature that wanted it: a slow reply because its retrieval
   was slow is a different problem from a slow reply because the model was.
@@ -1875,7 +1887,7 @@ Template:
 
 - Context: migration `V16`, in the backend, because the backend owns every migration and the
   database keeps a single history (D-architecture). The AI service is the only thing that writes it.
-- Decision: besides the columns PLAN section 6 lists, the table has CHECK constraints -
+- Decision: besides the columns the service writes, the table has CHECK constraints -
   `feature` and `provider` against exactly the names the service uses, non-negative latency and
   tokens, a non-blank model, and `success <> (error IS NOT NULL)`: a failure must carry a reason and
   a success must not. One index, `(created_at DESC, id DESC)`, because every question this table
@@ -1897,7 +1909,7 @@ Template:
 
 ## D97: `/health` names the provider without checking it, and `/v1/meta` reads the prompt versions off the files (2026-12-17, task H-023)
 
-- Context: PLAN section 10 gives `/health` a `provider` field and `/v1/meta` the provider, the
+- Context: `/health` was always meant to carry a `provider` field, and `/v1/meta` to report the provider, the
   models and the prompt versions. H-022 deliberately shipped `/health` without the field rather than
   one that always said the same thing.
 - Decision: `/health` reports `provider` as a **name**, not as a check. `/v1/meta` reports the
@@ -1909,6 +1921,14 @@ Template:
   the field actually answers is the useful one: *which provider is this running with?* A deployment
   that quietly came up on the scripted provider would otherwise look perfectly healthy while
   answering every AI feature from a script.
+- A setting holding nothing but spaces counts as missing. `env_ignore_empty` only drops a value
+  that is exactly empty, so `GEMINI_CHAT_MODEL=<space>` would otherwise survive as `""` - and an
+  empty model name passes every "is it set?" check, starts the service, is reported as healthy,
+  advertises `"chat": ""` on `/v1/meta`, and fails every call at the provider. Worse, the failure
+  row would carry an empty model, which the table's own non-blank check refuses, and because a
+  write that fails may never break the call, no row would be written at all: the one table that
+  would explain the outage would be the one thing guaranteed empty. A trailing space in `.env` is
+  one keystroke, so it is handled at the edge where the value is read.
 - Why the prompt versions are read off the folder: a feature that adds `classify_v2.md` is reported
   without anybody remembering to change a list. There are no feature prompts yet, and `/v1/meta`
   answers `{}` rather than inventing a version - something would believe it. H-040 needs this field

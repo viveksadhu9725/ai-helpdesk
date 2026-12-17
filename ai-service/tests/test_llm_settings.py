@@ -167,3 +167,40 @@ def test_building_gemini_without_a_key_is_a_mistake_here_not_in_the_environment(
     # drifted apart. A clear failure beats a provider that fails on its first real call.
     with pytest.raises(ValueError, match="GEMINI_API_KEY"):
         build_provider(settings_for(LLM_PROVIDER="gemini"))
+
+
+def test_a_model_name_of_nothing_but_spaces_counts_as_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # A trailing space in .env is one keystroke. Without this the service starts, reports
+    # healthy, advertises an empty model name in /v1/meta, and fails every call at the provider
+    # - and the row that would explain it is refused by the table's own non-blank check and
+    # then dropped, because recording a call may never break one.
+    set_environment(monkeypatch, **BASE, **{**GEMINI, "GEMINI_CHAT_MODEL": "   "})
+
+    with pytest.raises(SettingsError) as raised:
+        load_settings(_env_file=None)
+
+    assert raised.value.missing == ["GEMINI_CHAT_MODEL"]
+
+
+def test_a_key_of_nothing_but_spaces_counts_as_missing(monkeypatch: pytest.MonkeyPatch) -> None:
+    # Otherwise the start dies with a traceback from inside the SDK, which is the one outcome
+    # the whole settings module exists to prevent.
+    set_environment(monkeypatch, **BASE, **{**GEMINI, "GEMINI_API_KEY": " "})
+
+    with pytest.raises(SettingsError) as raised:
+        load_settings(_env_file=None)
+
+    assert raised.value.missing == ["GEMINI_API_KEY"]
+
+
+def test_an_ollama_address_of_nothing_but_spaces_counts_as_missing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_environment(monkeypatch, **BASE, **{**OLLAMA, "OLLAMA_BASE_URL": "\t "})
+
+    with pytest.raises(SettingsError) as raised:
+        load_settings(_env_file=None)
+
+    assert raised.value.missing == ["OLLAMA_BASE_URL"]

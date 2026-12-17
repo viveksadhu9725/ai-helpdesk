@@ -307,3 +307,38 @@ async def test_a_failed_call_still_says_which_model_was_asked() -> None:
         await recording(inner, log).generate(ASK)
 
     assert log.records[0].model == "gemini-3.5-flash-lite"
+
+
+async def test_a_call_log_that_hangs_does_not_hold_the_answer_back() -> None:
+    # The pool waits 30 s for a connection, and the backend gives up on this service at 25 s.
+    # So a database that is merely slow would throw away a good answer that arrived inside its
+    # own 20 s budget - a failed write does not raise, but without a deadline of its own it
+    # still breaks the call it is recording.
+    class ACallLogThatNeverAnswers:
+        async def write(self, record: CallRecord) -> None:
+            await asyncio.sleep(3600)
+
+    recorded = RecordedProvider(
+        FakeProvider(["here it is"]), ACallLogThatNeverAnswers(), feature="summarize"
+    )
+
+    answer = await asyncio.wait_for(recorded.generate(ASK), timeout=5)
+
+    assert answer.text == "here it is"
+
+
+async def test_a_call_log_that_hangs_is_complained_about(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class ACallLogThatNeverAnswers:
+        async def write(self, record: CallRecord) -> None:
+            await asyncio.sleep(3600)
+
+    recorded = RecordedProvider(
+        FakeProvider(["here it is"]), ACallLogThatNeverAnswers(), feature="summarize"
+    )
+
+    with caplog.at_level(logging.ERROR):
+        await asyncio.wait_for(recorded.generate(ASK), timeout=5)
+
+    assert "was not recorded" in caplog.text

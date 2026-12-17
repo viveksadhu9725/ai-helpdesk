@@ -1,7 +1,7 @@
-"""Ask a real language model three questions, by hand.
+"""Ask a real language model four questions, by hand.
 
 Everything in `tests/` runs against the scripted provider, which proves this service's own logic
-and proves nothing at all about Gemini or Ollama. This script is the other half: it makes three
+and proves nothing at all about Gemini or Ollama. This script is the other half: it makes four
 real calls - a sentence, JSON that fits a schema, a tool call, and an embedding - and prints what
 came back, so that a key, a model name and a quota can be checked before a feature depends on
 them.
@@ -143,10 +143,12 @@ async def smoke(provider: LLMProvider) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Ask a real language model three questions and print what comes back.",
+        description="Ask a real language model four questions and print what comes back.",
     )
     parser.add_argument(
         "--provider",
+        # "fake" is accepted and then refused below, on purpose: somebody who tries it gets the
+        # reason it is pointless rather than argparse's "invalid choice".
         choices=["gemini", "ollama", "fake"],
         help="override LLM_PROVIDER for this run",
     )

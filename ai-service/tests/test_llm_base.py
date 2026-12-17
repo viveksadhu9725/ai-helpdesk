@@ -95,3 +95,30 @@ def test_only_the_answer_of_a_tool_carries_the_tool_s_name() -> None:
     assert Message(role="tool", name="get_ticket", content="{}").name == "get_ticket"
     with pytest.raises(ValueError):
         Message(role="user", name="get_ticket", content="hello")
+
+
+def test_a_vector_holding_something_that_is_not_a_number_is_refused() -> None:
+    # Ollama's answer is plain JSON, so a model or a version that puts a null or a string in the
+    # list would otherwise reach the arithmetic below and come out as a TypeError - a 500 with a
+    # stack trace instead of the 503 this service promises for every provider failure.
+    with pytest.raises(LLMError):
+        fit_to_dimensions([1.0] * (EMBEDDING_DIMENSIONS - 1) + ["oops"])  # type: ignore[list-item]
+
+
+def test_a_vector_holding_a_gap_is_refused() -> None:
+    with pytest.raises(LLMError):
+        fit_to_dimensions([1.0] * (EMBEDDING_DIMENSIONS - 1) + [None])  # type: ignore[list-item]
+
+
+def test_something_that_is_not_a_vector_at_all_is_refused() -> None:
+    # {"embeddings": [null]} reaches this as None, and len(None) is not a failure anybody can
+    # read in a log.
+    with pytest.raises(LLMError):
+        fit_to_dimensions(None)  # type: ignore[arg-type]
+
+
+def test_a_whole_number_is_still_a_number() -> None:
+    # JSON has one number type, so a provider may legitimately send 1 rather than 1.0.
+    fitted = fit_to_dimensions([1] * EMBEDDING_DIMENSIONS)
+
+    assert len(fitted) == EMBEDDING_DIMENSIONS

@@ -6,12 +6,22 @@ same habit in its own simpler form, so that a caller never has to tell two error
 apart depending on which service answered.
 """
 
+import logging
 from http import HTTPStatus
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
+
+from app.llm.base import LLMError
+
+logger = logging.getLogger(__name__)
+
+#: What a caller is told when a language model could not answer. The backend reads this code and
+#: turns it into a 503 of its own, so the browser gets one word for "the AI is not available"
+#: whichever of the two services noticed.
+AI_UNAVAILABLE = "AI_UNAVAILABLE"
 
 
 class ApiError(HTTPException):
@@ -58,6 +68,29 @@ async def handle_http_exception(request: Request, exception: Exception) -> JSONR
     )
 
 
+async def handle_llm_error(request: Request, exception: Exception) -> JSONResponse:
+    """Answer 503 when a language model could not answer, whatever stopped it.
+
+    Registered once for the whole service rather than caught in each route: a route that forgot
+    would answer 500 with a stack trace, and "the AI is unavailable" is not a bug in the API.
+
+    A timeout, a refusal and a breakdown all come out the same way. Which it was is already in
+    `ai.llm_calls` and in the log; to a caller they mean one thing - this answer is not here,
+    try later - and telling it apart in the API would only invite it to act on the difference.
+    """
+    if not isinstance(exception, LLMError):  # pragma: no cover - only type narrowing
+        raise exception
+    # The provider's own message, which names neither the prompt nor the answer. Logged with
+    # the path, because a 503 that nobody can place is a 503 nobody can fix.
+    logger.warning("The language model could not answer %s: %s", request.url.path, exception)
+    body = ErrorBody(
+        code=AI_UNAVAILABLE,
+        detail="The AI service could not get an answer from the language model. Please try again.",
+    )
+    return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=body.model_dump())
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """Replace the framework's default error body with this service's own."""
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
+    app.add_exception_handler(LLMError, handle_llm_error)

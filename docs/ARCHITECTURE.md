@@ -21,7 +21,30 @@ flowchart LR
 Solid boxes exist today, dashed ones are the next steps.
 
 - **The backend owns all business rules and the whole database schema.** Every migration is a Flyway file in `backend/`, also for the tables the AI service will use.
-- **The AI service is internal and replaceable.** It answers only to a caller holding the secret it shares with the backend, and the helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can. It runs today, with no AI features in it yet: it reports its own health and guards its routes, and the backend does not call it until the next step.
+- **The AI service is internal and replaceable.** It answers only to a caller holding the secret it shares with the backend, and the helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can. It runs today and can talk to a language model; the features that use one come next, and the backend does not call it yet.
+- **Which language model is a setting, not a design decision.** Everything above the provider layer is written against one protocol - write me something, write me something and tell me which tool to call, turn this text into numbers - and `LLM_PROVIDER` chooses Gemini, a model running on the developer's own machine through Ollama, or a scripted one that reaches nothing. The scripted provider is what the whole test suite runs against, which is why no test needs a key, a network or a quota.
+
+### Talking to a language model
+
+```mermaid
+flowchart LR
+  feature["A feature<br/>classify, reply, chat"] --> recorded["RecordedProvider<br/>times it, 20 s / 10 s deadline"]
+  recorded --> protocol{{"LLMProvider<br/>generate · tools · embed"}}
+  recorded -->|"one row per call"| calls[("ai.llm_calls")]
+  protocol --> gemini["GeminiProvider<br/>google-genai SDK"]
+  protocol --> ollama["OllamaProvider<br/>/api/chat, /api/embed"]
+  protocol --> fake["FakeProvider<br/>scripted, used by the tests"]
+```
+
+A feature never holds a provider directly. It is handed a `RecordedProvider` bound to its own feature name, so a call it does not record is a call it cannot make, and the deadline is applied in one place rather than in three providers. Three rules are kept here rather than in each provider, because a rule each provider keeps its own way is not a rule:
+
+| Promise | Why it lives in one place |
+|---|---|
+| An embedding is always 768 numbers of unit length | That is the width of the `vector` columns. Gemini answers with 3072 unless asked otherwise and is truncated; a vector that comes back **shorter** is refused rather than padded, because 768 numbers that are not an embedding would be accepted by the database and quietly spoil every search afterwards |
+| Every failure is one of three typed errors - a timeout, a refusal, a transport failure | The edge of the service has one thing to catch, and answers `503 {"code":"AI_UNAVAILABLE"}` through a handler registered once for the whole service, so no route can forget it |
+| Every call writes exactly one `ai.llm_calls` row, failures included | It is how the service can be asked afterwards what it did. Writing the row can never break the call it records: a failed write is logged and the answer returned anyway |
+
+Prompts are files, `app/prompts/<feature>_v<N>.md`, and changing one means adding a new file rather than editing an old one: the version is recorded against every call, so a row from last week has to still mean what it said. `GET /v1/meta` reads the newest version of each straight off the folder.
 
 ## A request from start to end
 

@@ -10,8 +10,9 @@ from fastapi import FastAPI
 
 from app.db import create_pool
 from app.errors import register_error_handlers
+from app.llm.provider import build_provider
 from app.logging_setup import configure_logging
-from app.routers import health, internal
+from app.routers import health, internal, meta
 from app.settings import Settings, SettingsError, load_settings
 
 logger = logging.getLogger(__name__)
@@ -60,9 +61,14 @@ def create_app(settings: Settings) -> FastAPI:
         lifespan=lifespan,
     )
     app.state.settings = settings
+    # One provider for the whole application. It holds an HTTP client, so building one per
+    # request would open a fresh connection pool to the provider for every call. Built here
+    # rather than in the lifespan so that a test which only builds the app still gets one.
+    app.state.provider = build_provider(settings)
     register_error_handlers(app)
     app.include_router(health.router)
     app.include_router(internal.router)
+    app.include_router(meta.router)
     return app
 
 

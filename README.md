@@ -126,11 +126,11 @@ flowchart LR
   backend -->|"REST + internal token"| ai["AI service<br/>FastAPI, Python 3.12"]
   ai -->|"schema ai"| db
   ai -->|"tools, with the user's own token"| backend
-  ai --> llm["Gemini or Ollama"]:::planned
+  ai --> llm["Gemini or Ollama"]
   classDef planned stroke-dasharray: 5 5
 ```
 
-Dashed boxes are planned. The backend owns every business rule and the whole database schema. The AI service runs and shares that database, but has no AI features yet: the backend does not call it until the next step.
+Dashed boxes are planned. The backend owns every business rule and the whole database schema. The AI service runs, shares that database and can talk to a language model; the features that use one come next, and the backend does not call it yet.
 
 ### The data
 
@@ -197,7 +197,7 @@ The main columns only. A ticket keeps its own deadlines rather than pointing at 
 |---|---|---|
 | Backend | Java 21, Spring Boot 4.2 (Web MVC, Security 7, Data JPA, Mail), Hibernate 7.4, Flyway, springdoc-openapi 3.2 | Spring AI 2.1 (MCP server) |
 | Database | PostgreSQL 17 | pgvector 0.8 (installed, not used yet) |
-| AI service | Python 3.12, FastAPI, Pydantic 2, psycopg 3, uv | Gemini or Ollama |
+| AI service | Python 3.12, FastAPI, Pydantic 2, psycopg 3, uv, `google-genai`, Ollama's HTTP API | |
 | Frontend | | React, TypeScript, Vite, Tailwind CSS, TanStack Query |
 | Tests | JUnit, Mockito, AssertJ, Testcontainers, pytest, ruff | Vitest, WireMock |
 | Delivery | Docker Compose, GitHub Actions | Render, Neon |
@@ -217,6 +217,8 @@ The AI service has its own suite, run by the same pipeline:
 cd ai-service
 uv run pytest        # needs Docker for the tests that start PostgreSQL
 ```
+
+Every one of them runs against a scripted model provider, so no test needs an API key, a network or a quota - and the tests of the two real providers hand their SDK and HTTP client a transport that answers from the test file, which means they check the request that would actually have gone out. Whether a key, a model name and a quota really work is a separate script you run on purpose: `uv run python scripts/smoke_llm.py`.
 
 ## Roadmap
 

@@ -21,7 +21,7 @@ flowchart LR
 Solid boxes exist today, dashed ones are the next steps.
 
 - **The backend owns all business rules and the whole database schema.** Every migration is a Flyway file in `backend/`, also for the tables the AI service will use.
-- **The AI service is internal and replaceable.** It answers only to a caller holding the secret it shares with the backend, and the helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can. It runs today and can talk to a language model; the features that use one come next, and the backend does not call it yet.
+- **The AI service is internal and replaceable.** It answers only to a caller holding the secret it shares with the backend, and the helpdesk keeps working without it. When the assistant acts for a customer, it calls the normal API with that customer's token, so it can never do more than they can. It runs today and can talk to a language model, and the backend now has the one client it talks to it through; the features that use a model come next.
 - **Which language model is a setting, not a design decision.** Everything above the provider layer is written against one protocol - write me something, write me something and tell me which tool to call, turn this text into numbers - and `LLM_PROVIDER` chooses Gemini, a model running on the developer's own machine through Ollama, or a scripted one that reaches nothing. The scripted provider is what the whole test suite runs against, which is why no test needs a key, a network or a quota.
 
 ### Talking to a language model
@@ -45,6 +45,45 @@ A feature never holds a provider directly. It is handed a `RecordedProvider` bou
 | Every call writes exactly one `ai.llm_calls` row, failures included | It is how the service can be asked afterwards what it did. Writing the row can never break the call it records: a failed write is logged and the answer returned anyway |
 
 Prompts are files, `app/prompts/<feature>_v<N>.md`, and changing one means adding a new file rather than editing an old one: the version is recorded against every call, so a row from last week has to still mean what it said. `GET /v1/meta` reads the newest version of each straight off the folder.
+
+### The backend's side of the line
+
+```mermaid
+flowchart LR
+  feature["A feature<br/>classify, reply, summary"] --> limiter["AiRateLimiter<br/>per user, in memory"]
+  limiter --> client["AiClient<br/>RestClient, 25 s"]
+  client -->|"X-Internal-Token<br/>X-Correlation-Id"| ai["AI service"]
+  client -->|"every failure"| error["AiUnavailableException<br/>503 AI_UNAVAILABLE"]
+```
+
+`AiClient` is the only way the backend talks to the AI service, and that is the point of it: three
+things have to be true of every single call, and a feature holding a client of its own would get one
+of them wrong eventually.
+
+| Promise | Why it lives in the client |
+|---|---|
+| The shared secret and the correlation id travel with every call | The secret is added by a request initializer rather than by each method, so a call that forgets it cannot be written. The correlation id has to be read at the moment of the call, not when the client was built - it is different for every request, and it is what lets one request be followed through both services' logs with a single word |
+| Nothing is held for longer than 25 seconds | And 25 is deliberately **longer** than the AI service's own 20-second generation deadline. Whoever gives up first is the one who explains what happened: let the service hit its own deadline and it answers 503, records which model stalled in `ai.llm_calls`, and stops. Cut the socket from here first and the backend sees only a dead socket while the service carries on working for an answer nobody awaits. That is why it is a constant and not a setting |
+| Every failure is one `AiUnavailableException` → `503 AI_UNAVAILABLE` | A connect failure, a timeout, a 5xx, a wrong token, any other 4xx and a body that will not parse are all the same question for the caller: carry on without the AI, or try later. The differences go to the log, with the cause attached. The caller is told none of it - not the address, not a class name, not a line of a stack |
+
+Two more rules that are easier to keep here than to remember elsewhere:
+
+- **Nothing sent to the AI service is logged.** A request body is somebody's ticket - their name, their
+  problem, sometimes an invoice number - and a client that logged what it posted would copy all of it
+  into a log that has no business keeping it. The path, the kind of failure and the correlation id
+  are logged; the secret is logged nowhere, in any form, and a test drives the client through every
+  failure and reads back everything written to prove it.
+- **With `AI_ENABLED=false` there is no client object at all,** so "no HTTP call is attempted" is a
+  fact rather than a promise. Calling it anyway throws `AiDisabledException`, an
+  `IllegalStateException` answered as a plain 500 - a mistake in this codebase, not an outage, and
+  deliberately not dressed up as one (D101).
+
+`AiRateLimiter` caps how much AI work one account may ask for: 20 requests a minute per user by
+default, configurable, in the same fixed-window shape as the login limit. It is keyed on the
+authenticated user id rather than on the client address, because the address this platform gives the
+backend is not reliably the visitor's (D76) and a user id comes from a token the backend verified
+itself. Its state is in memory, so like the login limit it is **per instance and lost on restart** -
+one instance today, and a second one would double the allowance.
 
 ## A request from start to end
 
@@ -112,6 +151,7 @@ flowchart TD
 | `notification` | notifications and emails. Listens to ticket events; `ticket` doesn't know about it |
 | `report` | numbers for agents and admins, counted with SQL |
 | `demo` | the demo data, only in the `demo` profile |
+| `ai` | the client for the AI service, its settings, and the per-user limit on AI work |
 | `common` | errors, security, paging, time, OpenAPI |
 
 The arrows are the main dependencies; all packages use `common`. Two go the other way as small exceptions: a disabled user's sessions are ended through `auth`, and deleting a category asks whether tickets use it, through an interface.
@@ -231,7 +271,7 @@ I wanted something one person can run and explain. These are the corners I cut k
 
 | Today | What it costs | Later |
 |---|---|---|
-| **One instance.** The login rate limit is in memory, and the jobs run in every instance | With two instances the limit would be twice as high, and both would look for the same tickets (a row lock keeps them from changing one twice) | Rate limit in Redis or PostgreSQL, a lock for the jobs (ShedLock) |
+| **One instance.** The login rate limit and the per-user AI limit are both in memory, and the jobs run in every instance | With two instances both limits would be twice as high, and both instances would look for the same tickets (a row lock keeps them from changing one twice) | Rate limits in Redis or PostgreSQL, a lock for the jobs (ShedLock) |
 | **No outbox.** Notifications are created after the commit | If the app stops in exactly that moment, a notification is lost. The history still has the change | Write an outbox row in the same transaction and let a job send it |
 | **UTC days in the trend report** | A ticket from 4 in the morning in India counts for the day before (D60) | A time zone parameter |
 | **SLA time runs around the clock** | A ticket from Saturday evening can be late on Sunday | Business hours and holidays in `SlaCalculator` |

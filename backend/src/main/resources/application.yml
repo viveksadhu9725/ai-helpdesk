@@ -145,6 +145,21 @@ helpdesk:
     email: ${ADMIN_EMAIL:}
     password: ${ADMIN_PASSWORD:}
 
+  # The connection to the AI service (see AiProperties). Off by default on purpose: a deployment
+  # that has not been given an AI service must still start, and the backend has to work without
+  # one - every AI feature is an addition to a ticket, never the thing that creates it. Switched
+  # on, both AI_SERVICE_URL and AI_INTERNAL_TOKEN are required and the start says so by name.
+  ai:
+    enabled: ${AI_ENABLED:false}
+    service-url: ${AI_SERVICE_URL:}
+    internal-token: ${AI_INTERNAL_TOKEN:}
+    # How much AI work one account may ask for, counted per user in a fixed window (see
+    # AiRateLimiter). The numbers are here rather than in the code so a deployment that hits a
+    # provider's quota can lower them without a release.
+    rate-limit:
+      max-requests: ${AI_RATE_LIMIT_MAX_REQUESTS:20}
+      window: ${AI_RATE_LIMIT_WINDOW:1m}
+
   # Passwords of the demo accounts, for the demo profile only (see DemoProperties). Without them it creates no
   # demo data and the app doesn't start. Only the dev profile has defaults.
   demo:

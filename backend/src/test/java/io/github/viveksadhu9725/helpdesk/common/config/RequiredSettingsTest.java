@@ -150,6 +150,48 @@ class RequiredSettingsTest {
 			.withMessageContaining("JWT_SECRET");
 	}
 
+	@Test
+	void asksForTheAiSettingsOnlyWhenTheAiIsSwitchedOn() {
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", "true");
+
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("AI_SERVICE_URL")
+			.withMessageContaining("AI_INTERNAL_TOKEN");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "false", "" })
+	void asksForNoAiSettingWhenTheAiIsOff(String enabled) {
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", enabled);
+
+		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void asksForNoAiSettingWhenNobodySaidAnythingAboutTheAi() {
+		assertThatCode(() -> RequiredSettings.check(prod())).doesNotThrowAnyException();
+	}
+
+	@Test
+	void acceptsAnAiThatHasBothItsSettings() {
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", "true")
+			.withProperty("helpdesk.ai.service-url", "http://ai-service:8000")
+			.withProperty("helpdesk.ai.internal-token", "a-secret");
+
+		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
+	}
+
+	@Test
+	void repeatsNoAiToken() {
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", "true")
+			.withProperty("helpdesk.ai.service-url", "http://ai-service:8000")
+			.withProperty("helpdesk.ai.internal-token", "   ");
+
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("AI_INTERNAL_TOKEN")
+			.withMessageNotContaining("a-secret");
+	}
+
 	private static MockEnvironment prod() {
 		MockEnvironment environment = new MockEnvironment().withProperty("helpdesk.jwt.secret", SECRET)
 			.withProperty("spring.datasource.url", "jdbc:postgresql://db.example.com:5432/live")

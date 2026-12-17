@@ -219,46 +219,6 @@
       "updatedAt": "2026-12-17T08:14:05Z"
     }
   },
-  "GET /api/v1/kb/documents": {
-    "200": [
-      {
-        "id": 7,
-        "title": "Fees and refunds policy",
-        "filename": "fees-and-refunds.md",
-        "contentType": "text/markdown",
-        "sizeBytes": 4312,
-        "status": "INDEXED",
-        "errorMessage": null,
-        "chunkCount": 6,
-        "createdAt": "2026-12-15T10:02:41Z",
-        "updatedAt": "2026-12-15T10:02:48Z"
-      },
-      {
-        "id": 8,
-        "title": "Scanned admissions leaflet",
-        "filename": "admissions-scan.pdf",
-        "contentType": "application/pdf",
-        "sizeBytes": 942118,
-        "status": "FAILED",
-        "errorMessage": "There is no text in this PDF. It looks like a scan, so it needs to be run through text recognition before it can be indexed.",
-        "chunkCount": 0,
-        "createdAt": "2026-12-16T16:41:00Z",
-        "updatedAt": "2026-12-16T16:43:12Z"
-      },
-      {
-        "id": 9,
-        "title": "Hostel rules 2026",
-        "filename": "hostel.pdf",
-        "contentType": "application/pdf",
-        "sizeBytes": 182004,
-        "status": "PENDING",
-        "errorMessage": null,
-        "chunkCount": 0,
-        "createdAt": "2026-12-17T08:14:05Z",
-        "updatedAt": "2026-12-17T08:14:05Z"
-      }
-    ]
-  },
   "GET /api/v1/kb/documents/{id}": {
     "200": {
       "id": 7,

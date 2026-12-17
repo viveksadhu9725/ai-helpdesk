@@ -2231,3 +2231,76 @@ Template:
 - Trade-off: "how often does the model answer something we cannot use?" cannot be asked of
   `ai.llm_calls` today. A column for it is a migration, and H-038 is where the question will first be
   asked in earnest.
+
+## D113: Indexing keeps one request and gets a wait of its own, computed from a cap on text (2026-12-18, task H-026)
+
+- Context: the backend gives an AI call 25 seconds, which was sized for classifying one short ticket.
+  Indexing a document embeds every chunk of it, so a large file is minutes rather than seconds.
+  `POST` the file and wait for the chunk count would time out and be reported as `AI_UNAVAILABLE` -
+  an outage, when nothing is wrong.
+- Decision: keep the simple request-and-answer shape and give the indexing path its own wait,
+  `AiClient.KB_INGEST_READ_TIMEOUT` (110 s) against the AI service's own `INGEST_TIMEOUT_SECONDS`
+  (105 s), both named so that nobody reuses them for a request somebody is waiting for. The AI
+  service **computes** its deadline rather than declaring it: the largest document it will read is
+  100,000 characters, the smallest a chunk can advance is 400 of them, so 250 chunks at worst, 8
+  batches of 32, 10 seconds a batch, plus 25 seconds for reading and storing. Guard tests hold the
+  deadline and the caps together, so lifting a cap without lifting the deadline fails a test.
+- Why: the asynchrony a person needs already exists one layer up. The document is stored and
+  committed as `PENDING` and the admin is answered at once; the call is made afterwards on
+  `kbExecutor`, so a long wait costs one background thread and nothing else. A `202` and a job table
+  would add a second way of saying "not finished yet" next to the `status` column that already says
+  it. The cap is on **text** and not only on bytes, because a 2 MB compressed PDF can hold far more
+  text than a 10 MB one, so the byte limit cannot bound the work; the character cap is checked as
+  soon as the text is extracted, and PDF pages stop being read once it is passed.
+- Trade-off: a document holding more than 100,000 characters is refused rather than indexed slowly,
+  and the admin is told to split it. A whole-prospectus upload is therefore not supported today.
+  Raising the cap means raising both deadlines, which the guard tests will say out loud.
+
+## D114: Chunks of about 1200 characters with 200 of overlap (2026-12-18, task H-026)
+
+- Context: a document has to be cut into pieces small enough to embed and search, and the cut
+  decides what a search can find.
+- Decision: at most 1200 characters a chunk, never fewer than 600 unless the document itself is
+  shorter, and each chunk starts 200 characters before the previous one ended. Cuts are made at a
+  paragraph break where there is one within reach, otherwise at the end of a sentence, otherwise at
+  the limit.
+- Why: 1200 characters is three or four paragraphs of a policy document - one rule and its
+  conditions, which is the unit a question is usually about. Smaller chunks match a phrase but lose
+  the condition attached to it; larger ones dilute the embedding, so the one sentence that answers
+  the question stops standing out. The overlap exists because the answer to a question often sits
+  across a cut: without it, a rule split between two chunks is in neither of them whole. 200 is a
+  sentence or two - enough to carry the join, small enough that about a sixth of the text is stored
+  twice.
+- Trade-off: the overlap costs storage and one extra embedding for roughly every sixth chunk, and a
+  search can return two chunks that say the same thing. Both are cheaper than a missed answer.
+
+## D115: Cosine and not L2 for the chunk index (2026-12-18, task H-026)
+
+- Context: the HNSW index on `ai.kb_chunks.embedding` must name an operator class, and pgvector
+  offers `vector_cosine_ops` and `vector_l2_ops` among others.
+- Decision: `vector_cosine_ops`.
+- Why: the vectors are unit length, because `fit_to_dimensions` normalises every one of them, and for
+  unit vectors cosine and L2 put results in the same order - so this is not a decision about which
+  answers come back. It is a decision about the number that comes back with them. Cosine similarity
+  runs from 0 to 1, which is the scale a minimum score can be written on and a person can read; an L2
+  distance is an unbounded number that means nothing without the data. It is also the choice that
+  stays correct if a provider that does not normalise is ever added, where the two orderings would
+  part company.
+- Trade-off: none that has shown up. Cosine costs a little more arithmetic per comparison than the
+  inner product on normalised vectors; at a few thousand chunks that is not measurable.
+
+## D116: The database's cascade is what deletes a document's chunks (2026-12-18, task H-026)
+
+- Context: chunks can be removed in two places - the foreign key from `ai.kb_chunks` to
+  `kb_documents` with `ON DELETE CASCADE`, and the AI service's `DELETE /v1/kb/documents/{id}`.
+- Decision: the cascade is the authoritative one. Deleting a document does not call the AI service at
+  all. The route stays, documented as the repair tool it is: clearing a document's chunks while the
+  document itself stays.
+- Why: the cascade runs inside the same transaction as the delete, so by the time the delete has
+  committed the chunks are already gone - there is no window in which a document is gone and its
+  chunks are not. A second thing doing the same job is a second thing that can fail, be skipped, or
+  disagree, and "indexing was cleaned up over there as well" is exactly the kind of fact nobody
+  checks until a search returns a quote from a document that no longer exists.
+- Trade-off: the AI service's delete route is not exercised by the application, only by its own
+  tests, so it could rot. It is small enough that this is acceptable, and H-027 will use the same
+  table from the other side.

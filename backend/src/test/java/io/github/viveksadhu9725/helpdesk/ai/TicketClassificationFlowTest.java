@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.aop.support.AopUtils;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -78,6 +79,9 @@ class TicketClassificationFlowTest {
 	@Autowired
 	private JdbcTemplate jdbc;
 
+	@Autowired
+	private TicketClassifier classifier;
+
 	private User customer;
 
 	private String customerToken;
@@ -92,6 +96,18 @@ class TicketClassificationFlowTest {
 		// Every test starts from the default: the system applies nothing by itself.
 		jdbc.update("delete from app_settings");
 		AI_SERVICE.answerWith(suggestion(billing, "HIGH", 0.91));
+	}
+
+	@Test
+	void theClassifierReallyRunsOnTheAiPoolAndNotOnTheRequestThread() {
+		// @Async only does anything while something in the context switches it on, and the one
+		// @EnableAsync lives in the notification package - a feature this one has nothing to do with.
+		// Were it ever moved or removed, classification would quietly become part of creating a
+		// ticket: the customer would wait 25 seconds for a model, and every test here would still
+		// pass. A proxy around this bean is what @Async leaves behind, and it is the cheapest proof
+		// that the annotation is doing something.
+		assertThat(AopUtils.isAopProxy(classifier)).as("TicketClassifier is not proxied, so @Async does nothing")
+			.isTrue();
 	}
 
 	// --- the ordinary round ---

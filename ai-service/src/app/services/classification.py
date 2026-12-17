@@ -16,7 +16,7 @@ why out loud:
 import json
 import logging
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -32,12 +32,18 @@ FEATURE: Final[Feature] = "classify"
 #: Exactly the priorities the backend's `Priority` enum and the check constraint on
 #: `tickets.ai_suggested_priority` allow. An answer outside this list cannot be stored at all, so
 #: it is refused here rather than quietly turned into one of them.
-PRIORITIES: Final[tuple[str, ...]] = ("LOW", "MEDIUM", "HIGH", "URGENT")
+#:
+#: A type rather than a list of strings, so that the four show up in the answer's schema and in
+#: `/docs` as what they are, and so that a caller reading the documentation is told the same thing
+#: the service enforces.
+Priority = Literal["LOW", "MEDIUM", "HIGH", "URGENT"]
+
+PRIORITIES: Final[tuple[str, ...]] = get_args(Priority)
 
 #: The priority of a ticket for which nothing could be chosen. Used only when no category was
 #: offered and therefore no model was asked; it is the backend's own default for a new ticket, so
 #: nothing changes because of it.
-UNDECIDED_PRIORITY: Final[str] = "MEDIUM"
+UNDECIDED_PRIORITY: Final[Priority] = "MEDIUM"
 
 #: How much of the model's explanation is kept. It is shown to an agent beside the suggestion, and
 #: a model that decides to write an essay should not be able to fill a column with it.
@@ -114,7 +120,7 @@ class Classification(BaseModel):
         description="the id of one of the categories that were sent, or null if none fits or the "
         "model named one that was not offered",
     )
-    priority: str = Field(description="one of LOW, MEDIUM, HIGH, URGENT")
+    priority: Priority = Field(description="how urgent the ticket is")
     confidence: float = Field(
         ge=0.0, le=1.0, description="how sure the model is of the category, from 0 to 1"
     )

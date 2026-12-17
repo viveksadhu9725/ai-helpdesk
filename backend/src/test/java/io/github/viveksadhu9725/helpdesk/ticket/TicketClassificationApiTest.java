@@ -1,8 +1,13 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 
 import java.math.BigDecimal;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 
@@ -13,17 +18,20 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.viveksadhu9725.helpdesk.IntegrationTest;
 import io.github.viveksadhu9725.helpdesk.TestUsers;
 import io.github.viveksadhu9725.helpdesk.sla.Priority;
 import io.github.viveksadhu9725.helpdesk.user.Role;
 import io.github.viveksadhu9725.helpdesk.user.User;
+import javax.sql.DataSource;
 
 /**
  * Reading the AI's suggestion and deciding about it, against a real database.
@@ -49,6 +57,15 @@ class TicketClassificationApiTest {
 
 	@Autowired
 	private TicketClassificationService classification;
+
+	@Autowired
+	private DataSource dataSource;
+
+	@Autowired
+	private TransactionTemplate transactions;
+
+	@Autowired
+	private TicketRepository tickets;
 
 	private User customer;
 
@@ -333,6 +350,43 @@ class TicketClassificationApiTest {
 		post(agentToken, "/accept");
 
 		assertThat(column("version")).isEqualTo(before + 1);
+	}
+
+	@Test
+	void aSuggestionWrittenOnTopOfSomebodyElsesChangeIsRefusedByTheDatabase() {
+		// The other half of the claim above, and what the whole dropping-a-suggestion story rests on:
+		// excluding the fields from locking must not stop the version being CHECKED. Hibernate writes
+		// every column of the row, so without the check this write would put the priority it read back
+		// over the one the agent had just set - a lost update, in silence.
+		jdbc.update("update tickets set ai_suggestion_status = 'PENDING' where id = ?", ticketId);
+
+		assertThatExceptionOfType(OptimisticLockingFailureException.class)
+			.isThrownBy(() -> transactions.executeWithoutResult(status -> {
+				Ticket ticket = tickets.findById(ticketId).orElseThrow();
+				anAgentChangesTheTicketMeanwhile();
+				ticket.suggestClassification(null, Priority.LOW, new BigDecimal("0.100"), Instant.now());
+				tickets.saveAndFlush(ticket);
+			}));
+
+		// The agent's change stands, and no suggestion was written over it.
+		assertThat(column("priority")).isEqualTo("URGENT");
+		assertThat(column("ai_suggestion_status")).isEqualTo("PENDING");
+	}
+
+	/**
+	 * On a connection of its own, because a {@code JdbcTemplate} inside a transaction uses that
+	 * transaction's connection and would be the same change rather than a competing one.
+	 */
+	private void anAgentChangesTheTicketMeanwhile() {
+		try (Connection connection = dataSource.getConnection();
+				PreparedStatement statement = connection
+					.prepareStatement("update tickets set priority = 'URGENT', version = version + 1 where id = ?")) {
+			statement.setLong(1, ticketId);
+			statement.executeUpdate();
+		}
+		catch (SQLException ex) {
+			throw new IllegalStateException(ex);
+		}
 	}
 
 	// --- helpers ---

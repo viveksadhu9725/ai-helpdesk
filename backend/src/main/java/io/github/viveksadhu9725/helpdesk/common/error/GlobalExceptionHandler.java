@@ -30,6 +30,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -103,6 +104,29 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			.body(problem(HttpStatus.BAD_REQUEST,
 					"The query string is not valid. Special characters must be encoded, for example % as %25.",
 					ErrorCode.VALIDATION_FAILED));
+	}
+
+	/**
+	 * An upload past {@code spring.servlet.multipart.max-file-size}, refused while the body was being
+	 * read.
+	 *
+	 * <p>Mapped here on purpose. Without it the failure escapes as a 500 built by the servlet
+	 * container - an HTML error page in production, and in any case not the problem document with a
+	 * {@code code} that every other error in this API is - so a client would have to tell this one
+	 * failure apart from all the others by looking at the content type of the response.
+	 *
+	 * <p>It says the limit, because a limit the client cannot see is a limit they can only find by
+	 * trying. {@code getMaxUploadSize()} is the container's own number, so the message cannot drift
+	 * away from the setting.
+	 */
+	@ExceptionHandler(MaxUploadSizeExceededException.class)
+	public ResponseEntity<ProblemDetail> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
+		long megabytes = Math.max(1, ex.getMaxUploadSize() / (1024 * 1024));
+		log.info("Refused an upload larger than the {} MB limit", megabytes);
+		ProblemDetail body = problem(ErrorCode.UPLOAD_TOO_LARGE.status(),
+				"The file is larger than the " + megabytes + " MB this application accepts.",
+				ErrorCode.UPLOAD_TOO_LARGE);
+		return ResponseEntity.status(ErrorCode.UPLOAD_TOO_LARGE.status()).body(body);
 	}
 
 	/** Adds {@code Retry-After} (in seconds), so clients know when to try again. */

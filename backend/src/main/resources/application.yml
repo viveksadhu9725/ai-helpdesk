@@ -81,6 +81,24 @@ spring:
       "[mail.smtp.timeout]": 30000
       "[mail.smtp.writetimeout]": 5000
 
+  servlet:
+    multipart:
+      # The knowledge-base upload is the application's only file upload. Without these, Spring Boot's
+      # defaults are 1 MB a file and 10 MB a request, so a 3 MB policy document would be refused with
+      # a message about a limit nobody set - and an oversized one would be refused by the container
+      # before any of this application's code ran, which is how a client ends up with an error page
+      # instead of this project's problem document with a code.
+      #
+      # max-file-size matches KbUploads.MAX_BYTES and the AI service's MAX_UPLOAD_BYTES, and a test
+      # holds the three together. max-request-size is a little larger: the request carries the title
+      # field and the multipart boundaries as well as the file.
+      max-file-size: 10MB
+      max-request-size: 11MB
+      # Spool to a temporary file rather than holding the whole upload in memory while it arrives.
+      # The service reads it into a byte array afterwards either way, but this keeps a request that
+      # is going to be refused for its size from costing 10 MB of heap first.
+      file-size-threshold: 256KB
+
   flyway:
     enabled: true
     locations: classpath:db/migration

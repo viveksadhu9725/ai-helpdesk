@@ -18,6 +18,7 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ErrorCode;
+import io.github.viveksadhu9725.helpdesk.kb.dto.KbDocumentResponse;
 import io.github.viveksadhu9725.helpdesk.report.dto.ReportSummaryResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.AiClassificationResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.ChangeStatusRequest;
@@ -86,8 +87,8 @@ class ApiDocsTest {
 	void tagsAreInAUsefulOrder() {
 		List<String> tags = docs.get("tags").valueStream().map(tag -> tag.get("name").asString()).toList();
 
-		assertThat(tags).containsExactly("Authentication", "Users", "Tickets", "Comments", "AI", "Categories",
-				"SLA policies", "Settings", "Notifications", "Reports");
+		assertThat(tags).containsExactly("Authentication", "Users", "Tickets", "Comments", "AI", "Knowledge base",
+				"Categories", "SLA policies", "Settings", "Notifications", "Reports");
 		assertThat(docs.get("tags")).allSatisfy(tag -> assertThat(tag.get("description").asString()).isNotBlank());
 		forEachOperation((name, operation) -> assertThat(operation.get("tags")).as(name)
 			.hasSize(1)
@@ -106,7 +107,9 @@ class ApiDocsTest {
 				"GET /api/v1/reports/summary 200", ReportSummaryResponse.class,
 				"GET /api/v1/tickets/{ticketId}/ai/classification 200", AiClassificationResponse.class,
 				"POST /api/v1/tickets/{ticketId}/ai/classification/accept 200", AiClassificationResponse.class,
-				"POST /api/v1/tickets/{ticketId}/ai/classification/reject 200", AiClassificationResponse.class);
+				"POST /api/v1/tickets/{ticketId}/ai/classification/reject 200", AiClassificationResponse.class,
+				"POST /api/v1/kb/documents 201", KbDocumentResponse.class, "GET /api/v1/kb/documents/{id} 200",
+				KbDocumentResponse.class);
 		JsonMapper strict = json.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
 		requests.forEach((name, type) -> {

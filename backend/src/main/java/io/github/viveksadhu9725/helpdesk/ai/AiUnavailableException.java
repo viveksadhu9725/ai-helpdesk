@@ -40,8 +40,20 @@ public class AiUnavailableException extends ApiException {
 	/** It answered with something this backend does not understand. */
 	static final String UNREADABLE = "The AI service sent an answer this application could not read.";
 
+	/**
+	 * The AI service's own short code for this failure, when it sent one, for example
+	 * {@code DOCUMENT_UNREADABLE}. Null for everything else - a timeout, an unreachable service, a
+	 * failure of its own - because there was no answer to read it from.
+	 *
+	 * <p>It never reaches the client: the response body is built from {@link #getMessage()} and
+	 * {@link ErrorCode#AI_UNAVAILABLE} like any other. It is here for the feature that caught this
+	 * and has to decide what to record, which for a knowledge-base document is the difference between
+	 * "the AI is not available, this will be tried again" and "there is no text in this file".
+	 */
+	private final String serviceCode;
+
 	public AiUnavailableException(String message) {
-		super(ErrorCode.AI_UNAVAILABLE, message);
+		this(message, null, null);
 	}
 
 	/**
@@ -50,7 +62,18 @@ public class AiUnavailableException extends ApiException {
 	 * alone
 	 */
 	public AiUnavailableException(String message, Throwable cause) {
+		this(message, null, cause);
+	}
+
+	/** @param serviceCode the AI service's own code for the failure, or null if it sent none */
+	public AiUnavailableException(String message, String serviceCode, Throwable cause) {
 		super(ErrorCode.AI_UNAVAILABLE, message, cause);
+		this.serviceCode = serviceCode;
+	}
+
+	/** @see #serviceCode */
+	public String serviceCode() {
+		return this.serviceCode;
 	}
 
 }

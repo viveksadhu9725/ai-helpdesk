@@ -7,11 +7,16 @@ import java.util.List;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.core.io.ByteArrayResource;
+import org.springframework.http.HttpEntity;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.client.MultipartBodyBuilder;
+import org.springframework.http.converter.FormHttpMessageConverter;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.stereotype.Component;
+import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
@@ -20,8 +25,11 @@ import org.springframework.web.client.RestClientResponseException;
 import io.github.viveksadhu9725.helpdesk.ai.dto.AiMeta;
 import io.github.viveksadhu9725.helpdesk.ai.dto.ClassifyRequest;
 import io.github.viveksadhu9725.helpdesk.ai.dto.ClassifyResult;
+import io.github.viveksadhu9725.helpdesk.ai.dto.KbIngestRequest;
+import io.github.viveksadhu9725.helpdesk.ai.dto.KbIngestResult;
 import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
 
+import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
@@ -76,6 +84,25 @@ public class AiClient implements AutoCloseable {
 	static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
 	/**
+	 * How long the backend waits for a knowledge-base document to be indexed, which is a different
+	 * kind of work from everything else here and needs a number of its own.
+	 *
+	 * <p>Indexing one document is not one answer about one ticket: it is the text pulled out of a
+	 * file, cut into as many as 250 chunks, and embedded in batches - eight calls to a provider in
+	 * the worst case, each allowed ten seconds. The AI service gives up after 105 seconds
+	 * (its own {@code INGEST_TIMEOUT_SECONDS}, calculated from those caps rather than written down),
+	 * and this waits five seconds longer for the same reason {@link #READ_TIMEOUT} waits five seconds
+	 * longer than a generation: the service doing the work is the one that knows what went wrong, so
+	 * it has to be the one that gives up first.
+	 *
+	 * <p>Nobody is waiting on this. The document is stored and committed as {@code PENDING} before the
+	 * call is made, and the call runs on {@code AiConfig.KB_EXECUTOR}. The only thing the long wait
+	 * costs is one of those threads - which is exactly why this number is separate from
+	 * {@link #READ_TIMEOUT} and named so that nobody reuses it for a request somebody is waiting for.
+	 */
+	static final Duration KB_INGEST_READ_TIMEOUT = Duration.ofSeconds(110);
+
+	/**
 	 * HTTP/1.1, pinned, rather than the JDK client's default of HTTP/2.
 	 *
 	 * <p>Over a plain {@code http://} address the JDK client does not simply speak HTTP/2: it sends
@@ -98,8 +125,19 @@ public class AiClient implements AutoCloseable {
 
 	private final AiProperties properties;
 
+	/** Kept so a refusal's short {@code code} can be read out of its body; see {@link #serviceCodeOf}. */
+	private final JsonMapper jsonMapper;
+
 	/** Null when the AI is switched off, which is what makes "no call is attempted" a fact. */
 	private final RestClient restClient;
+
+	/**
+	 * The same client with {@link #KB_INGEST_READ_TIMEOUT} instead of {@link #READ_TIMEOUT}, for the
+	 * one path that needs it. A second client rather than a per-request setting because the read
+	 * timeout belongs to the request factory, and two factories over one {@link HttpClient} is
+	 * cheaper and clearer than rebuilding one per call. Null when the AI is switched off.
+	 */
+	private final RestClient ingestClient;
 
 	/** Kept so the selector thread behind it can be closed with the application. */
 	private final HttpClient httpClient;
@@ -110,7 +148,7 @@ public class AiClient implements AutoCloseable {
 	 */
 	@Autowired
 	public AiClient(AiProperties properties, JsonMapper jsonMapper) {
-		this(properties, jsonMapper, CONNECT_TIMEOUT, READ_TIMEOUT);
+		this(properties, jsonMapper, CONNECT_TIMEOUT, READ_TIMEOUT, KB_INGEST_READ_TIMEOUT);
 	}
 
 	/**
@@ -118,19 +156,24 @@ public class AiClient implements AutoCloseable {
 	 * clock runs out. A test that waited the real 25 seconds to see a timeout is a test nobody runs;
 	 * that the real numbers are the right ones is asked separately, of the constants themselves.
 	 */
-	AiClient(AiProperties properties, JsonMapper jsonMapper, Duration connectTimeout, Duration readTimeout) {
+	AiClient(AiProperties properties, JsonMapper jsonMapper, Duration connectTimeout, Duration readTimeout,
+			Duration ingestReadTimeout) {
 		this.properties = properties;
+		this.jsonMapper = jsonMapper;
 		if (properties.enabled()) {
 			this.httpClient = HttpClient.newBuilder()
 				.version(HTTP_VERSION)
 				.connectTimeout(connectTimeout)
 				.build();
 			this.restClient = buildRestClient(properties, jsonMapper, requestFactory(this.httpClient, readTimeout));
+			this.ingestClient = buildRestClient(properties, jsonMapper,
+					requestFactory(this.httpClient, ingestReadTimeout));
 			log.info("The AI service is switched on at {}", properties.serviceUrl());
 		}
 		else {
 			this.httpClient = null;
 			this.restClient = null;
+			this.ingestClient = null;
 			log.info("The AI service is switched off (AI_ENABLED), so no AI feature will call it");
 		}
 	}
@@ -166,6 +209,54 @@ public class AiClient implements AutoCloseable {
 	 */
 	public ClassifyResult classify(ClassifyRequest request) {
 		return post("/v1/classify", request, ClassifyResult.class);
+	}
+
+	/**
+	 * Has one knowledge-base document read, chunked, embedded and stored, and answers with how many
+	 * chunks it became.
+	 *
+	 * <p>The one call in this client that sends a file rather than JSON, and the one that waits
+	 * {@link #KB_INGEST_READ_TIMEOUT} rather than {@link #READ_TIMEOUT}. Calling it on a request
+	 * thread would be a mistake; it belongs on {@code AiConfig.KB_EXECUTOR}, where nobody is waiting.
+	 *
+	 * <p>It is safe to call again for the same document: the AI service replaces that document's
+	 * chunks in one transaction, so a second call either replaces them or leaves the previous ones.
+	 *
+	 * @throws AiUnavailableException if the service does not answer, fails, or refuses the document.
+	 * A refusal carries the AI service's own code - see {@link AiUnavailableException#serviceCode()} -
+	 * because "there is no text in this PDF" and "there is too much of it" are different things to
+	 * tell the admin who uploaded it
+	 * @throws AiDisabledException if the AI is switched off
+	 */
+	public KbIngestResult indexDocument(KbIngestRequest request) {
+		String path = "/v1/kb/documents";
+		return exchange(path, () -> ingest(path).post()
+			.uri(path)
+			.contentType(MediaType.MULTIPART_FORM_DATA)
+			.body(multipartOf(request))
+			.retrieve()
+			.body(KbIngestResult.class));
+	}
+
+	/**
+	 * Removes one document's chunks from the AI service's schema.
+	 *
+	 * <p>Not called when a document is deleted: the foreign key from {@code ai.kb_chunks} to
+	 * {@code kb_documents} cascades, so by the time the delete has committed the chunks are already
+	 * gone, and calling this as well would be a second thing doing the same job. It is here because
+	 * the AI service offers it and a future repair - a document whose chunks should go while the
+	 * document stays - has somewhere to go.
+	 *
+	 * @throws AiUnavailableException if the service does not answer, refuses or fails
+	 * @throws AiDisabledException if the AI is switched off
+	 */
+	public int deleteDocumentChunks(long documentId) {
+		String path = "/v1/kb/documents/" + documentId;
+		return get(path, DeletedChunks.class).deleted();
+	}
+
+	/** What {@code DELETE /v1/kb/documents/\{id\}} answers. */
+	record DeletedChunks(int deleted) {
 	}
 
 	/**
@@ -235,6 +326,16 @@ public class AiClient implements AutoCloseable {
 	 */
 	private AiUnavailableException answeredWithAFailure(String path, RestClientResponseException ex) {
 		int status = ex.getStatusCode().value();
+		if (status == 422 || status == 413) {
+			// The AI service looked at what it was sent and said what is wrong with it: a PDF with no
+			// text in it, a file too big, a format it does not read. That is not a failure of the
+			// service, and the difference is worth carrying: it is what an admin is told about their
+			// own document. The sentence is not taken from the body - a message built from another
+			// service's text is a message nobody here controls - only the short code.
+			String code = serviceCodeOf(ex);
+			log.info("The AI service refused a document sent to {} ({} {})", path, status, code);
+			return new AiUnavailableException(AiUnavailableException.REJECTED, code, ex);
+		}
 		if (status == 401 || status == 403) {
 			// The failure with a single likely cause, so the log says what to go and check first.
 			// It suggests rather than asserts: the AI service answers 401 when the secret is wrong,
@@ -262,6 +363,47 @@ public class AiClient implements AutoCloseable {
 			throw new AiDisabledException(path);
 		}
 		return this.restClient;
+	}
+
+	/**
+	 * The {@code code} out of the AI service's error body, or null.
+	 *
+	 * <p>Read from the raw text rather than through a converter: this runs while an exception is
+	 * already being handled, and a body that is not the expected JSON - a proxy's HTML error page,
+	 * say - must come out as "no code" rather than as a second failure on top of the first.
+	 */
+	private String serviceCodeOf(RestClientResponseException ex) {
+		try {
+			JsonNode code = this.jsonMapper.readTree(ex.getResponseBodyAsString()).get("code");
+			return code != null && code.isString() ? code.asString() : null;
+		}
+		catch (RuntimeException parseFailure) {
+			log.debug("The AI service's error body carried no readable code", parseFailure);
+			return null;
+		}
+	}
+
+	private RestClient ingest(String path) {
+		if (this.ingestClient == null) {
+			throw new AiDisabledException(path);
+		}
+		return this.ingestClient;
+	}
+
+	/**
+	 * One document as the three parts the AI service's form takes.
+	 *
+	 * <p>{@link MultipartBodyBuilder} rather than a plain map, because each part needs a header of
+	 * its own: the file part carries the filename and the content type, which is how the AI service
+	 * knows whether to read it with pypdf or as text.
+	 */
+	private static MultiValueMap<String, HttpEntity<?>> multipartOf(KbIngestRequest request) {
+		MultipartBodyBuilder parts = new MultipartBodyBuilder();
+		parts.part("documentId", String.valueOf(request.documentId()));
+		parts.part("title", request.title());
+		parts.part("file", new ByteArrayResource(request.content()), MediaType.parseMediaType(request.contentType()))
+			.filename(request.filename());
+		return parts.build();
 	}
 
 	/**
@@ -306,10 +448,16 @@ public class AiClient implements AutoCloseable {
 	 *
 	 * <p>The message converter is the application's own {@code JsonMapper}, so an answer from the
 	 * AI service is read under exactly the rules the backend's own API is read under, rather than
-	 * under a second set of Jackson defaults nobody configured. It is the only converter, replacing
-	 * the defaults: this client speaks JSON to one service and an answer in anything else is an
-	 * answer it should refuse rather than half-understand. Sending a file to the knowledge-base
-	 * ingest, which is multipart, will mean adding a converter here on purpose.
+	 * under a second set of Jackson defaults nobody configured. The two here replace the defaults
+	 * rather than adding to them: this client speaks JSON and, on one path, multipart, and an answer
+	 * in anything else is an answer it should refuse rather than half-understand.
+	 *
+	 * <p>The second one is the file upload the comment here used to predict.
+	 * {@link FormHttpMessageConverter} only ever claims form and multipart content types, so it
+	 * cannot read or write anything the JSON converter was handling: every other path behaves exactly
+	 * as it did, which {@code AiClientTest} checks in the same class as the upload. It writes the
+	 * parts with its own small set of converters - a string and a byte resource are all this client
+	 * ever sends - and needs no Jackson of its own, because no part of this form is JSON.
 	 */
 	private static RestClient buildRestClient(AiProperties properties, JsonMapper jsonMapper,
 			ClientHttpRequestFactory requestFactory) {
@@ -317,7 +465,7 @@ public class AiClient implements AutoCloseable {
 		return RestClient.builder()
 			.baseUrl(properties.serviceUrl())
 			.requestFactory(requestFactory)
-			.messageConverters(List.of(new JacksonJsonHttpMessageConverter(jsonMapper)))
+			.messageConverters(List.of(new JacksonJsonHttpMessageConverter(jsonMapper), new FormHttpMessageConverter()))
 			.requestInitializer(request -> {
 				request.getHeaders().set(TOKEN_HEADER, token);
 				String correlationId = CorrelationId.current();

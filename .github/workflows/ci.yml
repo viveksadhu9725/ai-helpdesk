@@ -60,6 +60,12 @@ jobs:
               # start with Testcontainers is taken from that file rather than written down
               # a second time, so a version bumped there has to run them.
               - 'docker-compose.yml'
+              # And they read the backend's migrations: test_llm_call_log.py applies
+              # V1__baseline.sql and V16__create_llm_calls.sql to a real database and then
+              # writes through the service's own call log, because the shape of ai.llm_calls is
+              # a promise made in SQL and kept in Python. A migration changed without running
+              # these is a table the service can no longer write to.
+              - 'backend/src/main/resources/db/migration/**'
             # frontend (H-032):
             #   - 'frontend/**'
             #   - '.github/workflows/**'

@@ -446,7 +446,7 @@ In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the j
 
 ## Run the AI service
 
-The AI service is a FastAPI application in `ai-service/`. Today it answers two questions: whether it and its database are working, and whether the caller holds the secret it shares with the backend. The AI features themselves come in the next steps. It needs the database, so start the infrastructure first.
+The AI service is a FastAPI application in `ai-service/`. Today it answers three questions: whether it and its database are working, which language model it is configured with, and whether the caller holds the secret it shares with the backend. The features that use the model - classification, retrieval, the assistant - come in the next steps. It needs the database, so start the infrastructure first.
 
 ```powershell
 docker compose up -d --wait
@@ -461,13 +461,14 @@ uv run fastapi dev src/app/main.py --port 8000
 
 | URL | What it shows |
 |---|---|
-| http://localhost:8000/health | `{"status":"up","db":true}` when the service and its database are fine, and `503` with `"status":"down"` when the database does not answer |
+| http://localhost:8000/health | `{"status":"up","provider":"fake","db":true}` when the service and its database are fine, and `503` with `"status":"down"` when the database does not answer. `provider` is the model it is configured with, not a check that the model answers |
+| http://localhost:8000/v1/meta | the provider, its two models, the width of an embedding and the version of each feature's prompt. Needs the shared secret |
 | http://localhost:8000/docs | Swagger UI: browse the routes and try them in the browser |
 | http://localhost:8000/openapi.json | the OpenAPI description as JSON |
 
 ### Its settings
 
-The service reads `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL`, plus an optional `LOG_LEVEL`. It looks at real environment variables first and then at `ai-service/.env` and the repository's own `.env`, so a `.env` copied from `.env.example` is picked up with no extra step. Variables meant for the backend are ignored rather than refused, because that file configures both.
+The service reads `DATABASE_URL`, `INTERNAL_TOKEN` and `BACKEND_URL`, plus an optional `LOG_LEVEL` and `LLM_PROVIDER` (see [Choosing a language model](#choosing-a-language-model)). It looks at real environment variables first and then at `ai-service/.env` and the repository's own `.env`, so a `.env` copied from `.env.example` is picked up with no extra step. Variables meant for the backend are ignored rather than refused, because that file configures both.
 
 One value in that file is deliberately empty: `AI_INTERNAL_TOKEN` and the `INTERNAL_TOKEN` beside it. A shared secret printed in the repository would let anybody who can reach the service call it, so generate one and put the same value on both lines - `.env.example` has the command for PowerShell and for bash.
 
@@ -500,6 +501,84 @@ That answers `{"status":"ok"}`. Without the header, or with the wrong value, eve
 
 The log says which of the two it was, because that is what you need when the two services disagree about the token.
 
+### Choosing a language model
+
+`LLM_PROVIDER` picks one of three. Anything else and the service stops at startup, naming the variable and the three valid values - the same rule as every other setting.
+
+| `LLM_PROVIDER` | What it talks to | What it needs |
+|---|---|---|
+| `fake` (default) | nothing. Answers come from a script in `app/llm/fake.py` | nothing |
+| `gemini` | Google's hosted models | `GEMINI_API_KEY`, `GEMINI_CHAT_MODEL`, `GEMINI_EMBED_MODEL` |
+| `ollama` | a model running on your own machine | `OLLAMA_BASE_URL`, `OLLAMA_CHAT_MODEL`, `OLLAMA_EMBED_MODEL` |
+
+Only the chosen provider's settings are read, so empty `OLLAMA_*` lines are not a problem while Gemini is in use. A provider chosen without them stops the start as well:
+
+```text
+The AI service cannot start.
+3 required settings are missing.
+    GEMINI_API_KEY: a key from Google AI Studio; required when LLM_PROVIDER=gemini
+    GEMINI_CHAT_MODEL: the Gemini model that writes, for example gemini-3.5-flash-lite; check which models are free before choosing one
+    GEMINI_EMBED_MODEL: the Gemini model that turns text into numbers, for example gemini-embedding-2
+```
+
+`GET /v1/meta` and `/health` both report which provider is running, so a service that quietly came up on `fake` is visible rather than looking perfectly healthy while answering everything from a script.
+
+**With Gemini.** Get a key from [Google AI Studio](https://aistudio.google.com/apikey), put it in `.env` as `GEMINI_API_KEY`, and set `LLM_PROVIDER=gemini`. The two model names are in `.env.example`; they are not defaults in the code, because which models exist and which are free changes every few months. The [pricing page](https://aistudio.google.com/docs/pricing) has a "Free Tier" column per model - check it before choosing one.
+
+**With Ollama.** Install [Ollama](https://ollama.com), pull both models, and set `LLM_PROVIDER=ollama`:
+
+```powershell
+ollama pull llama3.2:3b
+ollama pull nomic-embed-text
+ollama list
+```
+
+Nothing leaves the machine and there is no quota, which makes it the better choice while working on a prompt. It is slower and the answers are weaker, so the deployment uses Gemini. Running the AI service as a container (the `full` profile) needs `OLLAMA_BASE_URL=http://host.docker.internal:11434`, because inside the container `localhost` is the container; compose uses that as its default.
+
+### Checking a real model by hand
+
+Everything in `tests/` runs against the `fake` provider, so a green test run says nothing about whether your key works, whether the model name is right, or whether you have quota left. `scripts/smoke_llm.py` is the other half: four real calls - a sentence, JSON that fits a schema, a tool call and an embedding - with what came back printed.
+
+```powershell
+cd ai-service
+uv run python scripts/smoke_llm.py                    # whatever LLM_PROVIDER says
+uv run python scripts/smoke_llm.py --provider gemini  # just for this run
+uv run python scripts/smoke_llm.py --provider ollama
+```
+
+It spends real quota, which is why it is a script you run on purpose: pytest never collects it (it is outside `tests/`) and CI never runs it. Without a key it names the variable to set and stops, and it refuses to run against `fake`, which would print four answers and check nothing.
+
+What a good run looks like:
+
+```text
+Provider  gemini
+Models    gemini-3.5-flash-lite (chat), gemini-embedding-2 (embedding)
+
+=== JSON that fits a schema
+answer  {"category": "Billing / Fees", "priority": "MEDIUM"}
+parsed  {'category': 'Billing / Fees', 'priority': 'MEDIUM'}
+
+=== A tool call
+wants   get_ticket({'number': 'HD-7'})
+
+=== Embeddings
+vectors 2, each 768 long (expected 768)
+```
+
+A local model often fails the tool-call check while passing the rest. That is the model, not the service, and the script carries on through all four so you can see which parts work.
+
+### What is recorded about every call
+
+Every call to a model goes through one wrapper that times it and writes a row to `ai.llm_calls`: the feature, the provider, the model that answered, the prompt version, how long it took, the tokens, whether it worked and - when it did not - which kind of failure it was (`timeout`, `refused` or `transport`). A failed call is recorded too; those are the rows worth having.
+
+```powershell
+docker compose exec postgres psql -U helpdesk -d helpdesk -c "select created_at, feature, provider, model, latency_ms, success, error from ai.llm_calls order by id desc limit 10"
+```
+
+The table is created by the backend's Flyway migration `V16__create_llm_calls.sql`, because the backend owns every migration and the database keeps one history. If writing the row fails, the service logs an error and returns the answer anyway: observability that can take the service down is worse than none.
+
+Generation gives up after 20 seconds and an embedding after 10. Either way the caller gets `503` with `{"code":"AI_UNAVAILABLE"}`, which the backend turns into a 503 of its own, so the browser sees one answer whichever service noticed.
+
 ### Run the tests
 
 ```powershell
@@ -509,7 +588,7 @@ uv run ruff check .
 uv run ruff format --check .
 ```
 
-**Docker Desktop must be running**: some tests start their own throw-away PostgreSQL with Testcontainers, the same `pgvector/pgvector` image as compose. The version is read out of `docker-compose.yml` rather than written down a second time, so the two cannot drift apart. `uv run ruff format .` without `--check` rewrites the files instead of only reporting them.
+**Docker Desktop must be running**: some tests start their own throw-away PostgreSQL with Testcontainers, the same `pgvector/pgvector` image as compose. The version is read out of `docker-compose.yml` rather than written down a second time, so the two cannot drift apart. One of them (`tests/test_llm_call_log.py`) also applies the backend's own migration files to that database, because `ai.llm_calls` is created in SQL and written from Python, and nothing else would notice the two drifting apart. `uv run ruff format .` without `--check` rewrites the files instead of only reporting them.
 
 To run one file, or everything except the tests that need a database:
 
@@ -661,10 +740,10 @@ Every pull request and every push to `main` runs the workflow in `.github/workfl
 | `Detect changes` | always | Looks at which files the PR changed (with `dorny/paths-filter`) and tells the other jobs whether to run |
 | `Backend (Maven verify)` | the PR changes `backend/**`, `docker-compose.yml`, `scripts/**`, `render.yaml`, `.env.example` or `.github/workflows/**`, and on every push to `main` | Temurin 21 with a Maven cache, then `./mvnw -B verify` in `backend/`: compile, unit tests, integration tests and the jar |
 | `Backend (container image)` | the same paths as above | builds `backend/Dockerfile` and checks the image does not run as root |
-| `AI service (ruff and pytest)` | the PR changes `ai-service/**`, `docker-compose.yml` or `.github/workflows/**`, and on every push to `main` | `uv sync --locked`, then `ruff check`, `ruff format --check` and `pytest` in `ai-service/` |
+| `AI service (ruff and pytest)` | the PR changes `ai-service/**`, `docker-compose.yml`, `backend/src/main/resources/db/migration/**` or `.github/workflows/**`, and on every push to `main` | `uv sync --locked`, then `ruff check`, `ruff format --check` and `pytest` in `ai-service/` |
 | `ci-ok` | always, after the other jobs | Passes when every job the filter asked for succeeded. A job may only be missing because the filter said this PR does not touch it |
 
-Each job's paths include more than its own folder, because its tests read more than its own folder: the backend's read `scripts/reset-demo-data.sql`, `render.yaml` and `.env.example`, and the AI service's read the database image out of `docker-compose.yml`. A path missing from a filter is how a pull request merges with a green check and nothing run.
+Each job's paths include more than its own folder, because its tests read more than its own folder: the backend's read `scripts/reset-demo-data.sql`, `render.yaml` and `.env.example`, and the AI service's read the database image out of `docker-compose.yml` and the `ai.llm_calls` migration out of `backend/`. A path missing from a filter is how a pull request merges with a green check and nothing run.
 
 The integration tests need no extra setup on GitHub. Ubuntu runners come with Docker, so Testcontainers starts the same `pgvector/pgvector:0.8.7-pg17` container it uses locally.
 

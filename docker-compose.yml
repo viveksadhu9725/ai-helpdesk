@@ -120,6 +120,24 @@ services:
       # empty or missing, and the service stops at startup and says which one it needs.
       INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
 
+      # Which language model the container talks to. The default answers from a script, so the
+      # stack comes up with no key at all; /health and /v1/meta both name the provider, so a
+      # container that came up this way cannot be mistaken for one talking to a real model.
+      LLM_PROVIDER: ${LLM_PROVIDER:-fake}
+
+      # Only the chosen provider's settings are read. They have no defaults here for the same
+      # reason they have none in the code: a model name belongs in the environment, and a key
+      # belongs nowhere near a committed file.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_CHAT_MODEL: ${GEMINI_CHAT_MODEL:-}
+      GEMINI_EMBED_MODEL: ${GEMINI_EMBED_MODEL:-}
+
+      # Inside the compose network "localhost" is the container itself, so an Ollama running on
+      # the host is reached through Docker's own name for it.
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-}
+      OLLAMA_EMBED_MODEL: ${OLLAMA_EMBED_MODEL:-}
+
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
     ports:
       - "8000:8000"

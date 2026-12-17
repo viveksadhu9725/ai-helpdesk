@@ -1764,3 +1764,157 @@ Template:
     container and the deployment never meet it.
   - `pytest -W error` is on, which is what made the deprecated fixture visible instead of a warning
     nobody reads.
+
+## D92: One protocol, three providers, and the tests run against the one that reaches nothing (2026-12-17, task H-023)
+
+- Context: the AI features need a language model. Gemini's free tier is what the deployment can
+  afford, a model on my own machine is what I want while writing a prompt, and the tests must need
+  neither.
+- Decision: `app/llm/base.py` defines `LLMProvider` as a `typing.Protocol` with three methods -
+  `generate`, `generate_with_tools`, `embed` - and everything above it is written against that.
+  `GeminiProvider` uses the official `google-genai` SDK, `OllamaProvider` Ollama's own HTTP API,
+  and `FakeProvider` answers from a script. `LLM_PROVIDER` chooses one.
+- Why a protocol and not a base class: a class is a provider because it has the methods, not
+  because of what it inherits. So the fake provider imports no SDK, and a test run has no way to
+  reach the network even by accident.
+- What the fake provider is for, beyond "a stand-in": it records what it was asked. The half worth
+  testing about a feature that calls a model is the prompt it built and the tools it offered, and
+  that is an assertion on `provider.calls[0]`, not on a model's mood. It can also be told to fail
+  or to be slow, which is how the unhappy paths are covered without waiting 20 s for a real one.
+- Trade-offs:
+  - Three implementations of everything, and a feature's behaviour against a real model is still
+    unproven by the test suite. `scripts/smoke_llm.py` is the answer to that and is run by hand.
+  - The protocol is the smallest thing all three can do. A provider-specific feature - Gemini's
+    context caching, say - has nowhere to live without widening it for everybody.
+
+## D93: An embedding is 768 numbers of unit length, and a short one is refused rather than padded (2026-12-17, task H-023)
+
+- Context: the `vector` columns in `ai.kb_chunks` and `ai.ticket_embeddings` are 768 wide. Gemini's
+  embedding models answer with 3072 numbers by default; `nomic-embed-text` on Ollama answers with
+  768; the fake provider can produce whatever it likes.
+- Decision: one function, `fit_to_dimensions`, that every provider's answer goes through.
+  Longer is truncated to the first 768 values; **shorter raises an `LLMError`**; the result is
+  always normalised to unit length. 768 is a constant in the code, not a setting.
+- Why truncation is safe here, checked rather than assumed: Google's embeddings documentation says
+  both current models output 3072 by default and that it "can be truncated to a smaller size
+  without losing quality", recommending 768, 1536 or 3072. The request asks for 768 as well, so the
+  truncation is belt and braces rather than the main mechanism.
+- Why a short vector is refused: padding produces a vector of the right length that means something
+  else. The database would accept it and every similarity search afterwards would be quietly wrong,
+  which is much worse than a failed call - a failed call is recorded in `ai.llm_calls` and shows up.
+- Why unit length, always: pgvector's cosine distance works on any scale, but storing unit vectors
+  keeps the comparison cheap and means two embeddings from two providers are on the same scale. It
+  also matters that `gemini-embedding-001` does **not** renormalise after truncation while
+  `gemini-embedding-2` does - doing it here means the service does not depend on which was used.
+- Why not `EMBEDDING_DIM` as an environment variable, which PLAN section 16 listed: a database
+  holding 768-wide vectors cannot be told to accept another width by a variable. It would be a
+  setting with exactly one correct value, which is a trap rather than a setting. It is reported by
+  `GET /v1/meta` instead, so a caller can check rather than configure.
+- Trade-off: a provider whose model genuinely produces 1024 numbers that are not Matryoshka-ordered
+  would be silently truncated into something weaker. Nothing in `.env.example` is such a model, and
+  the alternative - refusing - would mean a provider that cannot be used at all.
+
+## D94: Recording a call is the provider a feature is given, not something a feature remembers (2026-12-17, task H-023)
+
+- Context: `ai.llm_calls` has one row per call. A record that depends on every caller remembering
+  to write it is not a record.
+- Decision: `RecordedProvider` is itself an `LLMProvider`. It is constructed with the feature name,
+  times the call, writes exactly one row either way, and applies the deadline. A feature is handed
+  one of these and holds nothing else, so a call it does not record is a call it cannot make, and
+  it cannot record a call as a different feature.
+- Where the deadline lives, and why here: 20 s for a generation and 10 s for an embedding
+  (PLAN section 10), applied with `asyncio.timeout` in this one place rather than in three
+  providers. All three therefore give up at the same moment, and the row that records a timeout is
+  written by the code that caused it. Each provider *also* passes its own timeout to its client,
+  because that is what actually closes the socket - without it the work carries on unread.
+- `CancelledError` is deliberately **not** caught. `asyncio.timeout` raises `TimeoutError`; a client
+  that hung up raises `CancelledError`. Catching the second would put a timeout in the table for
+  every abandoned request, and the table's whole value is that a timeout in it means the model was
+  slow.
+- Recording may never break the call: every exception from the write is caught, logged at ERROR
+  with the kind and the message, and the answer returned anyway. Observability that can take the
+  service down is worse than no observability. There is a test with a call log that always fails,
+  asserting both that the answer still comes back and that the log complains - swallowed silently
+  it would be the same as not recording at all.
+- An embedding is recorded under the feature `embed` whatever asked for it, because an embedding
+  costs and fails separately from the feature that wanted it: a slow reply because its retrieval
+  was slow is a different problem from a slow reply because the model was.
+- Trade-offs:
+  - A row is written on the request's own path, so every call pays one small insert. Measured
+    against a 20-second deadline that is nothing, and a background queue would be a queue to lose
+    rows in.
+  - The feature name is fixed when the provider is handed over, so a feature that legitimately
+    makes two kinds of call needs two wrapped providers. That is the price of making the mistake
+    unavailable rather than merely discouraged.
+
+## D95: The two real providers are tested through a mock transport, not a mocked SDK (2026-12-17, task H-023)
+
+- Context: the providers must be tested without a network. The usual answer is to mock the SDK,
+  which tests that my code calls a mock the way I wrote the mock.
+- Decision: both providers take an optional HTTP transport. The Gemini tests pass
+  `httpx2.MockTransport` through `HttpOptions(httpx_async_client=...)`, so Google's own code builds
+  and serialises the request and parses the answer; the Ollama tests do the same with its client.
+  The tests then assert on the JSON body that would have gone over the wire.
+- Why it is worth the extra work: an SDK release that changes the shape of the request fails these
+  tests instead of failing in production. Three things it caught before a line of provider code was
+  written, none of which a mocked SDK would have shown:
+  - `embed_content` handed a list of plain strings sends them as **one** document with several
+    parts and returns **one** embedding. Each text now goes in a `Content` of its own, with a test
+    that counts the requests.
+  - reading `.text` off an answer that also holds a function call emits a warning, and this project
+    runs pytest with `filterwarnings = ["error"]`, so that warning is a test failure. The provider
+    reads `candidates[0].content.parts` directly, which is what the warning asks for anyway.
+  - the SDK retries a failed call three times with a growing delay. This service has 20 seconds in
+    total and the backend waits 25, so retries are time spent on an answer nobody is listening for.
+    `HttpRetryOptions(attempts=1)`, with a test that counts the attempts.
+- Trade-off: the tests know the provider's wire format, which is a lower level than "it returns the
+  text". That is the point - the wire format is the contract with the provider, and it is the thing
+  that breaks silently.
+
+## D96: `ai.llm_calls` makes a failure explain itself (2026-12-17, task H-023)
+
+- Context: migration `V16`, in the backend, because the backend owns every migration and the
+  database keeps a single history (D-architecture). The AI service is the only thing that writes it.
+- Decision: besides the columns PLAN section 6 lists, the table has CHECK constraints -
+  `feature` and `provider` against exactly the names the service uses, non-negative latency and
+  tokens, a non-blank model, and `success <> (error IS NOT NULL)`: a failure must carry a reason and
+  a success must not. One index, `(created_at DESC, id DESC)`, because every question this table
+  answers starts with a stretch of time.
+- Why that last constraint: a row saying only that something went wrong explains nothing, and
+  explaining is the whole point of the table. The service always has a reason, because it is the
+  thing that caught the error. The mirror case - a successful call carrying an error - means the
+  writer is confused, and silently storing it would make every count of failures wrong.
+- How the promise across two languages is kept: `tests/test_llm_call_log.py` applies
+  `V1__baseline.sql` and `V16__create_llm_calls.sql` to a real database with Testcontainers and then
+  writes through the service's own call log, including every feature and provider name. A name added
+  in Python without the migration to match fails there. The AI service's CI path filter now lists
+  the migration folder for the same reason.
+- No foreign key to a ticket, on purpose: a call belongs to a feature, not to a row, and the record
+  of what the service did should outlive the ticket it was about.
+- Trade-off: the CHECK constraints mean a new feature or provider needs a migration as well as
+  code. For a list that changes once a milestone, having the database refuse a name nothing can read
+  is worth more than the convenience.
+
+## D97: `/health` names the provider without checking it, and `/v1/meta` reads the prompt versions off the files (2026-12-17, task H-023)
+
+- Context: PLAN section 10 gives `/health` a `provider` field and `/v1/meta` the provider, the
+  models and the prompt versions. H-022 deliberately shipped `/health` without the field rather than
+  one that always said the same thing.
+- Decision: `/health` reports `provider` as a **name**, not as a check. `/v1/meta` reports the
+  provider, both models, `embeddingDimensions`, and `promptVersions` read off `app/prompts/` with a
+  regular expression - newest version per feature, sorted as numbers so v10 is newer than v9.
+- Why naming and not checking: asking the provider whether it is alive would spend a call, and
+  quota, on every health check several times a minute, for an answer already stale when a real
+  request arrives - and would turn the container unhealthy whenever Google was busy. The question
+  the field actually answers is the useful one: *which provider is this running with?* A deployment
+  that quietly came up on the scripted provider would otherwise look perfectly healthy while
+  answering every AI feature from a script.
+- Why the prompt versions are read off the folder: a feature that adds `classify_v2.md` is reported
+  without anybody remembering to change a list. There are no feature prompts yet, and `/v1/meta`
+  answers `{}` rather than inventing a version - something would believe it. H-040 needs this field
+  for EvalKit, so it is worth it being derived rather than maintained.
+- Why a prompt change is a new file and never an edit: the version is recorded against every row in
+  `ai.llm_calls`, so an edited `classify_v1.md` would make every row naming it a little bit false.
+- Trade-off: `/v1/meta` needs the shared secret, like every route under `/v1`, so it cannot be read
+  from a browser without one. It names models and prompt versions, which is more than a stranger
+  needs to know about a deployment.

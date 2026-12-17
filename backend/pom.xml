@@ -26,6 +26,15 @@
 		<!-- Versions not managed by Spring Boot. springdoc 3.3.x is the line built for Boot 4.2. -->
 		<springdoc.version>3.3.0</springdoc.version>
 		<jacoco.version>0.8.16</jacoco.version>
+		<!--
+			The stub AI service the AiClient tests run against. The "standalone" artifact is the
+			one with every dependency of its own relocated under wiremock/ and none declared, which
+			is what this project needs: the plain artifact would put Jackson 2 beside Boot 4's
+			Jackson 3 on the test classpath, and its Jetty client would be detected as an HTTP
+			client by Spring and make the tests use a different one from production. 4.x is still
+			beta, so 3.13.3 is the newest stable.
+		-->
+		<wiremock.version>3.13.3</wiremock.version>
 	</properties>
 
 	<dependencies>
@@ -125,6 +134,12 @@
 		<dependency>
 			<groupId>org.testcontainers</groupId>
 			<artifactId>testcontainers-postgresql</artifactId>
+			<scope>test</scope>
+		</dependency>
+		<dependency>
+			<groupId>org.wiremock</groupId>
+			<artifactId>wiremock-standalone</artifactId>
+			<version>${wiremock.version}</version>
 			<scope>test</scope>
 		</dependency>
 	</dependencies>

@@ -19,6 +19,15 @@ public abstract class ApiException extends RuntimeException {
 		this.code = code;
 	}
 
+	/**
+	 * @param cause the failure underneath, for whoever catches this. It never reaches the client:
+	 * {@link GlobalExceptionHandler} builds the response body from the message and the code alone
+	 */
+	protected ApiException(ErrorCode code, String message, Throwable cause) {
+		super(message, cause);
+		this.code = code;
+	}
+
 	public ErrorCode getCode() {
 		return code;
 	}

@@ -1,0 +1,293 @@
+package io.github.viveksadhu9725.helpdesk.ai;
+
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.http.MediaType;
+import org.springframework.http.client.ClientHttpRequestFactory;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.web.client.RestClientResponseException;
+
+import io.github.viveksadhu9725.helpdesk.ai.dto.AiMeta;
+import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
+
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The one way the backend talks to the AI service.
+ *
+ * <p>Three things are true of every call made through here, which is the reason it exists at all
+ * rather than each feature holding its own client:
+ *
+ * <ul>
+ * <li>It carries the shared secret in {@code X-Internal-Token} and the correlation id of the
+ * request that caused it, so the AI service's log lines for this work can be found with the same
+ * one word as the backend's.</li>
+ * <li>It gives up after {@link #READ_TIMEOUT}, so no request can hold a thread for ever.</li>
+ * <li>Every way it can fail comes out as one {@link AiUnavailableException}, which the one
+ * {@code @RestControllerAdvice} turns into {@code 503 AI_UNAVAILABLE}. Nothing a library said
+ * reaches the caller.</li>
+ * </ul>
+ *
+ * <p>Nothing sent to the AI service is logged. A request body is a ticket - somebody's name, their
+ * problem, sometimes an invoice number - and a client that logged what it posted would copy all of
+ * it into the log of a service that has no business keeping it. What is logged is the path, the
+ * kind of failure and the correlation id. The token is never logged anywhere, in any form.
+ */
+@Component
+public class AiClient implements AutoCloseable {
+
+	/** The header the AI service checks on every route under {@code /v1}. */
+	public static final String TOKEN_HEADER = "X-Internal-Token";
+
+	/**
+	 * How long the backend waits for an answer, and deliberately longer than the AI service's own
+	 * deadlines: it gives up on a generation after 20 seconds and on an embedding after 10.
+	 *
+	 * <p>The order matters. The service that is actually doing the work is the one that knows what
+	 * went wrong, and when it gives up it answers {@code 503} with a code, writes a row to
+	 * {@code ai.llm_calls} saying which model timed out, and leaves nothing half-done. If the
+	 * backend gave up first, all of that would be lost: the backend would see a dead socket and
+	 * guess, and the AI service would carry on talking to the model for an answer nobody is waiting
+	 * for. Five seconds of headroom is enough for the service to notice, record and answer.
+	 *
+	 * <p>So this number is not a setting. A deployment that could lower it to 15 seconds would be
+	 * able to break that ordering by accident, and the symptom - occasional timeouts that no row in
+	 * {@code ai.llm_calls} explains - is a miserable thing to debug.
+	 */
+	static final Duration READ_TIMEOUT = Duration.ofSeconds(25);
+
+	/**
+	 * How long to wait for the connection itself. Short on purpose, because it is a different
+	 * question: an address nothing is listening on is a mistake in the configuration or a service
+	 * that is down, and neither gets better by waiting 25 seconds for it.
+	 */
+	static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
+
+	private static final Logger log = LoggerFactory.getLogger(AiClient.class);
+
+	private final AiProperties properties;
+
+	/** Null when the AI is switched off, which is what makes "no call is attempted" a fact. */
+	private final RestClient restClient;
+
+	/** Kept so the selector thread behind it can be closed with the application. */
+	private final HttpClient httpClient;
+
+	public AiClient(AiProperties properties, JsonMapper jsonMapper) {
+		this(properties, jsonMapper, CONNECT_TIMEOUT, READ_TIMEOUT);
+	}
+
+	/**
+	 * The same client with the two waits shortened, for the tests that prove what it does when the
+	 * clock runs out. A test that waited the real 25 seconds to see a timeout is a test nobody runs;
+	 * that the real numbers are the right ones is asked separately, of the constants themselves.
+	 */
+	AiClient(AiProperties properties, JsonMapper jsonMapper, Duration connectTimeout, Duration readTimeout) {
+		this.properties = properties;
+		if (properties.enabled()) {
+			this.httpClient = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+			this.restClient = buildRestClient(properties, jsonMapper, requestFactory(this.httpClient, readTimeout));
+			log.info("The AI service is switched on at {}", properties.serviceUrl());
+		}
+		else {
+			this.httpClient = null;
+			this.restClient = null;
+			log.info("The AI service is switched off (AI_ENABLED), so no AI feature will call it");
+		}
+	}
+
+	/**
+	 * Whether the AI service may be called at all. A feature asks this first and does its non-AI
+	 * work when the answer is false; calling anyway throws {@link AiDisabledException}.
+	 */
+	public boolean isEnabled() {
+		return this.properties.enabled();
+	}
+
+	/**
+	 * What the AI service is running with: its provider, its models and its prompt versions.
+	 *
+	 * @throws AiUnavailableException if the service does not answer, refuses, fails, or answers
+	 * with something that cannot be read
+	 * @throws AiDisabledException if the AI is switched off
+	 */
+	public AiMeta meta() {
+		return get("/v1/meta", AiMeta.class);
+	}
+
+	/**
+	 * One GET, with every failure turned into {@link AiUnavailableException}.
+	 *
+	 * <p>Package-private rather than public: the features that come next add a method of their own
+	 * beside {@link #meta()} and go through here, so the rules above stay in one place and a new
+	 * feature cannot forget one of them.
+	 */
+	<T> T get(String path, Class<T> type) {
+		return exchange(path, () -> client(path).get().uri(path).retrieve().body(type));
+	}
+
+	/** One POST of a JSON body. The body itself is never logged; see the class comment. */
+	<T> T post(String path, Object body, Class<T> type) {
+		return exchange(path,
+				() -> client(path).post().uri(path).contentType(MediaType.APPLICATION_JSON).body(body).retrieve().body(type));
+	}
+
+	/**
+	 * Runs one call and translates whatever comes out of it.
+	 *
+	 * <p>The order of the catch blocks is the order of the class hierarchy: both
+	 * {@link RestClientResponseException} (the service answered, with a status the backend does not
+	 * accept) and {@link ResourceAccessException} (nothing to read) are kinds of
+	 * {@link RestClientException}, which is the last resort and is where a body that does not parse
+	 * arrives.
+	 */
+	private <T> T exchange(String path, Call<T> call) {
+		try {
+			T body = call.run();
+			if (body == null) {
+				// A 200 with no body at all. Nothing further up can do anything sensible with null,
+				// and a feature that stored it would store "the model said nothing" as an answer.
+				log.warn("The AI service answered {} with an empty body", path);
+				throw new AiUnavailableException(AiUnavailableException.UNREADABLE);
+			}
+			return body;
+		}
+		catch (RestClientResponseException ex) {
+			throw answeredWithAFailure(path, ex);
+		}
+		catch (ResourceAccessException ex) {
+			// The JDK's client reports both a connection that was never made and an answer that
+			// never finished as an I/O failure; only the cause tells them apart, and the difference
+			// is worth keeping because one is "it is down" and the other "it is slow".
+			boolean timedOut = isReadTimeout(ex);
+			log.warn("The AI service at {} {} ({})", path, timedOut ? "did not answer in time" : "could not be reached",
+					ex.getMostSpecificCause().toString());
+			log.debug("Where the call to the AI service failed", ex);
+			throw new AiUnavailableException(
+					timedOut ? AiUnavailableException.TOO_SLOW : AiUnavailableException.UNREACHABLE, ex);
+		}
+		catch (RestClientException ex) {
+			// The answer arrived and could not be turned into the expected type: not JSON at all,
+			// JSON of another shape, or a content type no converter here handles.
+			log.warn("The AI service answered {} with something this backend could not read: {}", path,
+					ex.getMostSpecificCause().toString());
+			log.debug("Where the answer from the AI service could not be read", ex);
+			throw new AiUnavailableException(AiUnavailableException.UNREADABLE, ex);
+		}
+	}
+
+	/**
+	 * A status the backend does not accept. The body is not logged whole - the AI service's error
+	 * bodies are short, but an answer meant for a person is not something to paste into a log line.
+	 */
+	private AiUnavailableException answeredWithAFailure(String path, RestClientResponseException ex) {
+		int status = ex.getStatusCode().value();
+		if (status == 401 || status == 403) {
+			// The one failure with a single, fixable cause, so the log says what to go and check.
+			// Neither value is printed: it is the comparison that failed, and printing either half
+			// of it would put a secret in the log.
+			log.error("The AI service refused this backend's internal token ({} at {}). "
+					+ "AI_INTERNAL_TOKEN here and INTERNAL_TOKEN on the AI service must hold the same value.", status,
+					path);
+			return new AiUnavailableException(AiUnavailableException.REJECTED, ex);
+		}
+		if (ex.getStatusCode().is5xxServerError()) {
+			log.warn("The AI service failed on {} with status {}", path, status);
+			log.debug("The failure the AI service reported", ex);
+			return new AiUnavailableException(AiUnavailableException.FAILED, ex);
+		}
+		log.warn("The AI service rejected {} with status {}", path, status);
+		log.debug("The rejection the AI service reported", ex);
+		return new AiUnavailableException(AiUnavailableException.REJECTED, ex);
+	}
+
+	private RestClient client(String path) {
+		if (this.restClient == null) {
+			throw new AiDisabledException(path);
+		}
+		return this.restClient;
+	}
+
+	/**
+	 * Whether an I/O failure was an answer that never finished, rather than a connection that was
+	 * never made. The two deserve different words: one is a service that is working too slowly, the
+	 * other is a service that is not there, and only the second is worth looking at the address for.
+	 *
+	 * <p>A connect timeout counts as the second even though its name says timeout - nothing accepted
+	 * the connection, which is what a firewall swallowing the packets looks like. The class name is
+	 * matched rather than the type, so swapping the HTTP client underneath cannot silently stop a
+	 * timeout being recognised as one.
+	 */
+	private static boolean isReadTimeout(ResourceAccessException ex) {
+		for (Throwable cause = ex; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+			String name = cause.getClass().getSimpleName();
+			if (name.contains("ConnectTimeout")) {
+				return false;
+			}
+			if (name.contains("Timeout")) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static ClientHttpRequestFactory requestFactory(HttpClient httpClient, Duration readTimeout) {
+		JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
+		factory.setReadTimeout(readTimeout);
+		return factory;
+	}
+
+	/**
+	 * The secret and the correlation id are added by a request initializer rather than by each
+	 * method, so a call that forgets them is a call that cannot be written. The correlation id has
+	 * to be read here, when the request is made, and not when this client is built: it is different
+	 * for every request, and it is read from the MDC of the thread making the call. Background work
+	 * carries it across through {@code MdcTaskDecorator}.
+	 *
+	 * <p>The message converter is the application's own {@code JsonMapper}, so an answer from the
+	 * AI service is read under exactly the rules the backend's own API is read under, rather than
+	 * under a second set of Jackson defaults nobody configured.
+	 */
+	private static RestClient buildRestClient(AiProperties properties, JsonMapper jsonMapper,
+			ClientHttpRequestFactory requestFactory) {
+		String token = properties.internalToken();
+		return RestClient.builder()
+			.baseUrl(properties.serviceUrl())
+			.requestFactory(requestFactory)
+			.messageConverters(List.of(new JacksonJsonHttpMessageConverter(jsonMapper)))
+			.requestInitializer(request -> {
+				request.getHeaders().set(TOKEN_HEADER, token);
+				String correlationId = CorrelationId.current();
+				if (correlationId != null) {
+					request.getHeaders().set(CorrelationId.HEADER, correlationId);
+				}
+			})
+			.build();
+	}
+
+	/** Closes the HTTP client with the application context, so its selector thread goes with it. */
+	@Override
+	public void close() {
+		if (this.httpClient != null) {
+			this.httpClient.close();
+		}
+	}
+
+	/** One call, so that {@link #exchange} can wrap any of them without repeating the catch blocks. */
+	@FunctionalInterface
+	private interface Call<T> {
+
+		T run();
+
+	}
+
+}

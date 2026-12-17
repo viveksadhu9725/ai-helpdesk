@@ -6,6 +6,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -69,6 +70,13 @@ class TicketClassificationApiTest {
 		ticketId = insertTicket(Map.of());
 		billing = categoryId("Billing / Fees");
 		technical = categoryId("Technical");
+	}
+
+	@AfterEach
+	void leaveTheSeededCategoriesAsTheyWere() {
+		// One test switches a category off, and the seeded categories are shared by every test in this
+		// context: a category left inactive breaks whichever class happens to run next.
+		jdbc.update("update categories set active = true where id = ?", technical);
 	}
 
 	// --- reading ---
@@ -259,6 +267,45 @@ class TicketClassificationApiTest {
 	@ValueSource(strings = { "", "/accept", "/reject" })
 	void withoutATokenNothingIsAnswered(String path) {
 		assertThat(mvc.get().uri(url() + path)).hasStatus(401);
+	}
+
+	// --- what is not worth asking about ---
+
+	@Test
+	void aTicketThatWasDeletedBeforeTheThreadRanIsNotAskedAbout() {
+		// The background thread holds an id, not a ticket, and between the two anything can happen.
+		assertThat(classification.startClassifying(9_999_999L)).isEmpty();
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "RESOLVED", "CLOSED" })
+	void aTicketThatIsAlreadyFinishedIsNotAskedAbout(String status) {
+		// Somebody answered it within the second it took to get here. A suggested category on a ticket
+		// that is already resolved helps nobody, and auto-apply would be changing a finished ticket.
+		jdbc.update("update tickets set status = ?, resolved_at = now() where id = ?", status, ticketId);
+
+		assertThat(classification.startClassifying(ticketId)).isEmpty();
+		assertThat(column("ai_suggestion_status")).isEqualTo("NONE");
+	}
+
+	@ParameterizedTest
+	@EnumSource(value = AiSuggestionStatus.class, names = "NONE", mode = EnumSource.Mode.EXCLUDE)
+	void aTicketIsOnlyEverClassifiedOnce(AiSuggestionStatus status) {
+		// The second brake against a loop, under the listener's own: whatever else publishes a change
+		// to this ticket, and however often, only a ticket nobody has asked about yet is asked about.
+		jdbc.update("update tickets set ai_suggestion_status = ? where id = ?", status.name(), ticketId);
+
+		assertThat(classification.startClassifying(ticketId)).isEmpty();
+	}
+
+	@Test
+	void aTicketNobodyHasAskedAboutYetIsMarkedAsBeingClassifiedAndItsTextHandedOver() {
+		assertThat(classification.startClassifying(ticketId))
+			.get()
+			.extracting(TicketClassificationService.TicketText::title)
+			.isEqualTo("Wi-Fi is down");
+
+		assertThat(column("ai_suggestion_status")).isEqualTo("PENDING");
 	}
 
 	// --- the version ---

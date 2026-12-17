@@ -60,7 +60,25 @@ class TicketEventApiTest {
 			"POST /api/v1/tickets/{id}/escalate", test -> test.post(test.owner, "/escalate",
 					Map.of("reason", "The exam is tomorrow.")),
 			"POST /api/v1/tickets/{ticketId}/comments", test -> test.post(test.owner, "/comments",
-					Map.of("body", "Hello?")));
+					Map.of("body", "Hello?")),
+			"POST /api/v1/tickets/{ticketId}/ai/classification/accept", test -> {
+				test.suggestSomething();
+				return test.send(HttpMethod.POST, test.agentToken, URL + test.ticketId + "/ai/classification/accept",
+						null);
+			});
+
+	/**
+	 * The one endpoint that changes a ticket and deliberately writes no history: turning a suggestion
+	 * down changes nothing about the ticket, only what the application still has to offer about it.
+	 * Listed here rather than left out, so that {@link #everyEndpointThatChangesTicketsHasAnExample}
+	 * still fails for an endpoint nobody has thought about.
+	 */
+	private static final Map<String, Function<TicketEventApiTest, MvcTestResult>> WRITES_WITHOUT_A_TRACE = Map.of(
+			"POST /api/v1/tickets/{ticketId}/ai/classification/reject", test -> {
+				test.suggestSomething();
+				return test.send(HttpMethod.POST, test.agentToken, URL + test.ticketId + "/ai/classification/reject",
+						null);
+			});
 
 	@Autowired
 	private MockMvcTester mvc;
@@ -238,7 +256,26 @@ class TicketEventApiTest {
 			.filter(endpoint -> endpoint.contains(" /api/v1/tickets"))
 			.collect(Collectors.toSet());
 
-		assertThat(WRITES.keySet()).containsExactlyInAnyOrderElementsOf(writes);
+		assertThat(Stream.concat(WRITES.keySet().stream(), WRITES_WITHOUT_A_TRACE.keySet().stream()).toList())
+			.containsExactlyInAnyOrderElementsOf(writes);
+	}
+
+	@Test
+	void turningASuggestionDownIsNotSomethingThatHappenedToTheTicket() {
+		long before = eventsInTheDatabase();
+
+		MvcTestResult result = WRITES_WITHOUT_A_TRACE.get("POST /api/v1/tickets/{ticketId}/ai/classification/reject")
+			.apply(this);
+
+		assertThat(result).hasStatus2xxSuccessful();
+		assertThat(eventsInTheDatabase()).isEqualTo(before);
+	}
+
+	/** A suggestion on the test's ticket, so that there is something to accept or turn down. */
+	private void suggestSomething() {
+		jdbc.update("""
+				update tickets set ai_suggested_priority = 'HIGH', ai_confidence = 0.900,
+				ai_classified_at = now(), ai_suggestion_status = 'SUGGESTED' where id = ?""", ticketId);
 	}
 
 	@ParameterizedTest

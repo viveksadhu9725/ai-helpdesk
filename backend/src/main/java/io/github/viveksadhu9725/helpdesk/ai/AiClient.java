@@ -18,6 +18,8 @@ import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
 import io.github.viveksadhu9725.helpdesk.ai.dto.AiMeta;
+import io.github.viveksadhu9725.helpdesk.ai.dto.ClassifyRequest;
+import io.github.viveksadhu9725.helpdesk.ai.dto.ClassifyResult;
 import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -150,6 +152,20 @@ public class AiClient implements AutoCloseable {
 	 */
 	public AiMeta meta() {
 		return get("/v1/meta", AiMeta.class);
+	}
+
+	/**
+	 * Which category and priority a ticket belongs to.
+	 *
+	 * <p>The answer is already checked on the AI service's side and checked again by
+	 * {@link ClassifyResult}, so what comes back here is either usable or an exception.
+	 *
+	 * @throws AiUnavailableException if the service does not answer, refuses, fails, or answers with
+	 * something that cannot be read - including an answer that breaks {@link ClassifyResult}'s rules
+	 * @throws AiDisabledException if the AI is switched off
+	 */
+	public ClassifyResult classify(ClassifyRequest request) {
+		return post("/v1/classify", request, ClassifyResult.class);
 	}
 
 	/**

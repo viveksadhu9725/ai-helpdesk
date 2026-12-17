@@ -56,6 +56,9 @@ class DemoDataSeederTest {
 	private DemoDataSeeder seeder;
 
 	@Autowired
+	private DemoKnowledgeBaseSeeder knowledgeBaseSeeder;
+
+	@Autowired
 	private JdbcClient jdbc;
 
 	@Autowired
@@ -273,6 +276,50 @@ class DemoDataSeederTest {
 
 	private List<Long> counts() {
 		return List.of(count("users"), count("tickets"), count("ticket_comments"), count("ticket_events"));
+	}
+
+	// --- the knowledge base ---
+
+	@Test
+	void putsTheInstitutesPolicyDocumentsIntoTheKnowledgeBase() {
+		List<String> filenames = jdbc.sql("select filename from kb_documents order by filename")
+			.query(String.class)
+			.list();
+
+		assertThat(filenames).containsExactly("admissions.md", "code-of-conduct.md", "exams-and-results.md",
+				"fees-and-refunds.md", "hostel.md", "it-and-accounts.md", "scholarships.md",
+				"timetable-and-batch-changes.md");
+		assertThat(jdbc.sql("select title from kb_documents where filename = 'fees-and-refunds.md'")
+			.query(String.class)
+			.single()).isEqualTo("Fees and refunds");
+		assertThat(count("kb_documents where content_type <> 'text/markdown'")).isZero();
+		assertThat(count("kb_documents where length(content) = 0")).isZero();
+	}
+
+	@Test
+	void theDocumentsAreUploadedByTheDemoAdminAndNobodyElse() {
+		assertThat(count("kb_documents d join users u on u.id = d.uploaded_by where u.role <> 'ADMIN'")).isZero();
+		assertThat(jdbc.sql("select count(distinct uploaded_by) from kb_documents").query(Long.class).single()).isOne();
+	}
+
+	@Test
+	void withNoAiServiceTheDocumentsAreStoredAndLeftWaitingRatherThanFailed() {
+		// What the public demo looks like: the AI is switched off there, so this is the normal state
+		// and not an edge case. Nothing failed, so nothing says FAILED, and there is no error message
+		// for an admin to worry about.
+		assertThat(countBy("kb_documents", "status")).containsOnlyKeys("PENDING");
+		assertThat(count("kb_documents where error_message is not null")).isZero();
+		assertThat(count("kb_documents where chunk_count <> 0")).isZero();
+		assertThat(count("ai.kb_chunks")).isZero();
+	}
+
+	@Test
+	void aSecondStartFindsTheDocumentsAlreadyThereAndUploadsNothing() {
+		long before = count("kb_documents");
+
+		assertThat(knowledgeBaseSeeder.seed()).isZero();
+
+		assertThat(count("kb_documents")).isEqualTo(before);
 	}
 
 	private long count(String from) {

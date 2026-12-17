@@ -123,6 +123,9 @@ public class SecurityConfig {
 				.requestMatchers(CONFIGURATION_READS).hasRole("ADMIN")
 				.requestMatchers("/api/v1/settings", "/api/v1/settings/**").hasRole("ADMIN")
 				.requestMatchers("/api/v1/reports/**").hasAnyRole("AGENT", "ADMIN")
+				// The knowledge base, admins only. Checked here rather than only by @PreAuthorize so
+				// that a customer's upload is refused before the 10 MB body is read off the socket.
+				.requestMatchers("/api/v1/kb/**").hasRole("ADMIN")
 				.anyRequest().authenticated())
 			.oauth2ResourceServer(resourceServer -> resourceServer
 				.bearerTokenResolver(bearerTokenResolver())

@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.llm.base import LLMError
+from app.services.extraction import DocumentError
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +23,20 @@ logger = logging.getLogger(__name__)
 #: turns it into a 503 of its own, so the browser gets one word for "the AI is not available"
 #: whichever of the two services noticed.
 AI_UNAVAILABLE = "AI_UNAVAILABLE"
+
+#: What status each way of refusing a document comes back as. A file this service cannot read, or
+#: holds too much text to index, is a 422: the request was put together correctly and the thing
+#: inside it cannot be processed. A file that is simply too big is a 413, which is the status that
+#: says so, and the one a caller can act on by sending less.
+#:
+#: Kept here rather than on the error, so :mod:`app.services.extraction` can say what is wrong with
+#: a document without knowing anything about HTTP.
+STATUS_FOR_A_DOCUMENT_ERROR: dict[str, int] = {
+    DocumentError.UPLOAD_TOO_LARGE: status.HTTP_413_CONTENT_TOO_LARGE,
+}
+
+#: Every other way a document is refused.
+DEFAULT_DOCUMENT_ERROR_STATUS = status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
 class ApiError(HTTPException):
@@ -90,7 +105,30 @@ async def handle_llm_error(request: Request, exception: Exception) -> JSONRespon
     return JSONResponse(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, content=body.model_dump())
 
 
+async def handle_document_error(request: Request, exception: Exception) -> JSONResponse:
+    """Answer with the reason a document cannot be indexed, in the admin's own terms.
+
+    The `code` matters as much as the sentence here. The backend stores the sentence on the
+    document as its error message, and reads the code to tell "there is no text in this file" from
+    "there is too much of it" - two things an admin does something different about.
+
+    Registered for the whole service rather than caught in the route, like every other error, so
+    that a route added later cannot answer a 500 for a file somebody simply saved in the wrong
+    format.
+    """
+    if not isinstance(exception, DocumentError):  # pragma: no cover - only type narrowing
+        raise exception
+    # The code and the path, never the document: knowing that document 11 could not be read is
+    # what makes this line useful, and its contents are the institute's own policy.
+    logger.warning("A document sent to %s was refused: %s", request.url.path, exception.code)
+    return JSONResponse(
+        status_code=STATUS_FOR_A_DOCUMENT_ERROR.get(exception.code, DEFAULT_DOCUMENT_ERROR_STATUS),
+        content=ErrorBody(code=exception.code, detail=exception.detail).model_dump(),
+    )
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """Replace the framework's default error body with this service's own."""
     app.add_exception_handler(StarletteHTTPException, handle_http_exception)
     app.add_exception_handler(LLMError, handle_llm_error)
+    app.add_exception_handler(DocumentError, handle_document_error)

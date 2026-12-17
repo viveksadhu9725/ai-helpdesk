@@ -12,7 +12,7 @@ from app.db import create_pool
 from app.errors import register_error_handlers
 from app.llm.provider import build_provider
 from app.logging_setup import configure_logging
-from app.routers import classify, health, internal, meta
+from app.routers import classify, health, internal, kb, meta
 from app.settings import Settings, SettingsError, load_settings
 
 logger = logging.getLogger(__name__)
@@ -70,6 +70,7 @@ def create_app(settings: Settings) -> FastAPI:
     app.include_router(internal.router)
     app.include_router(meta.router)
     app.include_router(classify.router)
+    app.include_router(kb.router)
     return app
 
 

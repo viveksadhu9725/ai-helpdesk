@@ -45,8 +45,11 @@ import io.github.viveksadhu9725.helpdesk.user.UserRepository;
  */
 @Component
 @Profile("demo")
-@Order(InitialAdminSeeder.ORDER + 1)
+@Order(DemoDataSeeder.ORDER)
 class DemoDataSeeder implements ApplicationRunner {
+
+	/** After the real admin, and before anything that needs the demo people. */
+	static final int ORDER = InitialAdminSeeder.ORDER + 1;
 
 	private static final Logger log = LoggerFactory.getLogger(DemoDataSeeder.class);
 

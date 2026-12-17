@@ -205,6 +205,48 @@
       "classifiedAt": "2026-12-09T09:30:12Z"
     }
   },
+  "POST /api/v1/kb/documents": {
+    "201": {
+      "id": 9,
+      "title": "Hostel rules 2026",
+      "filename": "hostel.pdf",
+      "contentType": "application/pdf",
+      "sizeBytes": 182004,
+      "status": "PENDING",
+      "errorMessage": null,
+      "chunkCount": 0,
+      "createdAt": "2026-12-17T08:14:05Z",
+      "updatedAt": "2026-12-17T08:14:05Z"
+    }
+  },
+  "GET /api/v1/kb/documents/{id}": {
+    "200": {
+      "id": 7,
+      "title": "Fees and refunds policy",
+      "filename": "fees-and-refunds.md",
+      "contentType": "text/markdown",
+      "sizeBytes": 4312,
+      "status": "INDEXED",
+      "errorMessage": null,
+      "chunkCount": 6,
+      "createdAt": "2026-12-15T10:02:41Z",
+      "updatedAt": "2026-12-15T10:02:48Z"
+    }
+  },
+  "POST /api/v1/kb/documents/{id}/reindex": {
+    "200": {
+      "id": 9,
+      "title": "Hostel rules 2026",
+      "filename": "hostel.pdf",
+      "contentType": "application/pdf",
+      "sizeBytes": 182004,
+      "status": "PENDING",
+      "errorMessage": null,
+      "chunkCount": 0,
+      "createdAt": "2026-12-17T08:14:05Z",
+      "updatedAt": "2026-12-17T08:14:05Z"
+    }
+  },
   "GET /api/v1/reports/summary": {
     "200": {
       "from": "2026-11-10T00:00:00Z",

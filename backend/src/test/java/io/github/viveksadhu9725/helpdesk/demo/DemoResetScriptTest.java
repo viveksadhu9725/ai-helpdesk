@@ -36,7 +36,7 @@ class DemoResetScriptTest {
 	 * if one disappears from the script.
 	 */
 	private static final List<String> EMPTIED = List.of("users", "refresh_tokens", "tickets", "ticket_comments",
-			"ticket_events", "notifications", "app_settings");
+			"ticket_events", "notifications", "app_settings", "kb_documents", "ai.kb_chunks");
 
 	@Autowired
 	private JdbcTemplate jdbc;

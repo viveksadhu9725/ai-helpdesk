@@ -18,6 +18,12 @@ public enum ErrorCode {
 	CONFLICT(HttpStatus.CONFLICT),
 	INVALID_STATUS_TRANSITION(HttpStatus.CONFLICT),
 	RATE_LIMITED(HttpStatus.TOO_MANY_REQUESTS),
+	/**
+	 * An upload bigger than the application accepts. Its own code rather than
+	 * {@link #VALIDATION_FAILED}, because the answer is not "a field is wrong" but "send less", and
+	 * because the servlet container refuses the body before any field exists to name.
+	 */
+	UPLOAD_TOO_LARGE(HttpStatus.CONTENT_TOO_LARGE),
 	AI_UNAVAILABLE(HttpStatus.SERVICE_UNAVAILABLE),
 	INTERNAL_ERROR(HttpStatus.INTERNAL_SERVER_ERROR);
 
@@ -42,6 +48,7 @@ public enum ErrorCode {
 			case 403 -> FORBIDDEN;
 			case 404 -> NOT_FOUND;
 			case 409 -> CONFLICT;
+			case 413 -> UPLOAD_TOO_LARGE;
 			case 429 -> RATE_LIMITED;
 			default -> status.is5xxServerError() ? INTERNAL_ERROR : BAD_REQUEST;
 		};

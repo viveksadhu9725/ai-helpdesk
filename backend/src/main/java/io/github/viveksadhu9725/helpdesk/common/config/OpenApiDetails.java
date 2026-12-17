@@ -42,7 +42,7 @@ class OpenApiDetails implements OpenApiCustomizer {
 
 	/** In the order in which somebody new would look at them. */
 	private static final List<String> TAGS = List.of("Authentication", "Users", "Tickets", "Comments", "AI",
-			"Categories", "SLA policies", "Settings", "Notifications", "Reports");
+			"Knowledge base", "Categories", "SLA policies", "Settings", "Notifications", "Reports");
 
 	private static final String REQUEST = "request";
 
@@ -131,6 +131,7 @@ class OpenApiDetails implements OpenApiCustomizer {
 			case FORBIDDEN -> "You do not have permission to perform this action.";
 			case NOT_FOUND -> "Not found";
 			case RATE_LIMITED -> "Too many login attempts. Please wait and try again.";
+			case UPLOAD_TOO_LARGE -> "The file is larger than this application accepts.";
 			default -> "This is not possible in the current state.";
 		});
 		error.put("code", code.name());

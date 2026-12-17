@@ -37,6 +37,11 @@ final class StubAiService {
 
 	private final List<String> tokens = new CopyOnWriteArrayList<>();
 
+	/** The paths called, in order, so a test can tell one feature's calls from another's. */
+	private final List<String> paths = new CopyOnWriteArrayList<>();
+
+	private final List<String> contentTypes = new CopyOnWriteArrayList<>();
+
 	private volatile String answer = "{}";
 
 	private volatile int status = 200;
@@ -76,6 +81,16 @@ final class StubAiService {
 		this.status = 200;
 	}
 
+	/**
+	 * Forgets every call and answers this status and body from now on, for the failures that are not
+	 * the service being down: a document it looked at and refused.
+	 */
+	void refuseWith(int status, String json) {
+		reset();
+		this.answer = json;
+		this.status = status;
+	}
+
 	/** Forgets every call and fails every one from now on, as a service with a problem does. */
 	void failEveryCall() {
 		reset();
@@ -88,6 +103,8 @@ final class StubAiService {
 		this.requests.clear();
 		this.correlationIds.clear();
 		this.tokens.clear();
+		this.paths.clear();
+		this.contentTypes.clear();
 		this.arrived = new CountDownLatch(1);
 		this.mayAnswer = new CountDownLatch(0);
 	}
@@ -125,11 +142,21 @@ final class StubAiService {
 		return List.copyOf(this.tokens);
 	}
 
+	List<String> paths() {
+		return List.copyOf(this.paths);
+	}
+
+	List<String> contentTypes() {
+		return List.copyOf(this.contentTypes);
+	}
+
 	private void handle(HttpExchange exchange) throws IOException {
 		this.calls.incrementAndGet();
 		this.requests.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
 		this.correlationIds.add(exchange.getRequestHeaders().getFirst(CorrelationId.HEADER));
 		this.tokens.add(exchange.getRequestHeaders().getFirst(AiClient.TOKEN_HEADER));
+		this.paths.add(exchange.getRequestURI().getPath());
+		this.contentTypes.add(exchange.getRequestHeaders().getFirst("Content-Type"));
 		this.arrived.countDown();
 		try {
 			this.mayAnswer.await();

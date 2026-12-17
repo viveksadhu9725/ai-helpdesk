@@ -140,6 +140,7 @@ Two problems have no field, so they get a general detail without an `errors` lis
 | 404 | `NOT_FOUND` | No such resource |
 | 409 | `CONFLICT` | Clashes with existing data or a safety rule, for example an email that is already registered, removing the last active admin, or a ticket that someone else has changed meanwhile |
 | 409 | `INVALID_STATUS_TRANSITION` | The [workflow](#status-workflow) doesn't allow this status change; the detail says what is allowed |
+| 413 | `UPLOAD_TOO_LARGE` | The uploaded file is larger than the 10 MB this application accepts. Only on endpoints that take a file |
 | 429 | `RATE_LIMITED` | Too many requests; wait the number of seconds in the `Retry-After` header |
 | 503 | `AI_UNAVAILABLE` | An AI-backed part of the request could not be served: the AI service did not answer, refused, or sent something unreadable. The rest of the helpdesk is unaffected; try again shortly. Only on endpoints that use the AI service |
 | 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the server log |
@@ -1129,6 +1130,72 @@ The ticket then goes straight to `ACCEPTED` and the `CATEGORY_CHANGED` and `PRIO
 curl -s http://localhost:8080/api/v1/tickets/1042/ai/classification -H "Authorization: Bearer $AGENT"
 curl -s -X POST http://localhost:8080/api/v1/tickets/1042/ai/classification/accept -H "Authorization: Bearer $AGENT"
 ```
+
+## The knowledge base (admin only)
+
+The policy documents the AI answers from. An admin uploads a PDF, plain text or Markdown file; the application stores it, splits it into overlapping chunks of about 1200 characters, turns each chunk into an embedding and keeps them ready to be searched. Agents and customers get `403` on every endpoint here.
+
+**Indexing is not part of the upload.** The upload is answered as soon as the file is stored, with the document at `PENDING`. The AI service is called afterwards, on a pool of its own, and the document then says `INDEXED` with a chunk count or `FAILED` with a reason. Poll the document, or the list, to see which. On a deployment running without an AI service - which is how the public demo runs - documents are stored and stay `PENDING`; nothing fails.
+
+```json
+{
+  "id": 7,
+  "title": "Fees and refunds policy",
+  "filename": "fees-and-refunds.md",
+  "contentType": "text/markdown",
+  "sizeBytes": 4312,
+  "status": "INDEXED",
+  "errorMessage": null,
+  "chunkCount": 6,
+  "createdAt": "2026-12-15T10:02:41Z",
+  "updatedAt": "2026-12-15T10:02:48Z"
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `status` | `PENDING` (stored, not indexed yet), `INDEXED` (searchable), `FAILED` (see `errorMessage`) |
+| `errorMessage` | Only with `FAILED`: one sentence saying what to do about it, for example that a scanned PDF has no text in it |
+| `chunkCount` | How many pieces the document was split into. `0` until it is indexed |
+
+The file itself is **never** returned by any of these endpoints, and neither is who uploaded it.
+
+### POST /api/v1/kb/documents
+
+`multipart/form-data` with two parts:
+
+| Part | What |
+|---|---|
+| `file` | The document. `application/pdf`, `text/plain` or `text/markdown`, at most 10 MB |
+| `title` | What to call it in the list, 1 to 200 characters |
+
+```bash
+curl -X POST http://localhost:8080/api/v1/kb/documents \
+  -H "Authorization: Bearer $TOKEN" \
+  -F "file=@fees-and-refunds.md;type=text/markdown" \
+  -F "title=Fees and refunds policy"
+```
+
+Answers `201` with the document at `PENDING`, and a `Location` header pointing at it.
+
+A file's declared type is checked against its first bytes, so a spreadsheet renamed to `.pdf` is refused here (`400 VALIDATION_FAILED`, with `file` in the `errors` list) rather than three minutes later by the AI service. Everything wrong with the form is reported at once. A file over 10 MB is refused with `413 UPLOAD_TOO_LARGE`.
+
+### GET /api/v1/kb/documents
+
+Every document, newest first. A plain array, not a page: a knowledge base is tens of documents, not thousands.
+
+### GET /api/v1/kb/documents/{id}
+
+One document, which is how indexing is followed after an upload.
+
+### DELETE /api/v1/kb/documents/{id}
+
+Removes the document **and every chunk of it**, so the AI stops answering from it. `204`, and the chunks go in the same transaction as the document. There is no undo.
+
+### POST /api/v1/kb/documents/{id}/reindex
+
+Puts the document back to `PENDING` and sends it to the AI service again. Allowed whatever state it is in: for a document that failed, and for re-embedding the whole knowledge base after the embedding model changes. Answers `200` at once with the document at `PENDING`; the status says how it went.
+
 
 ## Notifications
 

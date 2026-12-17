@@ -227,7 +227,7 @@ My plan, in this order:
 1. **First release:** a Docker image, a public demo, version 0.1.0
 2. **AI assistant for agents and customers**
    - suggest a category and priority for new tickets
-   - draft replies from the organization's documents, with the source of every statement (RAG). The [sample documents](samples/kb/README.md) are ready
+   - draft replies from the organization's documents, with the source of every statement (RAG). An admin can already upload a policy document and have it split and embedded; searching it is the next step. The [documents the demo is filled with](samples/kb/README.md) are there to try it on
    - find duplicates and summarize long conversations
    - a chat that looks up and creates tickets for customers, with their own permissions
 3. **MCP server,** so any MCP client can work with tickets

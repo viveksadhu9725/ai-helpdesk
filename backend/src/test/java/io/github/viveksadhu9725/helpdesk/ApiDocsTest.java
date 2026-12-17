@@ -19,6 +19,7 @@ import io.github.viveksadhu9725.helpdesk.auth.dto.AuthResponse;
 import io.github.viveksadhu9725.helpdesk.auth.dto.LoginRequest;
 import io.github.viveksadhu9725.helpdesk.common.error.ErrorCode;
 import io.github.viveksadhu9725.helpdesk.report.dto.ReportSummaryResponse;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.AiClassificationResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.ChangeStatusRequest;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.CommentResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.CreateCommentRequest;
@@ -85,8 +86,8 @@ class ApiDocsTest {
 	void tagsAreInAUsefulOrder() {
 		List<String> tags = docs.get("tags").valueStream().map(tag -> tag.get("name").asString()).toList();
 
-		assertThat(tags).containsExactly("Authentication", "Users", "Tickets", "Comments", "Categories", "SLA policies",
-				"Settings", "Notifications", "Reports");
+		assertThat(tags).containsExactly("Authentication", "Users", "Tickets", "Comments", "AI", "Categories",
+				"SLA policies", "Settings", "Notifications", "Reports");
 		assertThat(docs.get("tags")).allSatisfy(tag -> assertThat(tag.get("description").asString()).isNotBlank());
 		forEachOperation((name, operation) -> assertThat(operation.get("tags")).as(name)
 			.hasSize(1)
@@ -102,7 +103,10 @@ class ApiDocsTest {
 		var responses = Map.of("POST /api/v1/auth/login 200", AuthResponse.class, "POST /api/v1/tickets 201",
 				TicketResponse.class, "POST /api/v1/tickets/{id}/status 200", TicketResponse.class,
 				"POST /api/v1/tickets/{ticketId}/comments 201", CommentResponse.class,
-				"GET /api/v1/reports/summary 200", ReportSummaryResponse.class);
+				"GET /api/v1/reports/summary 200", ReportSummaryResponse.class,
+				"GET /api/v1/tickets/{ticketId}/ai/classification 200", AiClassificationResponse.class,
+				"POST /api/v1/tickets/{ticketId}/ai/classification/accept 200", AiClassificationResponse.class,
+				"POST /api/v1/tickets/{ticketId}/ai/classification/reject 200", AiClassificationResponse.class);
 		JsonMapper strict = json.rebuild().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
 		requests.forEach((name, type) -> {

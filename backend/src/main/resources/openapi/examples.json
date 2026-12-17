@@ -175,6 +175,36 @@
       "createdAt": "2026-12-09T09:35:00Z"
     }
   },
+  "GET /api/v1/tickets/{ticketId}/ai/classification": {
+    "200": {
+      "ticketId": 1042,
+      "status": "SUGGESTED",
+      "suggestedCategory": { "id": 2, "name": "Billing / Fees", "active": true },
+      "suggestedPriority": "HIGH",
+      "confidence": 0.880,
+      "classifiedAt": "2026-12-09T09:30:12Z"
+    }
+  },
+  "POST /api/v1/tickets/{ticketId}/ai/classification/accept": {
+    "200": {
+      "ticketId": 1042,
+      "status": "ACCEPTED",
+      "suggestedCategory": { "id": 2, "name": "Billing / Fees", "active": true },
+      "suggestedPriority": "HIGH",
+      "confidence": 0.880,
+      "classifiedAt": "2026-12-09T09:30:12Z"
+    }
+  },
+  "POST /api/v1/tickets/{ticketId}/ai/classification/reject": {
+    "200": {
+      "ticketId": 1042,
+      "status": "REJECTED",
+      "suggestedCategory": { "id": 2, "name": "Billing / Fees", "active": true },
+      "suggestedPriority": "HIGH",
+      "confidence": 0.880,
+      "classifiedAt": "2026-12-09T09:30:12Z"
+    }
+  },
   "GET /api/v1/reports/summary": {
     "200": {
       "from": "2026-11-10T00:00:00Z",

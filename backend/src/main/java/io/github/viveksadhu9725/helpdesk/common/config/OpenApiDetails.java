@@ -41,8 +41,8 @@ import tools.jackson.databind.json.JsonMapper;
 class OpenApiDetails implements OpenApiCustomizer {
 
 	/** In the order in which somebody new would look at them. */
-	private static final List<String> TAGS = List.of("Authentication", "Users", "Tickets", "Comments", "Categories",
-			"SLA policies", "Settings", "Notifications", "Reports");
+	private static final List<String> TAGS = List.of("Authentication", "Users", "Tickets", "Comments", "AI",
+			"Categories", "SLA policies", "Settings", "Notifications", "Reports");
 
 	private static final String REQUEST = "request";
 

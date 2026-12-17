@@ -1,5 +1,7 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
@@ -40,8 +42,8 @@ import jakarta.persistence.Version;
  * the creation time must be known before the ticket is saved, while auditing only sets it during
  * the save.
  *
- * <p>The table also has columns for duplicates and AI suggestions (migration V8). They are not
- * mapped until a feature uses them.
+ * <p>The table also has a column for duplicates (migration V8), which is not mapped until a feature
+ * uses it.
  *
  * <p>Every method that changes something the team should be able to look up later also notes it with
  * {@link #record}. The notes end up in the ticket's history when the ticket is written to the database
@@ -132,6 +134,49 @@ public class Ticket implements TicketChangeSource {
 
 	@Column(name = "escalation_reason", length = 500)
 	private String escalationReason;
+
+	/**
+	 * What the AI suggested and what became of it. The five {@code ai_*} columns belong together and
+	 * are only ever changed together, by the methods further down.
+	 *
+	 * <p>None of them raises the version, like {@link #updatedAt} and for the same reason: a suggestion
+	 * is something the application noticed about the ticket, not a change somebody made to it. An agent
+	 * who opened the ticket a moment before the AI answered must not be told that their edit lost a race
+	 * against a robot. Accepting a suggestion does raise the version, because that changes the category
+	 * and the priority, which are the ticket itself.
+	 */
+	@OptimisticLock(excluded = true)
+	@ManyToOne(fetch = FetchType.LAZY)
+	@JoinColumn(name = "ai_suggested_category_id")
+	private Category aiSuggestedCategory;
+
+	/** @see #aiSuggestedCategory */
+	@OptimisticLock(excluded = true)
+	@Enumerated(EnumType.STRING)
+	@Column(name = "ai_suggested_priority", length = 10)
+	private Priority aiSuggestedPriority;
+
+	/**
+	 * How sure the AI was of the category, from 0 to 1. The column is {@code numeric(4, 3)}, so three
+	 * decimal places; {@link #suggestClassification} rounds to them rather than letting the database
+	 * refuse the row.
+	 *
+	 * @see #aiSuggestedCategory
+	 */
+	@OptimisticLock(excluded = true)
+	@Column(name = "ai_confidence", precision = 4, scale = 3)
+	private BigDecimal aiConfidence;
+
+	/** When the AI last answered about this ticket, or last tried and failed. @see #aiSuggestedCategory */
+	@OptimisticLock(excluded = true)
+	@Column(name = "ai_classified_at")
+	private Instant aiClassifiedAt;
+
+	/** @see #aiSuggestedCategory */
+	@OptimisticLock(excluded = true)
+	@Enumerated(EnumType.STRING)
+	@Column(name = "ai_suggestion_status", nullable = false, length = 10)
+	private AiSuggestionStatus aiSuggestionStatus = AiSuggestionStatus.NONE;
 
 	@Version
 	@Column(nullable = false)
@@ -355,6 +400,109 @@ public class Ticket implements TicketChangeSource {
 		record(TicketEventType.ESCALATED, actor, null, null, now);
 	}
 
+	/**
+	 * How sure the AI has to be of its category before the system applies a suggestion with nobody
+	 * looking at it. Only used when {@code ai.auto_apply_classification} is switched on.
+	 */
+	static final BigDecimal CONFIDENT_ENOUGH_TO_APPLY = new BigDecimal("0.85");
+
+	/** Three decimal places, matching {@code numeric(4, 3)}. */
+	private static final int CONFIDENCE_SCALE = 3;
+
+	/**
+	 * Notes that the AI is being asked about this ticket. Saved and committed before the call goes
+	 * out, so that "nobody ever asked" and "asked, and something died in the middle" are different
+	 * states rather than the same {@code NONE}.
+	 *
+	 * <p>Writes no event: this is the application talking to itself, and the ticket's history is for
+	 * what happened to the ticket. The answer, when it comes, writes {@code AI_CLASSIFIED}.
+	 *
+	 * @return false if the AI has already been asked, which is what stops a change the AI itself made
+	 * from starting another round
+	 */
+	boolean startClassifying() {
+		if (aiSuggestionStatus != AiSuggestionStatus.NONE) {
+			return false;
+		}
+		this.aiSuggestionStatus = AiSuggestionStatus.PENDING;
+		this.aiClassifiedAt = null;
+		return true;
+	}
+
+	/**
+	 * Stores what the AI chose. Changes nothing about the ticket itself: the category and the priority
+	 * stay as they are until somebody accepts the suggestion, or until the system applies it because
+	 * an admin asked it to.
+	 *
+	 * @param category the suggested category; null when the AI found none that fits, which is a
+	 * legitimate answer
+	 * @param priority never null
+	 * @param confidence 0 to 1; rounded to three decimal places and brought into range, because the
+	 * column refuses anything else and a refused insert would lose the whole suggestion
+	 */
+	void suggestClassification(Category category, Priority priority, BigDecimal confidence, Instant now) {
+		this.aiSuggestedCategory = category;
+		this.aiSuggestedPriority = Objects.requireNonNull(priority, "priority must not be null");
+		this.aiConfidence = intoRange(confidence);
+		this.aiClassifiedAt = now;
+		this.aiSuggestionStatus = AiSuggestionStatus.SUGGESTED;
+		record(TicketEventType.AI_CLASSIFIED, null, null, describeSuggestion(), now);
+	}
+
+	/**
+	 * Notes that the AI was asked and could not answer. Nothing else about the ticket changes, and no
+	 * event is written: nothing happened to the ticket, and a history full of outages would bury what
+	 * people actually did. The log says which ticket it was.
+	 */
+	void failClassification(Instant now) {
+		this.aiSuggestionStatus = AiSuggestionStatus.FAILED;
+		this.aiClassifiedAt = now;
+	}
+
+	/**
+	 * Marks the suggestion as taken. The caller applies the category and the priority first, with
+	 * {@link #changeCategory} and {@link #changePriority}, so that those changes are in the history as
+	 * themselves.
+	 *
+	 * @param actor the agent who accepted it; null when the system applied it by itself. Only a person
+	 * writes {@code AI_SUGGESTION_ACCEPTED}: it means somebody agreed with the AI, which is what the
+	 * acceptance rate is meant to measure, and counting the system's own automatic use of a suggestion
+	 * as agreement would make that number say the AI is trusted when all that happened is that a
+	 * setting was switched on
+	 */
+	void acceptSuggestion(User actor, Instant now) {
+		this.aiSuggestionStatus = AiSuggestionStatus.ACCEPTED;
+		if (actor != null) {
+			record(TicketEventType.AI_SUGGESTION_ACCEPTED, actor, null, describeSuggestion(), now);
+		}
+	}
+
+	/**
+	 * Marks the suggestion as turned down, keeping the suggested values. The ticket still shows what
+	 * was turned down, and the share of suggestions people take can still be counted - which is the
+	 * only way to find out whether the classifier is any good.
+	 */
+	void rejectSuggestion() {
+		this.aiSuggestionStatus = AiSuggestionStatus.REJECTED;
+	}
+
+	/** Whether the system may apply this suggestion without anybody looking at it. */
+	boolean isConfidentEnoughToApply() {
+		return aiConfidence != null && aiConfidence.compareTo(CONFIDENT_ENOUGH_TO_APPLY) >= 0;
+	}
+
+	private static BigDecimal intoRange(BigDecimal confidence) {
+		Objects.requireNonNull(confidence, "confidence must not be null");
+		BigDecimal rounded = confidence.setScale(CONFIDENCE_SCALE, RoundingMode.HALF_UP);
+		return rounded.max(BigDecimal.ZERO).min(BigDecimal.ONE);
+	}
+
+	/** The suggestion in one line, for the history. Short enough for {@code ticket_events.new_value}. */
+	private String describeSuggestion() {
+		return (aiSuggestedCategory == null ? "no category" : describe(aiSuggestedCategory)) + ", "
+				+ aiSuggestedPriority + ", confidence " + aiConfidence;
+	}
+
 	/** The id is only known after the insert, so the ticket is added when the changes are handed over. */
 	private void record(TicketEventType type, User actor, String oldValue, String newValue, Instant now) {
 		changes.add(TicketChange.of(type, actor, oldValue, newValue, now));
@@ -477,6 +625,28 @@ public class Ticket implements TicketChangeSource {
 
 	public String getEscalationReason() {
 		return escalationReason;
+	}
+
+	/** The category the AI chose; null when it found none that fits, or when it was never asked. */
+	public Category getAiSuggestedCategory() {
+		return aiSuggestedCategory;
+	}
+
+	public Priority getAiSuggestedPriority() {
+		return aiSuggestedPriority;
+	}
+
+	/** How sure the AI was of the category, 0 to 1; null when it was never asked. */
+	public BigDecimal getAiConfidence() {
+		return aiConfidence;
+	}
+
+	public Instant getAiClassifiedAt() {
+		return aiClassifiedAt;
+	}
+
+	public AiSuggestionStatus getAiSuggestionStatus() {
+		return aiSuggestionStatus;
 	}
 
 	public long getVersion() {

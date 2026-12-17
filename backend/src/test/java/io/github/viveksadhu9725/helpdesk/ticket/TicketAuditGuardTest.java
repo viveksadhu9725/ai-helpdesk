@@ -1,5 +1,6 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
+import static io.github.viveksadhu9725.helpdesk.ticket.TicketEventType.AI_CLASSIFIED;
 import static io.github.viveksadhu9725.helpdesk.ticket.TicketEventType.ASSIGNED;
 import static io.github.viveksadhu9725.helpdesk.ticket.TicketEventType.CATEGORY_CHANGED;
 import static io.github.viveksadhu9725.helpdesk.ticket.TicketEventType.CREATED;
@@ -11,6 +12,7 @@ import static java.util.Map.entry;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -86,6 +88,16 @@ class TicketAuditGuardTest {
 			entry("assignee", Set.of(ASSIGNED)),
 			entry("escalatedAt", Set.of(ESCALATED)),
 			entry("escalationReason", Set.of(ESCALATED)),
+			entry("aiSuggestedCategory", Set.of(AI_CLASSIFIED)),
+			entry("aiSuggestedPriority", Set.of(AI_CLASSIFIED)),
+			entry("aiConfidence", Set.of(AI_CLASSIFIED)),
+			// When the AI last answered, or last tried: it moves on a failure too, which is nothing
+			// that happened to the ticket and so has no event.
+			entry("aiClassifiedAt", NONE),
+			// What became of the AI's opinion. Not an event of its own: AI_CLASSIFIED says what was
+			// suggested, AI_SUGGESTION_ACCEPTED says somebody agreed, and the rest of the states are
+			// the application talking to itself.
+			entry("aiSuggestionStatus", NONE),
 			// Follows from a status change or a public comment, which have events of their own.
 			entry("firstRespondedAt", NONE),
 			// Bookkeeping.
@@ -104,19 +116,30 @@ class TicketAuditGuardTest {
 	private static final User AGENT = user(20L, "Ravi Shah", Role.AGENT);
 
 	/** An example of every method that changes a ticket. */
-	private static final Map<String, Consumer<Ticket>> CHANGES = Map.of(
-			"apply", ticket -> ticket.apply(
+	private static final Map<String, Consumer<Ticket>> CHANGES = Map.ofEntries(
+			entry("apply", (Consumer<Ticket>) ticket -> ticket.apply(
 					TicketStateMachine.require(TicketStatus.OPEN, TicketStatus.IN_PROGRESS, TicketActor.AGENT), AGENT,
-					LATER),
-			"recordResponse", ticket -> ticket.recordResponse(AGENT, LATER),
-			"touch", ticket -> ticket.touch(LATER),
-			"assignTo", ticket -> ticket.assignTo(AGENT, AGENT, LATER),
-			"changeText", ticket -> ticket.changeText("Wi-Fi is slow", "Only in the evening.", CUSTOMER, LATER),
-			"changeCategory", ticket -> ticket.changeCategory(category(2L, "Technical"), AGENT, LATER),
-			"changePriority", ticket -> ticket.changePriority(Priority.HIGH, dueAfterHours(20), AGENT, LATER),
-			"markIfMissed", ticket -> ticket.markIfMissed(SlaDeadline.RESOLUTION, LATER),
-			"escalateAfterBreach", ticket -> ticket.escalateAfterBreach(Priority.HIGH, dueAfterHours(-1), LATER),
-			"markEscalated", ticket -> ticket.markEscalated("The exam is tomorrow.", CUSTOMER, LATER));
+					LATER)),
+			entry("recordResponse", ticket -> ticket.recordResponse(AGENT, LATER)),
+			entry("touch", ticket -> ticket.touch(LATER)),
+			entry("assignTo", ticket -> ticket.assignTo(AGENT, AGENT, LATER)),
+			entry("changeText", ticket -> ticket.changeText("Wi-Fi is slow", "Only in the evening.", CUSTOMER, LATER)),
+			entry("changeCategory", ticket -> ticket.changeCategory(category(2L, "Technical"), AGENT, LATER)),
+			entry("changePriority", ticket -> ticket.changePriority(Priority.HIGH, dueAfterHours(20), AGENT, LATER)),
+			entry("markIfMissed", ticket -> ticket.markIfMissed(SlaDeadline.RESOLUTION, LATER)),
+			entry("escalateAfterBreach", ticket -> ticket.escalateAfterBreach(Priority.HIGH, dueAfterHours(-1), LATER)),
+			entry("markEscalated", ticket -> ticket.markEscalated("The exam is tomorrow.", CUSTOMER, LATER)),
+			entry("startClassifying", ticket -> ticket.startClassifying()),
+			entry("suggestClassification", ticket -> ticket.suggestClassification(category(2L, "Technical"),
+					Priority.HIGH, new BigDecimal("0.912"), LATER)),
+			entry("failClassification", ticket -> ticket.failClassification(LATER)),
+			entry("acceptSuggestion", ticket -> {
+				// Accepting is only meaningful once something was suggested, and the suggestion is
+				// what the event names - so both halves are run here, as they are in the service.
+				ticket.suggestClassification(category(2L, "Technical"), Priority.HIGH, new BigDecimal("0.912"), LATER);
+				ticket.acceptSuggestion(AGENT, LATER);
+			}),
+			entry("rejectSuggestion", ticket -> ticket.rejectSuggestion()));
 
 	@Test
 	void everyFieldOfATicketIsAuditedOrNotOnPurpose() {

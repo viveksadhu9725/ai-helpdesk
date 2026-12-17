@@ -85,6 +85,46 @@ backend is not reliably the visitor's (D76) and a user id comes from a token the
 itself. Its state is in memory, so like the login limit it is **per instance and lost on restart** -
 one instance today, and a second one would double the allowance.
 
+It caps what a *user* asks for, so work the application starts by itself does not go through it: the
+classification below has no user behind it, and charging it to the customer who created the ticket
+would refuse them the AI assistant later because of work they never asked for (D107).
+
+### How a ticket gets classified, without anybody asking
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant Request as POST /api/v1/tickets
+  participant Listener as TicketClassificationListener
+  participant Worker as TicketClassifier (ai- pool)
+  participant Service as TicketClassificationService
+  participant AI as AI service
+  Request->>Request: create the ticket, commit
+  Request-->>Listener: TicketAction, AFTER_COMMIT
+  Listener->>Worker: classify(ticketId)
+  Note over Request: the response has already gone back
+  Worker->>Service: startClassifying(id)
+  Service-->>Worker: title + description (status PENDING, committed)
+  Worker->>AI: POST /v1/classify
+  AI-->>Worker: category, priority, confidence
+  Worker->>Service: store(...) or markFailed(id)
+```
+
+Three things are worth knowing about this shape:
+
+- **It is three transactions, and the HTTP call is in none of them.** `PENDING` is committed *before*
+  the call goes out, so a crash in the middle of a 25-second call leaves a ticket that says the AI
+  was asked, instead of one indistinguishable from a ticket nobody ever asked about. And a connection
+  held for 25 seconds is a connection out of a pool of ten (D104).
+- **A loop is made impossible twice over.** Applying a confident suggestion changes the ticket, and a
+  changed ticket announces itself exactly as any other does. The listener acts only on a ticket that
+  was *created*, and `Ticket.startClassifying()` refuses unless the status is still `NONE`. Either
+  brake alone would do; both are there because a loop here spends money.
+- **Nothing it writes is a change somebody made.** The suggestion columns are excluded from optimistic
+  locking, so an agent editing the ticket at that moment is never told their save lost a race against
+  a robot. The version is still checked, so the suggestion is the one that loses: it is dropped with a
+  warning, because the agent knows more than the model (D105).
+
 ## A request from start to end
 
 An agent resolves a ticket: `POST /api/v1/tickets/1042/status` with `{"status": "RESOLVED", "note": "..."}`.

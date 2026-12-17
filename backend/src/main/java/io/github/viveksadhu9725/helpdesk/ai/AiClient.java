@@ -6,6 +6,7 @@ import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
@@ -82,6 +83,11 @@ public class AiClient implements AutoCloseable {
 	/** Kept so the selector thread behind it can be closed with the application. */
 	private final HttpClient httpClient;
 
+	/**
+	 * {@code @Autowired} because there are two constructors, and with two Spring will not guess: the
+	 * other one exists only for the tests.
+	 */
+	@Autowired
 	public AiClient(AiProperties properties, JsonMapper jsonMapper) {
 		this(properties, jsonMapper, CONNECT_TIMEOUT, READ_TIMEOUT);
 	}

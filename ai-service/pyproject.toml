@@ -18,6 +18,12 @@ dependencies = [
     "psycopg-pool>=3.3.4",
     "pgvector>=0.5.1",
     "google-genai>=3.11.0",
+    # Text out of PDFs, and nothing else: pure Python, no system library to install in the
+    # container, and no rendering engine for a service that only ever wants the words.
+    "pypdf>=7.4.1",
+    # What FastAPI itself requires to read a multipart form. The knowledge-base ingest is
+    # the service's one file upload; without this, that route raises at startup.
+    "python-multipart>=0.0.36",
     "httpx2>=2.18.1",
 ]
 

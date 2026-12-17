@@ -88,6 +88,16 @@ services:
       MAIL_PORT: "1025"
       MAIL_FROM: ${MAIL_FROM:-helpdesk@localhost}
       APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+
+      # The AI service, and off unless .env turns it on. The address is the service name,
+      # like DB_URL and MAIL_HOST above, and only resolves under `--profile full`, which is
+      # what starts the AI service; with AI_ENABLED=true and no such service the backend
+      # still starts and says in its log that it could not reach it. Switched on, both the
+      # address and the secret are required, and the container stops naming the one missing.
+      AI_ENABLED: ${AI_ENABLED:-false}
+      AI_SERVICE_URL: http://ai-service:8000
+      # The same single variable both services are fed from; see the ai-service block below.
+      AI_INTERNAL_TOKEN: ${AI_INTERNAL_TOKEN:-}
     ports:
       - "8080:8080"
     # Give the application more than the 25 s it may take to finish the requests and emails it

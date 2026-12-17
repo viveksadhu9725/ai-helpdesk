@@ -130,7 +130,7 @@ flowchart LR
   classDef planned stroke-dasharray: 5 5
 ```
 
-Dashed boxes are planned. The backend owns every business rule and the whole database schema. The AI service runs, shares that database and can talk to a language model; the features that use one come next, and the backend does not call it yet.
+Dashed boxes are planned. The backend owns every business rule and the whole database schema. The AI service runs, shares that database and can talk to a language model, and the backend has the one client it talks to it through - with the secret, the correlation id, a timeout and a single answer for every way the call can fail. The features that use a model come next.
 
 ### The data
 

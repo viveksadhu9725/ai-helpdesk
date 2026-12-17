@@ -29,6 +29,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import io.github.viveksadhu9725.helpdesk.ai.AiUnavailableException;
 import io.github.viveksadhu9725.helpdesk.common.config.JsonConfig;
 import io.github.viveksadhu9725.helpdesk.common.security.SecurityConfig;
 import jakarta.validation.Valid;
@@ -110,6 +111,43 @@ class GlobalExceptionHandlerTest {
 			.bodyJson()
 			.extractingPath("$.code")
 			.isEqualTo("RATE_LIMITED");
+	}
+
+	@Test
+	void aiUnavailableBecomesServiceUnavailableWithItsOwnCode() {
+		var result = mvc.get().uri("/test/ai-away").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.SERVICE_UNAVAILABLE)
+			.hasContentType(MediaType.APPLICATION_PROBLEM_JSON)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("AI_UNAVAILABLE");
+	}
+
+	@Test
+	void aiUnavailableTellsTheCallerNothingAboutWhatFailedUnderneath() {
+		// The exception carries its cause for the log; the body is built from the message and the
+		// code alone, so the address, the class name and the stack stay out of the answer.
+		var result = mvc.get().uri("/test/ai-away").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.SERVICE_UNAVAILABLE)
+			.bodyText()
+			.doesNotContain("ConnectException")
+			.doesNotContain("127.0.0.1")
+			.doesNotContain("8000")
+			.doesNotContain("java.net");
+	}
+
+	@Test
+	void callingTheAiWhileItIsSwitchedOffIsATreatedAsABugNotAsAnOutage() {
+		// Deliberately not a 503: that says "away, try again later" and would hide a mistake in the
+		// backend's own code behind a message inviting the user to retry for ever.
+		var result = mvc.get().uri("/test/ai-off").with(jwt());
+
+		assertThat(result).hasStatus(HttpStatus.INTERNAL_SERVER_ERROR)
+			.bodyJson()
+			.extractingPath("$.code")
+			.isEqualTo("INTERNAL_ERROR");
 	}
 
 	@Test
@@ -444,6 +482,18 @@ class GlobalExceptionHandlerTest {
 		@GetMapping("/slow-down")
 		String slowDown() {
 			throw new RateLimitedException("Slow down.", Duration.ofMillis(2001));
+		}
+
+		@GetMapping("/ai-away")
+		String aiAway() {
+			throw new AiUnavailableException("The AI service cannot be reached right now.",
+					new java.net.ConnectException("Connection refused: no further information: localhost/127.0.0.1:8000"));
+		}
+
+		@GetMapping("/ai-off")
+		String aiOff() {
+			// What a feature that forgot to ask AiClient.isEnabled() would do.
+			throw new IllegalStateException("The AI service was called at /v1/classify while AI_ENABLED is false.");
 		}
 
 		@GetMapping("/auth-backend-down")

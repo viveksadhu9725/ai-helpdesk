@@ -141,6 +141,7 @@ Two problems have no field, so they get a general detail without an `errors` lis
 | 409 | `CONFLICT` | Clashes with existing data or a safety rule, for example an email that is already registered, removing the last active admin, or a ticket that someone else has changed meanwhile |
 | 409 | `INVALID_STATUS_TRANSITION` | The [workflow](#status-workflow) doesn't allow this status change; the detail says what is allowed |
 | 429 | `RATE_LIMITED` | Too many requests; wait the number of seconds in the `Retry-After` header |
+| 503 | `AI_UNAVAILABLE` | An AI-backed part of the request could not be served: the AI service did not answer, refused, or sent something unreadable. The rest of the helpdesk is unaffected; try again shortly. Only on endpoints that use the AI service |
 | 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the server log |
 
 ## Lists and paging

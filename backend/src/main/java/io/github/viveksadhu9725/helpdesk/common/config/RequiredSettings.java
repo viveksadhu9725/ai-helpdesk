@@ -43,6 +43,22 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 			"JWT_SECRET: base64 of at least 32 random bytes; it signs the access tokens"));
 
 	/**
+	 * Settings the connection to the AI service needs, required only when {@code AI_ENABLED} is
+	 * true. Switched off, the backend runs with neither of them set and never calls the service.
+	 *
+	 * <p>{@code AiProperties} refuses the same combination when it is bound, which is what makes the
+	 * requirement true in every context rather than only in a real start. The reason it is listed
+	 * here as well is the message: this check runs before the first bean exists, so a container
+	 * started without the token stops with one short note naming it alongside anything else that is
+	 * missing, instead of a binding failure in the middle of a stack trace.
+	 */
+	private static final Map<String, String> AI = ordered(
+			Map.entry("helpdesk.ai.service-url",
+					"AI_SERVICE_URL: the base address of the AI service, for example http://localhost:8000"),
+			Map.entry("helpdesk.ai.internal-token",
+					"AI_INTERNAL_TOKEN: the secret shared with the AI service; it must match INTERNAL_TOKEN there"));
+
+	/**
 	 * Settings a deployment needs. The dev and test profiles bring their own values for these; any
 	 * other start, including one with a misspelled profile name or none at all, has to provide
 	 * them, because application.yml deliberately has no default for a database.
@@ -73,8 +89,32 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 		if (!environment.matchesProfiles("dev | test")) {
 			collectMissing(environment, DEPLOYMENT, missing);
 		}
+		// Only when the AI is switched on. A start with AI_ENABLED unset, or set to anything that is
+		// not "true", is a start that never calls the AI service and needs neither setting.
+		if (isOn(environment, "helpdesk.ai.enabled")) {
+			collectMissing(environment, AI, missing);
+		}
 		if (!missing.isEmpty()) {
 			throw new MissingSettingsException(missing);
+		}
+	}
+
+	/**
+	 * Whether a switch is on, using Spring's own idea of a boolean so that {@code true}, {@code on},
+	 * {@code yes} and {@code 1} all mean the same here as they do when the setting is bound.
+	 *
+	 * <p>A value that is not a boolean at all counts as off, deliberately. Saying what a bad
+	 * {@code AI_ENABLED=maybe} means is not this check's job - the binding of the properties reports
+	 * it, naming the property and the value - and letting the conversion failure out of here instead
+	 * would replace that message with a stack trace, from a point in the start where there is not yet
+	 * anything to turn it into a short note.
+	 */
+	private static boolean isOn(Environment environment, String property) {
+		try {
+			return environment.getProperty(property, Boolean.class, false);
+		}
+		catch (RuntimeException ex) {
+			return false;
 		}
 	}
 

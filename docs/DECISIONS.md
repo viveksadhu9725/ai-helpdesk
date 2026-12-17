@@ -1938,3 +1938,151 @@ Template:
 - Trade-off: `/v1/meta` needs the shared secret, like every route under `/v1`, so it cannot be read
   from a browser without one. It names models and prompt versions, which is more than a stranger
   needs to know about a deployment.
+
+## D98: The backend waits longer for the AI service than the AI service waits for the model (2026-12-17, task H-024)
+
+- Context: the AI service gives up on a generation after 20 seconds and on an embedding after 10
+  (D92), answers `503 {"code": "AI_UNAVAILABLE"}` itself, and writes one `ai.llm_calls` row saying
+  which model stalled (D96). The backend's own client has to pick a number too.
+- Decision: 25 seconds, as a constant in `AiClient` and deliberately **not** a setting. The connect
+  timeout is 5 seconds, which is a different question and gets a different answer.
+- Why longer, and why that is the whole point: whoever gives up first is the one who gets to explain
+  what happened. Let the AI service hit its own deadline and three useful things happen - it answers
+  with a code, it records which model timed out, and it stops talking to the model. Cut the socket
+  from the backend first and all three are lost: the backend sees a dead socket and can only guess,
+  the one table that would explain the outage has no row, and the service carries on spending quota
+  on an answer nobody is waiting for. Five seconds is enough headroom for the service to notice,
+  record and answer.
+- Why not a setting: a deployment able to lower it to 15 seconds could invert that ordering by
+  accident, and the symptom - occasional timeouts that no recorded call explains - is a miserable
+  thing to debug. The 20 seconds it has to stay above is in another service's code, so the
+  relationship cannot be checked at startup; it is checked by a test that asserts the two numbers
+  against each other, and by the comment that says why.
+- Why the connect timeout is short: an address nothing is listening on is a mistake in the
+  configuration or a service that is down, and neither gets better by waiting 25 seconds. It also
+  means the startup probe (D102) and any feature fail fast and clearly when the service is simply
+  not there.
+- Trade-off: a request can hold a thread for 25 seconds, so a slow AI service and enough concurrent
+  AI requests could use up Tomcat's threads. The per-user limit (D100) bounds how fast one account
+  can create them, and H-025 onwards runs this work after the commit on a pool of its own rather
+  than on the request thread.
+
+## D99: One exception and one code for every way an AI call can fail (2026-12-17, task H-024)
+
+- Context: a call to the AI service can fail in at least six ways - nothing listening, no answer in
+  time, a `5xx`, a `401` because the shared secret is wrong, another `4xx`, and a body that will not
+  parse. `ErrorCode.AI_UNAVAILABLE` has existed since the error codes were written.
+- Decision: all of them come out of `AiClient` as one `AiUnavailableException`, which the existing
+  `@RestControllerAdvice` turns into `503` with `"code": "AI_UNAVAILABLE"`. The detail is one of five
+  fixed sentences; the cause is attached for whoever catches it and is logged where it happened,
+  with the status, the path and the kind of failure.
+- Why one: the caller's options are the same in every case - carry on without the AI, or try again
+  later - so a client choosing between six codes would write the same branch six times. The
+  differences matter to whoever reads the log, and that is where they are.
+- What the caller is never told: the AI service's address, a class name, a status, or a line of a
+  stack. Those are the things that turn an error message into a map of the inside of a system. The
+  message is built from the fixed texts only, never from another library's message, because a parser
+  or an HTTP client will happily put the rejected value or the URL in its own.
+- Why a wrong secret says the same as any other rejection: which of them it was is a matter for
+  whoever can read the log, not for the person who asked for a suggested reply. The log says
+  exactly what to check - that `AI_INTERNAL_TOKEN` and `INTERNAL_TOKEN` hold the same value - and
+  prints neither half of it, because printing either puts a secret in the log.
+- A `200` with an empty body is treated as unreadable rather than as success with nothing in it: a
+  feature handed `null` would store "the model said nothing" as though it were an answer.
+- Trade-off: a client cannot tell "too slow" from "down" without reading the detail text, and the
+  detail text is English prose rather than a stable identifier. If that ever matters, the honest fix
+  is a second property on the body, not six codes.
+
+## D100: The AI limit counts per user, the login limit counts per address (2026-12-17, task H-024)
+
+- Context: `LoginRateLimiter` (D14) counts per pair of client address and email, and D76 established
+  that the address the backend can read on this platform is not reliably the visitor's - the proxy
+  answers from a pool, which left the login limit counting nothing at all until the CDN's own header
+  could be trusted (D78). Every AI call spends a provider's quota that the whole institute shares.
+- Decision: `AiRateLimiter`, the same fixed-window shape as the login limit, 20 requests per minute
+  keyed on the **authenticated user id**, configurable through
+  `helpdesk.ai.rate-limit.max-requests` and `helpdesk.ai.rate-limit.window`
+  (`AI_RATE_LIMIT_MAX_REQUESTS`, `AI_RATE_LIMIT_WINDOW`).
+- Why the user id and not the address: it sidesteps D76 entirely. The id comes from a token the
+  backend verified itself, it does not change with the network, it is not shared by a college's
+  whole campus, and it is exactly the thing being limited - an *account's* share of a quota. The
+  login limit cannot use it, because a login has no authenticated user yet; every AI call does. This
+  is also the per-account limit D14 rejected, and the reason it rejected it does not apply here:
+  locking somebody out of their own account is a real harm, and making them wait a minute for a
+  second summary of the same ticket is not.
+- Why 20 a minute: far above real use, which is the point. An agent working a queue might ask for a
+  reply, a summary and similar tickets on a handful of tickets a minute. The limit is invisible
+  until something is wrong - a stuck page retrying, a script, a bored person on the refresh button -
+  and then it stops at one account rather than at the service. It is a setting because a free tier's
+  real ceiling is a fact about a deployment, not about this code.
+- Why it is separate from `LoginRateLimiter` rather than a shared abstraction: two users of the same
+  algorithm is not yet three, and extracting it would mean changing `auth`, which is the one package
+  where a change costs a security review. Worth revisiting when a third limit appears.
+- Trade-off: the state is in memory, so it is per instance and lost on restart, exactly as D14 says
+  of the login limit. A second instance would double the allowance - and for a quota that is a worse
+  trade than it is for password guessing, because the quota is real money. That is the first thing
+  to move to Redis or a table if this ever runs twice.
+
+## D101: Calling the AI while it is switched off is a bug, not an outage (2026-12-17, task H-024)
+
+- Context: `AI_ENABLED=false` has to mean no HTTP call is attempted at all. What a feature gets if it
+  calls anyway was an open question.
+- Decision: with the AI off, `AiClient` holds no client object, so there is nothing to call with;
+  calling throws `AiDisabledException`, an `IllegalStateException`, which the advice logs with its
+  stack trace and answers as a plain `500`. A feature asks `AiClient.isEnabled()` first and does its
+  non-AI work when the answer is no.
+- Why not `503 AI_UNAVAILABLE`: that sentence means "the service is away, try again later". A
+  mistake in this codebase would then sit behind a message inviting the user to retry for ever, on a
+  deployment where there is nothing to retry. A 500 with a stack trace naming the path is seen by a
+  developer on the first run.
+- Why not return nothing: it is the worst of the three. A feature handed `null` or an empty
+  suggestion goes on to store it, set `ai_suggestion_status`, and write an event, and the ticket then
+  carries an answer that no model ever gave.
+- Why the absence of the client rather than a check at the top of the method: a check can be
+  forgotten by the next method added to the class. No object means the call cannot be made, and the
+  test points a disabled client at a *working* stub service with a *working* stub and shows that
+  nothing reaches it - which is the difference between "no call is attempted" and "there happened to
+  be nowhere to call".
+- Trade-off: `isEnabled()` is a condition every AI feature has to remember to ask. That is the price
+  of the switch meaning something; the exception is what makes forgetting it loud.
+
+## D102: The backend asks the AI service which provider it is running, and says so in its own log (2026-12-17, task H-024)
+
+- Context: D97 put `provider` on the AI service's `/health` and `/v1/meta` so that a service running
+  the scripted provider cannot be mistaken for one talking to a real model. That only helps somebody
+  reading the *AI service's* output.
+- Decision: when the AI is on, the backend calls `GET /v1/meta` once after it is ready and logs the
+  provider, the chat model, the embedding width and the prompt versions, with a warning of its own
+  when the answer is `fake`.
+- Why: the backend's log is where somebody looks first, and from the backend's side a service
+  answering from a script is indistinguishable from one talking to a model - the calls succeed, the
+  suggestions arrive, and they are nonsense. One line at startup turns a silent wrong configuration
+  into a visible one.
+- Why it cannot break the start: it runs on a daemon thread after `ApplicationReadyEvent`, and every
+  failure becomes a warning saying the backend has started anyway. The AI service is a separate
+  deployment and being down is a normal state of affairs; a backend that refused to start without it
+  would make an optional dependency a required one.
+- Trade-off: the answer is from startup and is never refreshed, so restarting the AI service onto
+  another provider leaves a stale line in the backend's log. Reporting it on an endpoint of the
+  backend's own would be better, and belongs with the admin usage page in H-038.
+
+## D103: The AI client speaks HTTP/1.1, pinned (2026-12-17, task H-024)
+
+- Context: `AiClient` is built on a `java.net.http.HttpClient`, whose default version is HTTP/2. The
+  AI service is reached over a plain `http://` address on an internal hop.
+- Decision: pin the client to `HTTP_1_1`.
+- Why, and this is a bug that was actually caught rather than a precaution: over cleartext the JDK
+  client does not simply speak HTTP/2. It sends the first request as HTTP/1.1 with an
+  `Upgrade: h2c` header - and an upgrade request is not allowed to carry a body. Against a server
+  that accepts the upgrade the first POST comes back as `Received RST_STREAM: Stream cancelled`,
+  which the backend can only report as a transport failure it knows nothing about. Every GET worked
+  perfectly throughout, so this hid until a test was written for the POST path; every AI feature
+  from classification onwards is a POST, so it would have surfaced in a task about classification
+  looking like a mysterious network fault.
+- Why nothing is lost: the AI service is uvicorn, which speaks only HTTP/1.1 anyway, so HTTP/2 was
+  never going to be negotiated with it in the first place - the hazard is a proxy in between that
+  does accept h2c. The hop is short and internal, the calls are a handful of sequential ones, so
+  multiplexing buys nothing, and the upgrade negotiation costs a round trip on every new connection.
+- The lesson kept with it: a code path that is structurally different needs its own test even when
+  it shares all the plumbing. Reading an answer and writing a body share the client, the converter
+  and the error handling here - and not the transport.

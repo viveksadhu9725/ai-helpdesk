@@ -444,6 +444,80 @@ cd backend
 
 In tests nothing waits: `TicketJobsTest` moves a `MutableClock` and starts the jobs itself.
 
+### The backend and the AI service
+
+The backend runs with the AI service or without it, and **without it is the default**. That is not
+laziness: the AI service is a separate thing to start, and every AI feature is an addition to a
+ticket rather than the thing that creates it, so a backend with no AI service is a working helpdesk
+with fewer buttons.
+
+**Without it** - nothing to do. `AI_ENABLED=false` in `.env.example`, no address and no secret
+needed, and the log says so once at startup:
+
+```
+i.g.v.helpdesk.ai.AiClient : The AI service is switched off (AI_ENABLED), so no AI feature will call it
+```
+
+**With it.** Start the AI service (below), then put three lines in `.env` - and the secret has to be
+the same on both sides:
+
+```ini
+AI_ENABLED=true
+AI_SERVICE_URL=http://localhost:8000
+AI_INTERNAL_TOKEN=<the same value as INTERNAL_TOKEN>
+```
+
+Switched on, both the address and the secret are **required**. Leave one out and the backend refuses
+to start and names it, the same way it does for the signing key:
+
+```
+2 required settings are missing
+    AI_SERVICE_URL: the base address of the AI service, for example http://localhost:8000
+    AI_INTERNAL_TOKEN: the secret shared with the AI service; it must match INTERNAL_TOKEN there
+```
+
+The address must be an absolute `http://` or `https://` one with a host. `localhost:8000` without a
+scheme is refused at startup rather than at the first call: it parses as a URI whose *scheme* is
+`localhost`, which is the kind of thing that looks right until nothing works.
+
+**What it says once it is on.** Right after the backend is ready it asks the AI service what it is
+running with and writes one line about it. This is worth reading: a service that came up on the
+scripted provider answers every AI feature from a list and looks perfectly healthy while doing it.
+
+```
+i.g.v.h.ai.AiServiceAnnouncer : The AI service answered: provider fake (scripted), embeddings of 768 numbers, prompts none yet
+i.g.v.h.ai.AiServiceAnnouncer : The AI service is running the scripted provider, so every AI answer is made up. Set LLM_PROVIDER on the AI service to talk to a real model.
+```
+
+If the service is down the backend starts anyway and says that instead - it never waits for it:
+
+```
+i.g.v.helpdesk.ai.AiClient     : The AI service at /v1/meta could not be reached (java.net.ConnectException: Connection refused)
+i.g.v.h.ai.AiServiceAnnouncer : Could not ask the AI service what it is running with. The backend has started anyway; AI features will answer 503 until the service is back.
+```
+
+**When a call fails.** Every way it can go wrong - nothing listening, no answer within 25 seconds, a
+`5xx`, a wrong secret, any other `4xx`, a body that will not parse - comes back to the caller as the
+same thing, and the details stay in the backend's log:
+
+```json
+{ "status": 503, "code": "AI_UNAVAILABLE", "detail": "The AI service cannot be reached right now. Please try again shortly.", "correlationId": "…" }
+```
+
+The 25 seconds is longer than the AI service's own 20-second deadline on purpose, so that the
+service is the one that gives up, answers with its own error and records which model stalled. The
+`correlationId` in that body is the same value the backend sent on to the AI service in
+`X-Correlation-Id`, so one word finds the log lines of both services for the same request.
+
+**How much one account may ask for.** 20 AI requests a minute per user, which an agent working a
+queue will never notice. Lower it with `AI_RATE_LIMIT_MAX_REQUESTS` and `AI_RATE_LIMIT_WINDOW` if a
+provider's free tier runs out. The count is in memory, so restarting the backend clears it.
+
+**In docker compose** the backend reaches the service by name - `docker-compose.yml` sets
+`AI_SERVICE_URL=http://ai-service:8000` itself - and the AI service only exists under
+`--profile full`. `AI_ENABLED=true` in `.env` with a plain `docker compose up` therefore gives a
+backend that starts and logs that it cannot reach the service, which is exactly what it should do.
+
 ## Run the AI service
 
 The AI service is a FastAPI application in `ai-service/`. Today it answers three questions: whether it and its database are working, which language model it is configured with, and whether the caller holds the secret it shares with the backend. The features that use the model - classification, retrieval, the assistant - come in the next steps. It needs the database, so start the infrastructure first.

@@ -2065,3 +2065,24 @@ Template:
 - Trade-off: the answer is from startup and is never refreshed, so restarting the AI service onto
   another provider leaves a stale line in the backend's log. Reporting it on an endpoint of the
   backend's own would be better, and belongs with the admin usage page in H-038.
+
+## D103: The AI client speaks HTTP/1.1, pinned (2026-12-17, task H-024)
+
+- Context: `AiClient` is built on a `java.net.http.HttpClient`, whose default version is HTTP/2. The
+  AI service is reached over a plain `http://` address on an internal hop.
+- Decision: pin the client to `HTTP_1_1`.
+- Why, and this is a bug that was actually caught rather than a precaution: over cleartext the JDK
+  client does not simply speak HTTP/2. It sends the first request as HTTP/1.1 with an
+  `Upgrade: h2c` header - and an upgrade request is not allowed to carry a body. Against a server
+  that accepts the upgrade the first POST comes back as `Received RST_STREAM: Stream cancelled`,
+  which the backend can only report as a transport failure it knows nothing about. Every GET worked
+  perfectly throughout, so this hid until a test was written for the POST path; every AI feature
+  from classification onwards is a POST, so it would have surfaced in a task about classification
+  looking like a mysterious network fault.
+- Why nothing is lost: the AI service is uvicorn, which speaks only HTTP/1.1 anyway, so HTTP/2 was
+  never going to be negotiated with it in the first place - the hazard is a proxy in between that
+  does accept h2c. The hop is short and internal, the calls are a handful of sequential ones, so
+  multiplexing buys nothing, and the upgrade negotiation costs a round trip on every new connection.
+- The lesson kept with it: a code path that is structurally different needs its own test even when
+  it shares all the plumbing. Reading an answer and writing a body share the client, the converter
+  and the error handling here - and not the transport.

@@ -91,11 +91,30 @@ public final class RequiredSettings implements ApplicationListener<ApplicationPr
 		}
 		// Only when the AI is switched on. A start with AI_ENABLED unset, or set to anything that is
 		// not "true", is a start that never calls the AI service and needs neither setting.
-		if (environment.getProperty("helpdesk.ai.enabled", Boolean.class, false)) {
+		if (isOn(environment, "helpdesk.ai.enabled")) {
 			collectMissing(environment, AI, missing);
 		}
 		if (!missing.isEmpty()) {
 			throw new MissingSettingsException(missing);
+		}
+	}
+
+	/**
+	 * Whether a switch is on, using Spring's own idea of a boolean so that {@code true}, {@code on},
+	 * {@code yes} and {@code 1} all mean the same here as they do when the setting is bound.
+	 *
+	 * <p>A value that is not a boolean at all counts as off, deliberately. Saying what a bad
+	 * {@code AI_ENABLED=maybe} means is not this check's job - the binding of the properties reports
+	 * it, naming the property and the value - and letting the conversion failure out of here instead
+	 * would replace that message with a stack trace, from a point in the start where there is not yet
+	 * anything to turn it into a short note.
+	 */
+	private static boolean isOn(Environment environment, String property) {
+		try {
+			return environment.getProperty(property, Boolean.class, false);
+		}
+		catch (RuntimeException ex) {
+			return false;
 		}
 	}
 

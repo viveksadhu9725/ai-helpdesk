@@ -73,6 +73,25 @@ public class AiClient implements AutoCloseable {
 	 */
 	static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
 
+	/**
+	 * HTTP/1.1, pinned, rather than the JDK client's default of HTTP/2.
+	 *
+	 * <p>Over a plain {@code http://} address the JDK client does not simply speak HTTP/2: it sends
+	 * the first request as HTTP/1.1 asking to be upgraded to h2c, and an upgrade request is not
+	 * allowed to carry a body. Against a server that accepts the upgrade - which the test's stub
+	 * service does, and so does many a proxy - the first POST is answered with the stream being
+	 * cancelled, and the backend sees a transport failure it can tell nothing useful about. Every AI
+	 * feature from classification onwards is a POST, so this is not a corner.
+	 *
+	 * <p>There is nothing to miss. The AI service is uvicorn, which speaks only HTTP/1.1 anyway; the
+	 * hop is a short internal one; and HTTP/2's multiplexing buys nothing for a handful of
+	 * sequential calls, while the upgrade negotiation costs a round trip on every new connection.
+	 */
+	static final HttpClient.Version HTTP_VERSION = HttpClient.Version.HTTP_1_1;
+
+	/** How far down a chain of causes to look for a timeout before giving up on the question. */
+	private static final int MAX_CAUSE_DEPTH = 20;
+
 	private static final Logger log = LoggerFactory.getLogger(AiClient.class);
 
 	private final AiProperties properties;
@@ -100,7 +119,10 @@ public class AiClient implements AutoCloseable {
 	AiClient(AiProperties properties, JsonMapper jsonMapper, Duration connectTimeout, Duration readTimeout) {
 		this.properties = properties;
 		if (properties.enabled()) {
-			this.httpClient = HttpClient.newBuilder().connectTimeout(connectTimeout).build();
+			this.httpClient = HttpClient.newBuilder()
+				.version(HTTP_VERSION)
+				.connectTimeout(connectTimeout)
+				.build();
 			this.restClient = buildRestClient(properties, jsonMapper, requestFactory(this.httpClient, readTimeout));
 			log.info("The AI service is switched on at {}", properties.serviceUrl());
 		}
@@ -198,12 +220,15 @@ public class AiClient implements AutoCloseable {
 	private AiUnavailableException answeredWithAFailure(String path, RestClientResponseException ex) {
 		int status = ex.getStatusCode().value();
 		if (status == 401 || status == 403) {
-			// The one failure with a single, fixable cause, so the log says what to go and check.
+			// The failure with a single likely cause, so the log says what to go and check first.
+			// It suggests rather than asserts: the AI service answers 401 when the secret is wrong,
+			// but a 403 could as easily come from a proxy or a network policy between the two, and a
+			// log that says flatly "the token is wrong" sends somebody to rotate a correct secret.
 			// Neither value is printed: it is the comparison that failed, and printing either half
 			// of it would put a secret in the log.
-			log.error("The AI service refused this backend's internal token ({} at {}). "
-					+ "AI_INTERNAL_TOKEN here and INTERNAL_TOKEN on the AI service must hold the same value.", status,
-					path);
+			log.error("The AI service refused this backend ({} at {}). First check that AI_INTERNAL_TOKEN here "
+					+ "and INTERNAL_TOKEN on the AI service hold the same value; a 403 can also come from "
+					+ "something between the two services.", status, path);
 			return new AiUnavailableException(AiUnavailableException.REJECTED, ex);
 		}
 		if (ex.getStatusCode().is5xxServerError()) {
@@ -234,7 +259,11 @@ public class AiClient implements AutoCloseable {
 	 * timeout being recognised as one.
 	 */
 	private static boolean isReadTimeout(ResourceAccessException ex) {
-		for (Throwable cause = ex; cause != null && cause.getCause() != cause; cause = cause.getCause()) {
+		// Bounded rather than "until the cause is null": a chain that loops back on itself would
+		// otherwise spin for ever on a request thread. No client here builds one, and the bound
+		// costs a counter, which is cheaper than being sure of that again later.
+		Throwable cause = ex;
+		for (int depth = 0; cause != null && depth < MAX_CAUSE_DEPTH; depth++, cause = cause.getCause()) {
 			String name = cause.getClass().getSimpleName();
 			if (name.contains("ConnectTimeout")) {
 				return false;
@@ -261,7 +290,10 @@ public class AiClient implements AutoCloseable {
 	 *
 	 * <p>The message converter is the application's own {@code JsonMapper}, so an answer from the
 	 * AI service is read under exactly the rules the backend's own API is read under, rather than
-	 * under a second set of Jackson defaults nobody configured.
+	 * under a second set of Jackson defaults nobody configured. It is the only converter, replacing
+	 * the defaults: this client speaks JSON to one service and an answer in anything else is an
+	 * answer it should refuse rather than half-understand. Sending a file to the knowledge-base
+	 * ingest, which is multipart, will mean adding a converter here on purpose.
 	 */
 	private static RestClient buildRestClient(AiProperties properties, JsonMapper jsonMapper,
 			ClientHttpRequestFactory requestFactory) {
@@ -280,11 +312,21 @@ public class AiClient implements AutoCloseable {
 			.build();
 	}
 
-	/** Closes the HTTP client with the application context, so its selector thread goes with it. */
+	/**
+	 * Closes the HTTP client with the application context, so its selector thread goes with it.
+	 * Spring calls this itself, because the bean is {@link AutoCloseable}.
+	 *
+	 * <p>{@code shutdownNow} rather than {@code close}: {@code close} waits for every request still
+	 * in flight, and this client waits up to 25 seconds for one. A stop that arrives while the
+	 * startup announcer is still waiting on an AI service that accepted the connection and then went
+	 * quiet would hold the whole shutdown for the rest of that time - which is the entire budget in
+	 * {@code spring.lifecycle.timeout-per-shutdown-phase}. Nothing in flight here is worth waiting
+	 * for: a request a caller has given up on cannot be delivered anywhere.
+	 */
 	@Override
 	public void close() {
 		if (this.httpClient != null) {
-			this.httpClient.close();
+			this.httpClient.shutdownNow();
 		}
 	}
 

@@ -5,9 +5,14 @@ import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
+import static org.assertj.core.api.Assertions.catchThrowable;
 
 import java.io.IOException;
 import java.net.ServerSocket;
@@ -225,6 +230,91 @@ class AiClientTest {
 			.doesNotContain("org.springframework")
 			.doesNotContain("java.net")
 			.doesNotContain("500");
+	}
+
+	@Test
+	void sendsAJsonBodyWithTheSecretAndTheCorrelationIdOnAPostToo() {
+		// The only converter this client has is the application's own JsonMapper, replacing the
+		// defaults, so writing a body is worth exercising and not only reading one.
+		MDC.put(CorrelationId.MDC_KEY, "post-request");
+		this.aiService.stubFor(post(urlEqualTo("/v1/classify")).willReturn(okJson("{\"provider\":\"fake\","
+				+ "\"models\":{\"chat\":\"c\",\"embedding\":\"e\"},\"embeddingDimensions\":768,"
+				+ "\"promptVersions\":{}}")));
+
+		AiMeta answer = this.client.post("/v1/classify", new ClassifyRequest("Printer jammed", 7), AiMeta.class);
+
+		assertThat(answer.provider()).isEqualTo("fake");
+		this.aiService.verify(postRequestedFor(urlEqualTo("/v1/classify"))
+			.withHeader(AiClient.TOKEN_HEADER, equalTo(TOKEN))
+			.withHeader(CorrelationId.HEADER, equalTo("post-request"))
+			.withHeader("Content-Type", containing("application/json"))
+			.withRequestBody(equalToJson("{\"title\":\"Printer jammed\",\"categoryId\":7}")));
+	}
+
+	@Test
+	void speaksHttp11SoThatARequestWithABodyIsNotRefusedAsAnUpgrade() {
+		// Over a plain http:// address the JDK client's default, HTTP/2, means "ask to be upgraded to
+		// h2c on the first request" - and an upgrade request may not carry a body. Against a server
+		// that accepts the upgrade, as the stub above does, every POST is answered with the stream
+		// cancelled. The POST tests here are the real guard; this says out loud what they are
+		// guarding, because the symptom looks like a network fault and nothing like this line.
+		assertThat(AiClient.HTTP_VERSION).isEqualTo(java.net.http.HttpClient.Version.HTTP_1_1);
+	}
+
+	@Test
+	void turnsEveryWayAPostCanFailIntoTheSameAnswerAsAGet() {
+		this.aiService.stubFor(post(urlEqualTo("/v1/classify")).willReturn(aResponse().withStatus(503)));
+
+		assertThatExceptionOfType(AiUnavailableException.class)
+			.isThrownBy(() -> this.client.post("/v1/classify", new ClassifyRequest("Printer jammed", 7), AiMeta.class))
+			.withMessage(AiUnavailableException.FAILED);
+	}
+
+	@Test
+	void ignoresAFieldTheAiServiceAddedThatThisBackendDoesNotKnowAbout() {
+		// The two services are deployed separately, so the AI service will sometimes be newer. A
+		// field it adds must not take every AI feature down until the backend is released as well.
+		this.aiService.stubFor(get(urlEqualTo("/v1/meta")).willReturn(okJson("{\"provider\":\"fake\","
+				+ "\"models\":{\"chat\":\"scripted\",\"embedding\":\"hashed\",\"reranker\":\"new-thing\"},"
+				+ "\"embeddingDimensions\":768,\"promptVersions\":{},\"somethingAddedLater\":42}")));
+
+		AiMeta meta = this.client.meta();
+
+		assertThat(meta.provider()).isEqualTo("fake");
+		assertThat(meta.models().chat()).isEqualTo("scripted");
+	}
+
+	@Test
+	void doesNotWaitForARequestNobodyIsWaitingForWhenItIsClosed() throws Exception {
+		// Shutting down must not be held up by a call in flight: the application's whole shutdown
+		// budget is 25 seconds, which is exactly how long one of these calls may take. A request a
+		// caller has already given up on cannot be delivered anywhere.
+		this.aiService.stubFor(get(urlEqualTo("/v1/meta"))
+			.willReturn(okJson(META).withFixedDelay((int) Duration.ofSeconds(10).toMillis())));
+		Thread caller = new Thread(() -> catchThrowable(this.client::meta));
+		caller.setDaemon(true);
+		caller.start();
+		waitUntilTheServiceHasTheRequest();
+
+		long startedAt = System.nanoTime();
+		this.client.close();
+		Duration took = Duration.ofNanos(System.nanoTime() - startedAt);
+
+		assertThat(took).isLessThan(Duration.ofSeconds(5));
+	}
+
+	private void waitUntilTheServiceHasTheRequest() throws InterruptedException {
+		for (int attempt = 0; attempt < 100; attempt++) {
+			if (!this.aiService.findAll(getRequestedFor(urlEqualTo("/v1/meta"))).isEmpty()) {
+				return;
+			}
+			Thread.sleep(50);
+		}
+		throw new AssertionError("The stub service never received the request");
+	}
+
+	/** A body shaped like the one H-025 will post; only its JSON matters here. */
+	private record ClassifyRequest(String title, int categoryId) {
 	}
 
 	private static AiClient clientFor(String baseUrl) {

@@ -167,6 +167,25 @@ class RequiredSettingsTest {
 		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
 	}
 
+	@ParameterizedTest
+	@ValueSource(strings = { "on", "yes", "1" })
+	void readsTheAiSwitchTheSameWayTheSettingsThemselvesAreRead(String on) {
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", on);
+
+		assertThatExceptionOfType(MissingSettingsException.class).isThrownBy(() -> RequiredSettings.check(environment))
+			.withMessageContaining("AI_SERVICE_URL");
+	}
+
+	@Test
+	void leavesAnAiSwitchThatIsNotABooleanToTheBindingToComplainAbout() {
+		// Not this check's job to say what AI_ENABLED=maybe means: the properties binding reports it
+		// by name and value. Letting the conversion failure out of here would replace that with a
+		// stack trace from a point in the start that has nothing to turn it into a short note.
+		MockEnvironment environment = prod().withProperty("helpdesk.ai.enabled", "maybe");
+
+		assertThatCode(() -> RequiredSettings.check(environment)).doesNotThrowAnyException();
+	}
+
 	@Test
 	void asksForNoAiSettingWhenNobodySaidAnythingAboutTheAi() {
 		assertThatCode(() -> RequiredSettings.check(prod())).doesNotThrowAnyException();

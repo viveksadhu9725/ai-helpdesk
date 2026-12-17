@@ -2086,3 +2086,148 @@ Template:
 - The lesson kept with it: a code path that is structurally different needs its own test even when
   it shares all the plumbing. Reading an answer and writing a body share the client, the converter
   and the error handling here - and not the transport.
+
+## D104: Classifying a ticket is three transactions, and PENDING is committed before the call (2026-12-17, task H-025)
+
+- Context: a new ticket is classified by a background thread that loads the ticket, calls the AI
+  service over HTTP, and writes what came back. The call is allowed up to 25 seconds.
+- Decision: three transactions, with the call in none of them. The first marks the ticket `PENDING`
+  and commits. The call then runs holding no database resources. A third writes the outcome.
+- Why PENDING has to be committed first: without it, a crash, a redeploy or a hard timeout in the
+  middle of a call leaves the ticket at `NONE` for ever, and nobody can tell a ticket that was never
+  asked about from one that was asked about and died trying. With it, a ticket stuck at `PENDING` is
+  a visible, countable thing - and in H-038's usage page, a number worth showing.
+- Why the call holds no transaction: a connection held open for 25 seconds is a connection out of a
+  pool of ten. A handful of tickets created together would be enough to starve every request in the
+  application of a database connection while a model thinks.
+- Trade-off: three transactions mean three round trips and a ticket that is read twice, and the
+  ticket can change between them. That is handled rather than prevented, see D105.
+
+## D105: A suggestion is not a change to the ticket, so it does not raise the version - and loses a clash (2026-12-17, task H-025)
+
+- Context: the five `ai_*` columns live on `tickets`, which carries a `@Version` for optimistic
+  locking. The background thread writes them in a transaction of its own, while an agent may be part
+  way through editing the same row.
+- Decision: the five fields are `@OptimisticLock(excluded = true)`, like `updated_at` already is. A
+  suggestion arriving does not raise the version. When the write loses a race against somebody
+  else's change, the suggestion is dropped with a warning and the ticket is left at `PENDING`.
+- Why excluded: a suggestion is something the application noticed about the ticket, not a change
+  somebody made to it. If it raised the version, an agent who opened the ticket a second before the
+  AI answered would have their save refused with "someone else changed this in the meantime" - and
+  nobody did. That is a robot having an opinion, not a conflict.
+- Why the suggestion loses rather than retries: the version is still in the UPDATE's WHERE clause,
+  so a concurrent change still makes the write fail, which is what makes the clash visible at all. At
+  that point the agent knows more than the model, the ticket they changed may no longer be the
+  ticket that was classified, and a stale suggestion is worth less than a failed save. Retrying would
+  mean re-reading and re-deciding on a ticket whose text may have changed, for a suggestion nobody is
+  waiting for.
+- Trade-off: a ticket can be left at `PENDING` with no suggestion and nothing else coming. It is not
+  retried today. `FAILED` would be a lie - nothing failed - so `PENDING` is the honest state, and the
+  warning names the ticket for anybody who wants to ask again.
+- Accepting a suggestion *does* raise the version, because that changes the category and the
+  priority, which are the ticket itself.
+
+## D106: The model's answer is checked before it is believed (2026-12-17, task H-025)
+
+- Context: the AI service asks for an answer in a fixed JSON shape and the provider is told to follow
+  a schema. A schema is a request, not a guarantee, and the answer decides what a ticket looks like.
+- Decision: the AI service checks every field, and repairs what can honestly be repaired while
+  refusing what cannot. A category id it was never offered becomes `null`. A confidence outside 0 to
+  1 is brought into range. Reasoning longer than 500 characters is cut. A priority that is not one of
+  the four, or a confidence that is missing or not a number, is refused as `LLMRefusedError` - which
+  the backend sees as a service that could not answer, and the ticket becomes `FAILED`.
+- Why repair some and refuse others: a hallucinated category and an out-of-range confidence have an
+  obvious honest reading ("it chose nothing I offered", "it is as sure as it is possible to be"). An
+  unknown priority does not. Defaulting it to `MEDIUM` would put a value on somebody's ticket that
+  nothing stands behind, and `MEDIUM` is indistinguishable from a real answer afterwards.
+- Why it is checked twice: the backend's `ClassifyResult` clamps and rounds again on arrival. Not
+  distrust of the other service, but the rule that a value crossing a network is input - and
+  `ai_confidence` is `numeric(4,3)`, so a value the database would reject costs a whole
+  classification for something that could have been rounded.
+
+## D107: A classification the system started does not count against the per-user AI rate limit (2026-12-17, task H-025)
+
+- Context: H-024 added `AiRateLimiter`, 20 AI requests a minute keyed on the signed-in user's id.
+  Classification is started by the application when a ticket is created, not by anybody asking for it.
+- Decision: it is not counted. `AiRateLimiter` is used only by the endpoints where a user asks the
+  AI for something themselves.
+- Why: the limiter exists to stop one account burning the shared quota, and it is keyed on a user id
+  this call does not have. Counting it against the customer who created the ticket would be worse
+  than not counting it - their own later use of the AI assistant would be refused because of work
+  they never asked for and cannot see.
+- What holds it back instead: ticket creation has its own limits, and the AI pool is two threads with
+  a bounded queue, so the rate of classification is the rate of ticket creation and no more.
+- Trade-off: a flood of created tickets is a flood of model calls, with nothing per-user in the way.
+  A global cap on AI spending is a real gap and belongs with the usage page in H-038.
+
+## D108: `AI_SUGGESTION_ACCEPTED` means a person agreed (2026-12-17, task H-025)
+
+- Context: a suggestion can be applied to a ticket in two ways - an agent accepts it, or
+  `ai.auto_apply_classification` applies a confident one with nobody looking.
+- Decision: only the agent's acceptance writes `AI_SUGGESTION_ACCEPTED`. Auto-apply writes
+  `AI_CLASSIFIED` and then `CATEGORY_CHANGED` and `PRIORITY_CHANGED` with a null actor, and no
+  acceptance event.
+- Why: the acceptance rate is the measure of whether the classification is any good, and it is only
+  worth anything if it counts people agreeing. If switching a setting on counted as agreement, the
+  number would go up the moment somebody stopped checking - exactly backwards.
+- The null actor is the same point from the other side: the audit log says the system changed the
+  category, and does not put an agent's name against a decision they never made.
+
+## D109: Auto-apply needs all three conditions, and an inactive category is a fourth way to stop (2026-12-17, task H-025)
+
+- Context: `ai.auto_apply_classification` lets a confident suggestion be applied without anybody
+  accepting it.
+- Decision: it applies only when the setting is on **and** the customer chose no category themselves
+  **and** the confidence is at least 0.85. Separately, if the suggested category has been switched
+  off between the suggestion and the write, nothing is applied and the suggestion stays `SUGGESTED`.
+- Why each: the setting is the admin's consent. The customer's own choice is not overruled by a
+  machine, however sure the machine is - they know what they asked about. 0.85 is the line between a
+  suggestion worth acting on unseen and one worth a glance.
+- Why the inactive category is a guard and not a fourth condition: an admin switching a category off
+  means it should stop being used, and applying it anyway would put a ticket in a category that is
+  not on offer. Leaving the suggestion as `SUGGESTED` means an agent still sees what the AI thought;
+  accepting it then answers `409 CONFLICT`, which is the truth - the category is gone.
+
+## D110: Turning a suggestion down changes the ticket's state but writes no history (2026-12-17, task H-025)
+
+- Context: `ticket_events` records what happened to a ticket, and a guard test requires every
+  endpoint that changes a ticket to leave a trace.
+- Decision: rejecting a suggestion sets `ai_suggestion_status` to `REJECTED`, keeps the suggested
+  values, and writes no event. It is listed in the guard as the one endpoint that deliberately
+  writes none.
+- Why: nothing happened to the ticket. Its category, priority, status and text are exactly what they
+  were; what changed is only what the application still has to offer about it. An entry saying "an
+  agent disagreed with a robot" is not part of a ticket's story.
+- Why the suggested values are kept: so the UI can still show what was turned down, and so the share
+  of suggestions people accept can be counted at all - a rejection that erased itself would leave
+  only the accepted ones to count.
+- Trade-off: who rejected it, and when, is not recorded, so an agent cannot be asked about it later.
+  Recording it would need an `AI_SUGGESTION_REJECTED` type, which means a migration extending the
+  `ticket_events` type constraint; worth doing when somebody actually wants the number, not before.
+
+## D111: With no categories to choose from, the model is not asked (2026-12-17, task H-025)
+
+- Context: `POST /v1/classify` is sent the categories it may choose from. A helpdesk with every
+  category switched off sends an empty list.
+- Decision: an empty list is legal and is answered without calling the model at all - no category, a
+  priority of `MEDIUM`, a confidence of 0, and a sentence saying why.
+- Why: there is no answer the model could give to "choose one of these: (nothing)" that is worth
+  paying for, and asking it would invite exactly the hallucinated id the checks then have to throw
+  away. The priority could in principle still be judged, but a call whose only useful output is one
+  enum value is not worth the 25-second budget and the quota.
+- Trade-off: a suggestion with a confidence of 0 is stored as if the model had been unsure, rather
+  than as "nothing was asked". The status is still `SUGGESTED`, so an agent sees it and can act on it.
+
+## D112: A recorded call says the model answered, even when the answer was useless (2026-12-17, task H-025)
+
+- Context: `RecordedProvider` writes one `ai.llm_calls` row per call, with `success` and a duration.
+  The feature then checks the answer and may refuse it.
+- Decision: a call whose answer is later refused is still recorded as a successful call. The refusal
+  shows up in the log and in the `503` the backend gets, not in the row.
+- Why: the row is about the call to the model - it was made, it cost tokens and seconds, and it came
+  back. Marking it failed would make the usage figures wrong in the direction that matters, by
+  hiding spend that really happened. Whether the answer was usable is the feature's own judgement,
+  made after the provider was done.
+- Trade-off: "how often does the model answer something we cannot use?" cannot be asked of
+  `ai.llm_calls` today. A column for it is a migration, and H-038 is where the question will first be
+  asked in earnest.

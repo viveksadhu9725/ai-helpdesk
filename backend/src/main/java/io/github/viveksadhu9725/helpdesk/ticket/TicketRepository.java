@@ -31,6 +31,14 @@ public interface TicketRepository extends JpaRepository<Ticket, Long>, JpaSpecif
 	@EntityGraph(attributePaths = { "category", "customer", "assignee" })
 	Optional<Ticket> findWithDetailsById(Long id);
 
+	/**
+	 * The same, with the AI's suggested category as well, for the endpoints that read or decide about a
+	 * suggestion. Without the graph, reading the suggested category's name would be another query per
+	 * ticket, and a deleted one would come out as an exception from a lazy proxy rather than as null.
+	 */
+	@EntityGraph(attributePaths = { "category", "customer", "assignee", "aiSuggestedCategory" })
+	Optional<Ticket> findWithAiSuggestionById(Long id);
+
 	/** Empty both for an unknown ticket and for one that belongs to someone else. */
 	@EntityGraph(attributePaths = { "category", "customer", "assignee" })
 	Optional<Ticket> findByIdAndCustomerId(Long id, Long customerId);

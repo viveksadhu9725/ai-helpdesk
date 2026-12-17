@@ -1045,7 +1045,9 @@ Agents and admins only. One [page](#lists-and-paging) of events, oldest first. `
 | `COMMENTED` | A comment or a status note | `null` | `PUBLIC` or `INTERNAL` |
 | `ESCALATED` | The customer escalated the ticket; the reason is on the ticket. With actor `null`: a missed deadline raised the priority | `null` | `null` |
 | `SLA_BREACHED` | A deadline was missed. The actor is always `null` | `null` | `FIRST_RESPONSE` or `RESOLUTION` |
-| `AI_CLASSIFIED`, `AI_SUGGESTION_ACCEPTED`, `MARKED_DUPLICATE` | Reserved for features that don't exist yet | | |
+| `AI_CLASSIFIED` | The AI suggested a category and a priority for the ticket. The actor is always `null`. See [the AI's suggestion](#the-ais-suggestion) | `null` | `null` |
+| `AI_SUGGESTION_ACCEPTED` | An agent agreed with that suggestion. The `CATEGORY_CHANGED` and `PRIORITY_CHANGED` it caused are written beside it. Applying a suggestion automatically does **not** write this event | `null` | `null` |
+| `MARKED_DUPLICATE` | Reserved for a feature that doesn't exist yet | | |
 
 One request can write several events, one for each fact. An agent who starts a free ticket with a note leaves `STATUS_CHANGED`, `ASSIGNED` and `COMMENTED`. A request that changes nothing, such as assigning the current assignee again, leaves none.
 
@@ -1058,6 +1060,74 @@ Events never contain the text of a ticket or a comment. Tickets from before this
 
 ```bash
 curl -s "http://localhost:8080/api/v1/tickets/1042/events?size=50" -H "Authorization: Bearer $TOKEN"
+```
+
+## The AI's suggestion
+
+Shortly after a ticket is created, the AI suggests a category and a priority for it. Nobody has to ask: the backend sends the ticket's title, its description and the active categories to the AI service by itself, and stores what comes back. The ticket is **not** changed by this - the suggestion sits beside the ticket until an agent accepts or rejects it. On a deployment running without an AI service nothing happens at all and every ticket stays at `NONE`.
+
+The whole thing runs in the background, so a suggestion appears a second or two after the ticket, not with it.
+
+### GET /api/v1/tickets/{ticketId}/ai/classification
+
+Agents and admins only.
+
+```json
+{
+  "ticketId": 1042,
+  "status": "SUGGESTED",
+  "suggestedCategory": { "id": 2, "name": "Billing / Fees", "active": true },
+  "suggestedPriority": "HIGH",
+  "confidence": 0.880,
+  "classifiedAt": "2026-12-09T09:30:12Z"
+}
+```
+
+| `status` | What it means |
+|---|---|
+| `NONE` | Nobody has asked the AI about this ticket. Normal for every ticket where no AI service is running, and for tickets created before this feature |
+| `PENDING` | The AI has been asked and has not answered yet |
+| `SUGGESTED` | There is a suggestion waiting for an agent to decide about |
+| `ACCEPTED` | It was applied to the ticket, by an agent or by the setting below |
+| `REJECTED` | An agent turned it down. The suggested values are kept, so you can still see what was turned down |
+| `FAILED` | The AI service could not answer. Nothing was suggested and nothing was changed |
+
+- **`suggestedCategory`** is `null` when the AI found none of the categories fitting, which is a real answer and not a failure. `active` is `false` when an admin has switched that category off since; such a suggestion can no longer be accepted.
+- **`confidence`** is between 0 and 1, to three decimal places, and is `null` until there is a suggestion.
+- A `status` of `NONE` is an answer, not a missing thing: there is no `404` here except for a ticket that does not exist.
+
+### POST /api/v1/tickets/{ticketId}/ai/classification/accept
+
+Agents and admins only, and only while the status is `SUGGESTED`. Puts the suggested category and priority on the ticket, sets the status to `ACCEPTED`, and answers the same body as the GET. Changing the priority moves the ticket's deadlines, exactly as changing it by hand does.
+
+The history gets `AI_SUGGESTION_ACCEPTED` plus a `CATEGORY_CHANGED` and a `PRIORITY_CHANGED` for whatever actually changed, all with you as the actor.
+
+### POST /api/v1/tickets/{ticketId}/ai/classification/reject
+
+Agents and admins only, and only while the status is `SUGGESTED`. Sets the status to `REJECTED` and changes nothing about the ticket. The suggested values stay, so the UI can still show them. Nothing is written to the ticket's history, because nothing happened to the ticket.
+
+| Problem | Answer |
+|---|---|
+| A customer asks about any of the three, their own ticket included | `403 FORBIDDEN` "Only agents and admins can work with the AI's suggestions." |
+| Unknown ticket or, for a customer, someone else's | `404 NOT_FOUND` "Ticket not found" |
+| Accepting or rejecting when the status is not `SUGGESTED` | `409 CONFLICT` "There is no AI suggestion waiting for a decision on this ticket." |
+| Accepting a suggestion whose category has been switched off since | `409 CONFLICT` "The suggested category is no longer available. Set the category by hand instead." The suggestion is left as it was |
+| The ticket is `CLOSED` | `409 CONFLICT` "A closed ticket can't be changed." |
+
+### Applying suggestions automatically
+
+The setting [`ai.auto_apply_classification`](#settings-admin-only) lets the system apply a suggestion with nobody looking at it. It is off by default, and when it is on a suggestion is applied only when **all three** hold:
+
+- the setting is on, **and**
+- the customer chose no category themselves - their own choice is never overruled, **and**
+- the confidence is at least **0.85**.
+
+The ticket then goes straight to `ACCEPTED` and the `CATEGORY_CHANGED` and `PRIORITY_CHANGED` events are written with no actor, so the history says the system did it. No `AI_SUGGESTION_ACCEPTED` is written: nobody agreed with anything.
+
+```bash
+# What does the AI think about this ticket, and apply it if it looks right
+curl -s http://localhost:8080/api/v1/tickets/1042/ai/classification -H "Authorization: Bearer $AGENT"
+curl -s -X POST http://localhost:8080/api/v1/tickets/1042/ai/classification/accept -H "Authorization: Bearer $AGENT"
 ```
 
 ## Notifications

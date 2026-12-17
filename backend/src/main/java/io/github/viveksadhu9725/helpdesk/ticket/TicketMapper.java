@@ -1,6 +1,8 @@
 package io.github.viveksadhu9725.helpdesk.ticket;
 
 import io.github.viveksadhu9725.helpdesk.category.Category;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.AiClassificationResponse;
+import io.github.viveksadhu9725.helpdesk.ticket.dto.AiClassificationResponse.SuggestedCategory;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse.AssigneeRef;
 import io.github.viveksadhu9725.helpdesk.ticket.dto.TicketResponse.CategoryRef;
@@ -26,6 +28,18 @@ public final class TicketMapper {
 				ticket.getClosedAt(), ticket.isFirstResponseBreached(), ticket.isResolutionBreached(),
 				ticket.getEscalatedAt(), ticket.getEscalationReason(), commentCount, ticket.getCreatedAt(),
 				ticket.getUpdatedAt(), ticket.getVersion());
+	}
+
+	/**
+	 * What the AI suggested for a ticket. Reads the suggested category, so it should already be loaded
+	 * with the ticket ({@link TicketRepository#findWithAiSuggestionById}).
+	 */
+	public static AiClassificationResponse toAiClassification(Ticket ticket) {
+		Category suggested = ticket.getAiSuggestedCategory();
+		return new AiClassificationResponse(ticket.getId(), ticket.getAiSuggestionStatus(),
+				suggested == null ? null
+						: new SuggestedCategory(suggested.getId(), suggested.getName(), suggested.isActive()),
+				ticket.getAiSuggestedPriority(), ticket.getAiConfidence(), ticket.getAiClassifiedAt());
 	}
 
 	private static CategoryRef category(Category category) {

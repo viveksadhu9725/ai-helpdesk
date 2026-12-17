@@ -54,6 +54,16 @@ public final class TicketAction {
 		return changes.getLast().assigneeId();
 	}
 
+	/**
+	 * Whether this is a ticket that has just been raised, rather than a change to one that already
+	 * existed. A ticket is created exactly once, so anything that only makes sense for a new ticket -
+	 * asking the AI what it is about, for one - can hang off this and cannot start itself again as a
+	 * reaction to its own work.
+	 */
+	public boolean isCreated() {
+		return any(TicketEventType.CREATED, change -> true);
+	}
+
 	/** Whether the ticket was given to the current assignee just now. */
 	public boolean isAssigned() {
 		return assigneeId() != null && any(TicketEventType.ASSIGNED, change -> true);

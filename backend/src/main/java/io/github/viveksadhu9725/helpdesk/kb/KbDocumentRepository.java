@@ -28,4 +28,14 @@ public interface KbDocumentRepository extends JpaRepository<KbDocument, Long> {
 			""")
 	List<KbDocumentResponse> list();
 
+	/**
+	 * The names of the files uploaded so far.
+	 *
+	 * <p>For the demo seeding, which asks "are these documents here already?" on every start. One
+	 * column of a few rows, and not {@link #list()}, because the answer to that question is a set of
+	 * names and nothing else.
+	 */
+	@Query("select d.filename from KbDocument d")
+	List<String> filenames();
+
 }

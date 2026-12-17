@@ -93,6 +93,17 @@ public class KbDocumentService {
 		return documents.list();
 	}
 
+	/**
+	 * The names of the files uploaded so far, for a caller deciding whether to upload one.
+	 *
+	 * @param actorId the admin asking
+	 */
+	@Transactional(readOnly = true)
+	public List<String> filenames(long actorId) {
+		adminAccess.requireActiveAdmin(actorId);
+		return documents.filenames();
+	}
+
 	/** @throws NotFoundException if there is no such document */
 	@Transactional(readOnly = true)
 	public KbDocumentResponse get(long actorId, long documentId) {

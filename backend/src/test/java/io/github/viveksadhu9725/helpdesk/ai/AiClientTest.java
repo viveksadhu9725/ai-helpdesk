@@ -1,11 +1,14 @@
 package io.github.viveksadhu9725.helpdesk.ai;
 
+import static com.github.tomakehurst.wiremock.client.WireMock.aMultipart;
 import static com.github.tomakehurst.wiremock.client.WireMock.aResponse;
 import static com.github.tomakehurst.wiremock.client.WireMock.absent;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalTo;
 import static com.github.tomakehurst.wiremock.client.WireMock.get;
 import static com.github.tomakehurst.wiremock.client.WireMock.getRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.delete;
+import static com.github.tomakehurst.wiremock.client.WireMock.deleteRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.equalToJson;
 import static com.github.tomakehurst.wiremock.client.WireMock.post;
 import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
@@ -13,9 +16,11 @@ import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.assertj.core.api.Assertions.catchThrowable;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import org.junit.jupiter.api.AfterEach;
@@ -29,6 +34,8 @@ import com.github.tomakehurst.wiremock.WireMockServer;
 import com.github.tomakehurst.wiremock.core.WireMockConfiguration;
 
 import io.github.viveksadhu9725.helpdesk.ai.dto.AiMeta;
+import io.github.viveksadhu9725.helpdesk.ai.dto.KbIngestRequest;
+import io.github.viveksadhu9725.helpdesk.ai.dto.KbIngestResult;
 import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
 import io.github.viveksadhu9725.helpdesk.common.error.ErrorCode;
 
@@ -45,6 +52,8 @@ import tools.jackson.databind.json.JsonMapper;
 class AiClientTest {
 
 	private static final String TOKEN = "a-secret-nobody-should-see-in-a-log";
+
+	private static final String KB_DOCUMENTS = "/v1/kb/documents";
 
 	private static final String META = """
 			{"provider":"fake","models":{"chat":"scripted","embedding":"hashed"},
@@ -313,6 +322,135 @@ class AiClientTest {
 		throw new AssertionError("The stub service never received the request");
 	}
 
+	@Test
+	void sendsADocumentAsAFormWithTheFileAsAPartOfItsOwn() {
+		MDC.put(CorrelationId.MDC_KEY, "upload-request");
+		this.aiService.stubFor(post(urlEqualTo(KB_DOCUMENTS)).willReturn(okJson("{\"chunks\":7}")));
+
+		KbIngestResult indexed = this.client.indexDocument(new KbIngestRequest(42, "Fees and refunds",
+				"fees.md", "text/markdown", "Refunds are paid within 14 days.".getBytes(StandardCharsets.UTF_8)));
+
+		assertThat(indexed.chunks()).isEqualTo(7);
+		this.aiService.verify(postRequestedFor(urlEqualTo(KB_DOCUMENTS))
+			.withHeader(AiClient.TOKEN_HEADER, equalTo(TOKEN))
+			.withHeader(CorrelationId.HEADER, equalTo("upload-request"))
+			.withHeader("Content-Type", containing("multipart/form-data"))
+			// The AI service reads documentId and title as form fields and the file as a file, so the
+			// parts have to arrive named, and the file one with its own name and type: that is how the
+			// other side knows whether to read it with pypdf or as text.
+			.withRequestBodyPart(aMultipart("documentId").withBody(equalTo("42")).build())
+			.withRequestBodyPart(aMultipart("title").withBody(equalTo("Fees and refunds")).build())
+			.withRequestBodyPart(aMultipart("file").withHeader("Content-Type", containing("text/markdown"))
+				.withBody(equalTo("Refunds are paid within 14 days."))
+				.build()));
+		assertThat(theLastRequest().getBodyAsString()).contains("filename=\"fees.md\"");
+	}
+
+	@Test
+	void sendsJsonAndFormsFromOneClientWithoutEitherGettingInTheOthersWay() {
+		// This client's converters are set by hand, replacing the defaults, so that a secret cannot be
+		// handed to a converter nobody chose. Until this task there was exactly one of them and it
+		// wrote JSON; a form converter had to be added beside it. Both paths are exercised here, from
+		// one client and in one test, because the mistake to guard against is not "multipart does not
+		// work" - that would be obvious - but "adding it changed how JSON is written", which would be
+		// discovered by every other AI feature at once.
+		this.aiService.stubFor(post(urlEqualTo("/v1/classify")).willReturn(okJson("{\"provider\":\"fake\","
+				+ "\"models\":{\"chat\":\"c\",\"embedding\":\"e\"},\"embeddingDimensions\":768,"
+				+ "\"promptVersions\":{}}")));
+		this.aiService.stubFor(post(urlEqualTo(KB_DOCUMENTS)).willReturn(okJson("{\"chunks\":3}")));
+
+		AiMeta classified = this.client.post("/v1/classify", new ClassifyRequest("Printer jammed", 7), AiMeta.class);
+		KbIngestResult indexed = this.client.indexDocument(aDocument());
+		AiMeta classifiedAgain = this.client.post("/v1/classify", new ClassifyRequest("Printer jammed", 7),
+				AiMeta.class);
+
+		assertThat(classified.provider()).isEqualTo("fake");
+		assertThat(indexed.chunks()).isEqualTo(3);
+		assertThat(classifiedAgain.provider()).isEqualTo("fake");
+		this.aiService.verify(2, postRequestedFor(urlEqualTo("/v1/classify"))
+			.withHeader("Content-Type", containing("application/json"))
+			.withRequestBody(equalToJson("{\"title\":\"Printer jammed\",\"categoryId\":7}")));
+	}
+
+	@ParameterizedTest
+	@ValueSource(ints = { 413, 422 })
+	void keepsTheAiServicesOwnCodeWhenItRefusesADocument(int status) {
+		// 422 and 413 mean the service looked at the document and said what is wrong with it, which is
+		// the admin's to act on rather than an outage. The code is what the backend turns into the
+		// sentence shown beside the document, so losing it would turn every refusal into "try again".
+		this.aiService.stubFor(post(urlEqualTo(KB_DOCUMENTS)).willReturn(aResponse().withStatus(status)
+			.withHeader("Content-Type", "application/problem+json")
+			.withBody("{\"code\":\"DOCUMENT_UNREADABLE\",\"detail\":\"There is no text in this PDF.\"}")));
+
+		AiUnavailableException refused = catchThrowableOfType(AiUnavailableException.class,
+				() -> this.client.indexDocument(aDocument()));
+
+		assertThat(refused).hasMessage(AiUnavailableException.REJECTED);
+		assertThat(refused.serviceCode()).isEqualTo("DOCUMENT_UNREADABLE");
+	}
+
+	@Test
+	void hasNoCodeToCarryWhenARefusalCameFromSomethingThatIsNotTheAiService() {
+		// A proxy between the two services answers 413 with an HTML page of its own. Reading a code
+		// out of that must come out as "no code", not as a second failure while the first is being
+		// handled.
+		this.aiService.stubFor(post(urlEqualTo(KB_DOCUMENTS)).willReturn(aResponse().withStatus(413)
+			.withHeader("Content-Type", "text/html")
+			.withBody("<html><body><h1>413 Request Entity Too Large</h1></body></html>")));
+
+		AiUnavailableException refused = catchThrowableOfType(AiUnavailableException.class,
+				() -> this.client.indexDocument(aDocument()));
+
+		assertThat(refused).hasMessage(AiUnavailableException.REJECTED);
+		assertThat(refused.serviceCode()).isNull();
+	}
+
+	@Test
+	void asksTheAiServiceToDeleteAChunkSetWithADeleteAndNotAGet() {
+		// Only DELETE is routed there. A GET would come back 405, which reads as "the service refused
+		// the document" and sends somebody looking at the document instead of at this line.
+		this.aiService.stubFor(delete(urlEqualTo("/v1/kb/documents/42")).willReturn(okJson("{\"deleted\":5}")));
+
+		assertThat(this.client.deleteDocumentChunks(42)).isEqualTo(5);
+
+		this.aiService.verify(deleteRequestedFor(urlEqualTo("/v1/kb/documents/42"))
+			.withHeader(AiClient.TOKEN_HEADER, equalTo(TOKEN)));
+	}
+
+	@Test
+	void waitsFarLongerForADocumentThanForAnythingElseBeforeGivingUp() {
+		// Indexing embeds every chunk of a document, so the wait is minutes where a classification's
+		// is seconds. Both clients sit on one HttpClient; this proves they really do have different
+		// waits, which a single shared request factory would silently undo.
+		AiProperties properties = new AiProperties(true, this.aiService.baseUrl(), TOKEN,
+				new AiProperties.RateLimit(20, Duration.ofMinutes(1)));
+		this.aiService.stubFor(post(urlEqualTo(KB_DOCUMENTS))
+			.willReturn(okJson("{\"chunks\":1}").withFixedDelay((int) Duration.ofSeconds(1).toMillis())));
+		this.aiService.stubFor(post(urlEqualTo("/v1/classify"))
+			.willReturn(okJson("{}").withFixedDelay((int) Duration.ofSeconds(1).toMillis())));
+
+		try (AiClient impatientExceptForDocuments = new AiClient(properties, JsonMapper.builder().build(),
+				Duration.ofSeconds(2), Duration.ofMillis(200), Duration.ofSeconds(5))) {
+			assertThat(impatientExceptForDocuments.indexDocument(aDocument()).chunks()).isEqualTo(1);
+
+			assertThatExceptionOfType(AiUnavailableException.class)
+				.isThrownBy(() -> impatientExceptForDocuments.post("/v1/classify", new ClassifyRequest("x", 1),
+						AiMeta.class))
+				.withMessage(AiUnavailableException.TOO_SLOW);
+		}
+	}
+
+	private static KbIngestRequest aDocument() {
+		return new KbIngestRequest(42, "Fees and refunds", "fees.md", "text/markdown",
+				"Refunds are paid within 14 days.".getBytes(StandardCharsets.UTF_8));
+	}
+
+	private com.github.tomakehurst.wiremock.verification.LoggedRequest theLastRequest() {
+		var requests = this.aiService.findAll(postRequestedFor(urlEqualTo(KB_DOCUMENTS)));
+		assertThat(requests).isNotEmpty();
+		return requests.get(requests.size() - 1);
+	}
+
 	/** A body shaped like the one H-025 will post; only its JSON matters here. */
 	private record ClassifyRequest(String title, int categoryId) {
 	}
@@ -320,7 +458,8 @@ class AiClientTest {
 	private static AiClient clientFor(String baseUrl) {
 		AiProperties properties = new AiProperties(true, baseUrl, TOKEN,
 				new AiProperties.RateLimit(20, Duration.ofMinutes(1)));
-		return new AiClient(properties, JsonMapper.builder().build(), Duration.ofSeconds(2), Duration.ofSeconds(2));
+		return new AiClient(properties, JsonMapper.builder().build(), Duration.ofSeconds(2), Duration.ofSeconds(2),
+				Duration.ofSeconds(2));
 	}
 
 	private static com.github.tomakehurst.wiremock.client.ResponseDefinitionBuilder okJson(String body) {

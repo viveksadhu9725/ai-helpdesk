@@ -12,6 +12,7 @@ import org.springframework.context.MessageSourceResolvable;
 import org.springframework.core.ResolvableType;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.dao.PessimisticLockingFailureException;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
@@ -30,6 +31,7 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
 import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
+import org.springframework.util.unit.DataSize;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 
@@ -47,6 +49,17 @@ import io.github.viveksadhu9725.helpdesk.common.correlation.CorrelationId;
  */
 @RestControllerAdvice
 public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
+
+	/**
+	 * The largest file this application accepts, read from
+	 * {@code spring.servlet.multipart.max-file-size} so that the sentence an oversized upload is
+	 * answered with cannot drift away from the limit that refused it.
+	 */
+	private final DataSize maxFileSize;
+
+	public GlobalExceptionHandler(@Value("${spring.servlet.multipart.max-file-size}") DataSize maxFileSize) {
+		this.maxFileSize = maxFileSize;
+	}
 
 	private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
@@ -104,29 +117,6 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 			.body(problem(HttpStatus.BAD_REQUEST,
 					"The query string is not valid. Special characters must be encoded, for example % as %25.",
 					ErrorCode.VALIDATION_FAILED));
-	}
-
-	/**
-	 * An upload past {@code spring.servlet.multipart.max-file-size}, refused while the body was being
-	 * read.
-	 *
-	 * <p>Mapped here on purpose. Without it the failure escapes as a 500 built by the servlet
-	 * container - an HTML error page in production, and in any case not the problem document with a
-	 * {@code code} that every other error in this API is - so a client would have to tell this one
-	 * failure apart from all the others by looking at the content type of the response.
-	 *
-	 * <p>It says the limit, because a limit the client cannot see is a limit they can only find by
-	 * trying. {@code getMaxUploadSize()} is the container's own number, so the message cannot drift
-	 * away from the setting.
-	 */
-	@ExceptionHandler(MaxUploadSizeExceededException.class)
-	public ResponseEntity<ProblemDetail> handleUploadTooLarge(MaxUploadSizeExceededException ex) {
-		long megabytes = Math.max(1, ex.getMaxUploadSize() / (1024 * 1024));
-		log.info("Refused an upload larger than the {} MB limit", megabytes);
-		ProblemDetail body = problem(ErrorCode.UPLOAD_TOO_LARGE.status(),
-				"The file is larger than the " + megabytes + " MB this application accepts.",
-				ErrorCode.UPLOAD_TOO_LARGE);
-		return ResponseEntity.status(ErrorCode.UPLOAD_TOO_LARGE.status()).body(body);
 	}
 
 	/** Adds {@code Retry-After} (in seconds), so clients know when to try again. */
@@ -262,6 +252,39 @@ public class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 		log.debug("No endpoint for {} {}", ex.getHttpMethod(), ex.getResourcePath());
 		return handleExceptionInternal(ex, problem(HttpStatus.NOT_FOUND, "There is nothing at this path.",
 				ErrorCode.NOT_FOUND), headers, HttpStatus.NOT_FOUND, request);
+	}
+
+	/**
+	 * An upload past {@code spring.servlet.multipart.max-file-size}, refused while the body was being
+	 * read.
+	 *
+	 * <p>An override and not a second {@code @ExceptionHandler}: the parent class already claims this
+	 * exception, and a method here claiming it as well is two handlers for one type, which Spring
+	 * refuses outright - the whole context fails to start, not just this path.
+	 *
+	 * <p>Worth overriding because the parent's answer carries no {@code detail} a person can act on. It
+	 * says the limit, since a limit a client cannot see is one a client can only find by trying.
+	 *
+	 * <p>The number comes from the setting and <strong>not</strong> from
+	 * {@code ex.getMaxUploadSize()}, which looks like the obvious source and is not one. Tomcat
+	 * reports no size with the failure, so Spring builds the exception with {@code -1} and that method
+	 * answers {@code -1} - which, divided into megabytes and floored at one, reads as a confident "the
+	 * limit is 1 MB" while the limit is ten times that. A test caught it; nothing else would have.
+	 */
+	@Override
+	protected ResponseEntity<Object> handleMaxUploadSizeExceededException(MaxUploadSizeExceededException ex,
+			HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+		log.info("Refused an upload larger than the {} limit", this.maxFileSize);
+		ProblemDetail body = problem(ErrorCode.UPLOAD_TOO_LARGE.status(),
+				"The file is larger than the " + describe(this.maxFileSize) + " this application accepts.",
+				ErrorCode.UPLOAD_TOO_LARGE);
+		return handleExceptionInternal(ex, body, headers, ErrorCode.UPLOAD_TOO_LARGE.status(), request);
+	}
+
+	/** "10 MB" rather than "10485760 bytes" or {@code DataSize}'s own {@code 10485760B}. */
+	private static String describe(DataSize size) {
+		long megabytes = size.toBytes() / (1024 * 1024);
+		return megabytes > 0 ? megabytes + " MB" : Math.max(1, size.toBytes() / 1024) + " KB";
 	}
 
 	/** Every response built by the parent class passes through here, so all of them get a code. */

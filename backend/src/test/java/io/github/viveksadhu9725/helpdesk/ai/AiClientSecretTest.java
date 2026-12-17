@@ -70,7 +70,7 @@ class AiClientSecretTest {
 		// Built inside the window on purpose: the constructor logs too, and it is the one place
 		// holding the token when it builds the client.
 		this.client = new AiClient(properties, JsonMapper.builder().build(), Duration.ofSeconds(2),
-				Duration.ofSeconds(2));
+				Duration.ofSeconds(2), Duration.ofSeconds(2));
 	}
 
 	@AfterEach

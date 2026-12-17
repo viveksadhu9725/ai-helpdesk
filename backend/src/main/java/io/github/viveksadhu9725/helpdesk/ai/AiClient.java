@@ -1,6 +1,7 @@
 package io.github.viveksadhu9725.helpdesk.ai;
 
 import java.net.http.HttpClient;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.List;
 
@@ -9,13 +10,16 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.ClientHttpRequestFactory;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
-import org.springframework.http.client.MultipartBodyBuilder;
-import org.springframework.http.converter.FormHttpMessageConverter;
+import org.springframework.http.converter.ResourceHttpMessageConverter;
+import org.springframework.http.converter.StringHttpMessageConverter;
+import org.springframework.http.converter.multipart.MultipartHttpMessageConverter;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
 import org.springframework.stereotype.Component;
+import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
@@ -252,7 +256,7 @@ public class AiClient implements AutoCloseable {
 	 */
 	public int deleteDocumentChunks(long documentId) {
 		String path = "/v1/kb/documents/" + documentId;
-		return get(path, DeletedChunks.class).deleted();
+		return delete(path, DeletedChunks.class).deleted();
 	}
 
 	/** What {@code DELETE /v1/kb/documents/\{id\}} answers. */
@@ -268,6 +272,11 @@ public class AiClient implements AutoCloseable {
 	 */
 	<T> T get(String path, Class<T> type) {
 		return exchange(path, () -> client(path).get().uri(path).retrieve().body(type));
+	}
+
+	/** One DELETE, with every failure turned into {@link AiUnavailableException}. */
+	<T> T delete(String path, Class<T> type) {
+		return exchange(path, () -> client(path).delete().uri(path).retrieve().body(type));
 	}
 
 	/** One POST of a JSON body. The body itself is never logged; see the class comment. */
@@ -393,17 +402,47 @@ public class AiClient implements AutoCloseable {
 	/**
 	 * One document as the three parts the AI service's form takes.
 	 *
-	 * <p>{@link MultipartBodyBuilder} rather than a plain map, because each part needs a header of
-	 * its own: the file part carries the filename and the content type, which is how the AI service
-	 * knows whether to read it with pypdf or as text.
+	 * <p>Built as a plain map and not with Spring's {@code MultipartBodyBuilder}, which would be the
+	 * obvious choice and does not work here: that class has methods taking a reactive
+	 * {@code Publisher}, so loading it needs {@code org.reactivestreams} on the classpath, and this
+	 * backend has no reactive stack. The first call would fail with a {@code NoClassDefFoundError}
+	 * rather than anything that reads as a missing dependency.
+	 *
+	 * <p>The file part needs two things the other two do not: a name, which
+	 * {@code FormHttpMessageConverter} takes from the resource's own {@code getFilename()}, and a
+	 * content type, which is how the AI service knows whether to read it with pypdf or as text.
 	 */
-	private static MultiValueMap<String, HttpEntity<?>> multipartOf(KbIngestRequest request) {
-		MultipartBodyBuilder parts = new MultipartBodyBuilder();
-		parts.part("documentId", String.valueOf(request.documentId()));
-		parts.part("title", request.title());
-		parts.part("file", new ByteArrayResource(request.content()), MediaType.parseMediaType(request.contentType()))
-			.filename(request.filename());
-		return parts.build();
+	private static MultiValueMap<String, Object> multipartOf(KbIngestRequest request) {
+		HttpHeaders fileHeaders = new HttpHeaders();
+		fileHeaders.setContentType(MediaType.parseMediaType(request.contentType()));
+		MultiValueMap<String, Object> parts = new LinkedMultiValueMap<>();
+		parts.add("documentId", String.valueOf(request.documentId()));
+		parts.add("title", request.title());
+		parts.add("file", new HttpEntity<>(new UploadedFile(request.content(), request.filename()), fileHeaders));
+		return parts;
+	}
+
+	/**
+	 * The document's bytes with the name it was uploaded under.
+	 *
+	 * <p>{@code FormHttpMessageConverter} writes a part's {@code filename} from the resource, so a
+	 * plain {@code ByteArrayResource} - whose name is null - would send the file nameless and the AI
+	 * service would see a form field rather than a file.
+	 */
+	private static final class UploadedFile extends ByteArrayResource {
+
+		private final String filename;
+
+		private UploadedFile(byte[] content, String filename) {
+			super(content);
+			this.filename = filename;
+		}
+
+		@Override
+		public String getFilename() {
+			return this.filename;
+		}
+
 	}
 
 	/**
@@ -453,11 +492,15 @@ public class AiClient implements AutoCloseable {
 	 * in anything else is an answer it should refuse rather than half-understand.
 	 *
 	 * <p>The second one is the file upload the comment here used to predict.
-	 * {@link FormHttpMessageConverter} only ever claims form and multipart content types, so it
+	 * {@link MultipartHttpMessageConverter} only ever claims {@code multipart/form-data}, so it
 	 * cannot read or write anything the JSON converter was handling: every other path behaves exactly
-	 * as it did, which {@code AiClientTest} checks in the same class as the upload. It writes the
-	 * parts with its own small set of converters - a string and a byte resource are all this client
-	 * ever sends - and needs no Jackson of its own, because no part of this form is JSON.
+	 * as it did, which {@code AiClientTest} checks in the same class as the upload.
+	 *
+	 * <p>It is given its two part converters by hand rather than taking its defaults, for the same
+	 * reason the client's own converters are set by hand: a string and a resource are all this form
+	 * is made of, and no part of it is JSON. {@code FormHttpMessageConverter} is <em>not</em> the one
+	 * to use - it looks like it, and up to Spring Framework 7.0 it was. Since 7.1 it writes URL
+	 * encoded forms only, and multipart is this converter's job.
 	 */
 	private static RestClient buildRestClient(AiProperties properties, JsonMapper jsonMapper,
 			ClientHttpRequestFactory requestFactory) {
@@ -465,7 +508,10 @@ public class AiClient implements AutoCloseable {
 		return RestClient.builder()
 			.baseUrl(properties.serviceUrl())
 			.requestFactory(requestFactory)
-			.messageConverters(List.of(new JacksonJsonHttpMessageConverter(jsonMapper), new FormHttpMessageConverter()))
+			.messageConverters(List.of(new JacksonJsonHttpMessageConverter(jsonMapper),
+					new MultipartHttpMessageConverter(
+							List.of(new StringHttpMessageConverter(StandardCharsets.UTF_8),
+									new ResourceHttpMessageConverter()))))
 			.requestInitializer(request -> {
 				request.getHeaders().set(TOKEN_HEADER, token);
 				String correlationId = CorrelationId.current();

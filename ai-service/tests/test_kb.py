@@ -20,7 +20,13 @@ from app.main import create_app
 from app.security import INTERNAL_TOKEN_HEADER
 from app.services.chunking import MAX_CHUNK_CHARACTERS, OVERLAP_CHARACTERS
 from app.services.embeddings import EMBEDDING_BATCH_SIZE
-from app.services.extraction import MARKDOWN, MAX_DOCUMENT_CHARACTERS, PDF, PLAIN_TEXT
+from app.services.extraction import (
+    MARKDOWN,
+    MAX_DOCUMENT_CHARACTERS,
+    PDF,
+    PLAIN_TEXT,
+    DocumentError,
+)
 from app.services.ingest import MAX_UPLOAD_BYTES
 from app.services.kb_chunks import NewChunk
 from app.settings import Settings
@@ -329,3 +335,19 @@ def test_plain_text_is_read_as_well_as_markdown(service: Service, internal_token
 
     [chunk] = service.store.by_document[11]
     assert chunk.content == "Fees are due."
+
+
+def test_a_file_too_big_is_refused_before_it_is_read(service: Service, internal_token: str) -> None:
+    """The cap has to be checked on the size the part declares, not after `await file.read()`.
+
+    Checked only inside `index_document`, the whole upload is already in memory by the time
+    anybody looks at its length - so the limit would be protecting the database and not this
+    service.
+    """
+    status, answered = service.upload(
+        internal_token, content=b"x" * (MAX_UPLOAD_BYTES + 1), title="Far too much"
+    )
+
+    assert status == 413
+    assert answered["code"] == DocumentError.UPLOAD_TOO_LARGE
+    assert service.store.by_document == {}

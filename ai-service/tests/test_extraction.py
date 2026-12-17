@@ -9,6 +9,7 @@ about refunds.
 
 import pytest
 
+from app.services import extraction
 from app.services.extraction import (
     MARKDOWN,
     MAX_DOCUMENT_CHARACTERS,
@@ -120,3 +121,37 @@ def test_whitespace_is_normalised(raw: str, expected: str) -> None:
 def test_a_paragraph_break_survives_normalising() -> None:
     """The chunker cuts at paragraph breaks, so normalising must not take them away."""
     assert normalised("First thought.\n\nSecond thought.") == "First thought.\n\nSecond thought."
+
+
+def test_a_pdf_with_a_page_that_cannot_be_read_fails_instead_of_losing_it() -> None:
+    """The quiet failure worth refusing.
+
+    Skipping the page would index the document as a success with a hole in it, and nothing
+    downstream could tell: the chunks look fine, the count looks fine, and the answer that should
+    have come from that page simply never comes.
+    """
+
+    class OnePageWillNotOpen:
+        """Stands in for a reader whose second page raises, which is what a damaged PDF does."""
+
+        def __init__(self) -> None:
+            self.pages = [_APageOfText("Fees are due by the tenth."), _APageThatRaises()]
+
+    with pytest.raises(DocumentError) as refused:
+        extraction._text_of_the_pages(OnePageWillNotOpen(), 2)  # type: ignore[arg-type]
+
+    assert refused.value.code == DocumentError.UNREADABLE
+    assert "Page 2" in refused.value.detail
+
+
+class _APageOfText:
+    def __init__(self, text: str) -> None:
+        self._text = text
+
+    def extract_text(self) -> str:
+        return self._text
+
+
+class _APageThatRaises:
+    def extract_text(self) -> str:
+        raise ValueError("object 14 0 R is not a stream")

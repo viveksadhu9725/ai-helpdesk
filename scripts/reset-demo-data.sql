@@ -28,12 +28,20 @@ BEGIN;
 -- tables together and so does not care about the foreign keys between them, and because any
 -- table that points at one of these is in the list. RESTART IDENTITY puts the id counters back,
 -- so the first ticket of the new demo is HD-1001 again, as it was on the very first day.
+--
+-- The knowledge base is in the list because a document records the admin who uploaded it, so
+-- emptying users without it is refused outright - PostgreSQL will not truncate a table something
+-- else points at unless that something is going too. ai.kb_chunks is named for the same reason
+-- and not because of its ON DELETE CASCADE: a cascade is for DELETE, and TRUNCATE does not run
+-- it.
 TRUNCATE TABLE
     notifications,
     ticket_events,
     ticket_comments,
     tickets,
     refresh_tokens,
+    ai.kb_chunks,
+    kb_documents,
     users,
     app_settings
     RESTART IDENTITY;

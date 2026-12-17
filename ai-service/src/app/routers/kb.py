@@ -14,7 +14,13 @@ from app.dependencies import ChunkStoreDep, provider_for
 from app.errors import AI_UNAVAILABLE, ErrorBody
 from app.llm.base import LLMProvider
 from app.security import require_internal_token
-from app.services.extraction import MARKDOWN, MAX_DOCUMENT_CHARACTERS, PDF, PLAIN_TEXT
+from app.services.extraction import (
+    MARKDOWN,
+    MAX_DOCUMENT_CHARACTERS,
+    PDF,
+    PLAIN_TEXT,
+    DocumentError,
+)
 from app.services.ingest import MAX_UPLOAD_BYTES, index_document
 
 router = APIRouter(
@@ -76,6 +82,7 @@ async def index(
     ],
     title: Annotated[str, Form(min_length=1, description="what the document is called")],
 ) -> Indexed:
+    _small_enough(file)
     return Indexed(
         chunks=await index_document(
             document_id=documentId,
@@ -88,6 +95,23 @@ async def index(
             store=store,
         )
     )
+
+
+def _small_enough(file: UploadFile) -> None:
+    """Refuse a file too big to index before reading it, rather than after.
+
+    `index_document` checks the size as well, and has to: it is the function's own promise and it
+    can be called with bytes somebody already holds. But by the time it runs, `await file.read()`
+    has pulled the whole upload into memory, so the check there cannot protect this service from a
+    caller sending half a gigabyte - which is most of what the cap is for. Starlette reports the
+    size from the part's own headers, before any of it is read.
+    """
+    if file.size is not None and file.size > MAX_UPLOAD_BYTES:
+        raise DocumentError(
+            DocumentError.UPLOAD_TOO_LARGE,
+            f"This file is larger than the {MAX_UPLOAD_BYTES // (1024 * 1024)} MB this service "
+            f"accepts.",
+        )
 
 
 @router.delete(

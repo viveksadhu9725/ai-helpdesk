@@ -184,6 +184,13 @@ def _text_of_the_pages(reader: PdfReader, pages: int) -> str:
 
     Stopping early matters: the limit is about how much work ingesting one document may be, and
     reading 2,000 pages to then refuse them is exactly the work it is there to avoid.
+
+    A page that cannot be read **fails the whole document**, rather than being skipped with a
+    warning. Skipping it is the tempting option and the wrong one: the document would be indexed
+    as a success with a hole in it, and a knowledge base that is confident about everything except
+    the page it lost is worse than one that says it could not read the file. Nothing downstream
+    could notice - the chunks look fine, the count looks fine, and the answer that should have
+    come from page 7 simply never comes. The admin is told which page, so they can look at it.
     """
     found: list[str] = []
     so_far = 0
@@ -197,7 +204,13 @@ def _text_of_the_pages(reader: PdfReader, pages: int) -> str:
                 type(error).__name__,
                 error,
             )
-            continue
+            logger.debug("Where the page could not be read", exc_info=True)
+            raise DocumentError(
+                DocumentError.UNREADABLE,
+                f"Page {number + 1} of this PDF could not be read, so the document would be "
+                f"indexed with that page missing. Check the file, or upload the pages that do "
+                f"open as a document of their own.",
+            ) from error
         found.append(text)
         so_far += len(text)
         if so_far > MAX_DOCUMENT_CHARACTERS:
